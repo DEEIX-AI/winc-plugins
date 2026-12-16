@@ -1,0 +1,184 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "id": "winc.webdav",
+  "name": "%plugin.name%",
+  "version": "1.0.0",
+  "winc": ">=0.2.720",
+  "description": "%plugin.description%",
+  "permissions": [
+    {
+      "kind": "process",
+      "command": "sh"
+    },
+    {
+      "kind": "process",
+      "command": "powershell"
+    },
+    {
+      "kind": "process",
+      "command": "curl"
+    }
+  ],
+  "contributes": {
+    "settings": [
+      {
+        "key": "baseUrl",
+        "title": "%setting.baseUrl.title%",
+        "description": "%setting.baseUrl.description%",
+        "type": "string",
+        "default": "https://dav.jianguoyun.com/dav/",
+        "placeholder": "https://dav.jianguoyun.com/dav/",
+        "pattern": "^(https://[^\\s/?#]+(/[^\\s]*)?|http://(127\\.0\\.0\\.1|localhost)(:[0-9]{1,5})?(/[^\\s]*)?)$",
+        "patternMessage": "%setting.baseUrl.patternMessage%"
+      },
+      {
+        "key": "account",
+        "title": "%setting.account.title%",
+        "description": "%setting.account.description%",
+        "type": "string",
+        "default": "",
+        "placeholder": "name@example.com"
+      },
+      {
+        "key": "password",
+        "title": "%setting.password.title%",
+        "description": "%setting.password.description%",
+        "type": "secret",
+        "placeholder": "App password"
+      },
+      {
+        "key": "remotePath",
+        "title": "%setting.remotePath.title%",
+        "description": "%setting.remotePath.description%",
+        "type": "string",
+        "default": "winc/config.json",
+        "placeholder": "winc/config.json",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*$",
+        "patternMessage": "%setting.remotePath.patternMessage%"
+      },
+      {
+        "key": "configFile",
+        "title": "%setting.configFile.title%",
+        "description": "%setting.configFile.description%",
+        "type": "string",
+        "default": "",
+        "placeholder": "C:\\Users\\you\\AppData\\Roaming\\winc\\config.json"
+      }
+    ],
+    "commands": [
+      {
+        "id": "status",
+        "title": "%command.status%",
+        "command": {
+          "default": "sh",
+          "windows": "powershell"
+        },
+        "args": {
+          "default": [
+            "${plugin:dir}/scripts/sync.sh",
+            "status"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            "${plugin:dir}/scripts/sync.ps1",
+            "status"
+          ]
+        },
+        "shell": false,
+        "env": {
+          "default": {
+            "PLUGIN_WEBDAV_URL": "${setting:baseUrl}",
+            "PLUGIN_WEBDAV_ACCOUNT": "${setting:account}",
+            "PLUGIN_WEBDAV_PASSWORD": "${setting:password}",
+            "PLUGIN_WEBDAV_REMOTE": "${setting:remotePath}",
+            "PLUGIN_WINC_CONFIG": "${setting:configFile}"
+          }
+        },
+        "in": "background",
+        "stdin": "none",
+        "output": "notify",
+        "save": "none"
+      },
+      {
+        "id": "upload",
+        "title": "%command.upload%",
+        "command": {
+          "default": "sh",
+          "windows": "powershell"
+        },
+        "args": {
+          "default": [
+            "${plugin:dir}/scripts/sync.sh",
+            "upload"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            "${plugin:dir}/scripts/sync.ps1",
+            "upload"
+          ]
+        },
+        "shell": false,
+        "env": {
+          "default": {
+            "PLUGIN_WEBDAV_URL": "${setting:baseUrl}",
+            "PLUGIN_WEBDAV_ACCOUNT": "${setting:account}",
+            "PLUGIN_WEBDAV_PASSWORD": "${setting:password}",
+            "PLUGIN_WEBDAV_REMOTE": "${setting:remotePath}",
+            "PLUGIN_WINC_CONFIG": "${setting:configFile}"
+          }
+        },
+        "in": "background",
+        "stdin": "none",
+        "output": "notify",
+        "save": "none",
+        "confirm": "%confirm.upload%"
+      },
+      {
+        "id": "download",
+        "title": "%command.download%",
+        "command": {
+          "default": "sh",
+          "windows": "powershell"
+        },
+        "args": {
+          "default": [
+            "${plugin:dir}/scripts/sync.sh",
+            "download"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            "${plugin:dir}/scripts/sync.ps1",
+            "download"
+          ]
+        },
+        "shell": false,
+        "env": {
+          "default": {
+            "PLUGIN_WEBDAV_URL": "${setting:baseUrl}",
+            "PLUGIN_WEBDAV_ACCOUNT": "${setting:account}",
+            "PLUGIN_WEBDAV_PASSWORD": "${setting:password}",
+            "PLUGIN_WEBDAV_REMOTE": "${setting:remotePath}",
+            "PLUGIN_WINC_CONFIG": "${setting:configFile}"
+          }
+        },
+        "in": "background",
+        "stdin": "none",
+        "output": "notify",
+        "save": "none",
+        "confirm": "%confirm.download%"
+      }
+    ]
+  }
+}

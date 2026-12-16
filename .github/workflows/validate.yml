@@ -15,3 +15,5 @@ jobs:
           python-version: "3.12"
       - name: Validate plugin manifests, locales, icons, and scripts
         run: python3 scripts/validate.py
+      - name: Test WebDAV config sync scripts
+        run: python3 scripts/test_webdav_sync.py

@@ -1,0 +1,21 @@
+{
+  "plugin.name": "WebDAV Config Sync",
+  "plugin.description": "Back up and sync the Winc config.json, including custom keybindings and other settings, to a WebDAV server such as Nutstore (Jianguoyun), Nextcloud or Synology. Check the sync status, upload the local config and download the remote config. Uses sh on macOS and Linux, PowerShell on Windows, and curl on macOS and Linux.",
+  "setting.baseUrl.title": "WebDAV URL",
+  "setting.baseUrl.description": "Base URL of the WebDAV server. The default is the Nutstore (Jianguoyun) address; Nextcloud, Synology and other standard WebDAV servers also work. Use HTTPS, or http://127.0.0.1 or http://localhost for local testing only.",
+  "setting.baseUrl.patternMessage": "Start with https://, or use http://127.0.0.1 or http://localhost for local testing only.",
+  "setting.account.title": "Account",
+  "setting.account.description": "Your WebDAV account name. For Nutstore, enter the account email address.",
+  "setting.password.title": "App password",
+  "setting.password.description": "For Nutstore, create an app password under Account info → Security options → Third-party apps. Enter the app password, not your login password. It is kept in the system credential store and passed to the script through the environment, never on a command line.",
+  "setting.remotePath.title": "Remote config path",
+  "setting.remotePath.description": "File path relative to the WebDAV root. Missing parent folders are created on upload.",
+  "setting.remotePath.patternMessage": "Use letters, digits, dots, underscores, hyphens and forward slashes, starting with a letter or digit. Do not use . or .. segments.",
+  "setting.configFile.title": "Local config file",
+  "setting.configFile.description": "Leave empty to use the default Winc config location: %APPDATA%\\winc\\config.json on Windows, ~/Library/Application Support/winc/config.json on macOS, and $XDG_CONFIG_HOME or ~/.config/winc/config.json on Linux. For a portable install, enter an absolute path or a path starting with ~/.",
+  "command.status": "Check Sync Status",
+  "command.upload": "Upload Config",
+  "command.download": "Download Config",
+  "confirm.upload": "Upload the local Winc config to the remote WebDAV server? This overwrites the remote file after backing it up to .bak and may send API keys or other secrets stored in config.json. The connection uses HTTPS unless the URL is a local test address.",
+  "confirm.download": "Download the remote config and overwrite the local Winc config? The current local file is backed up to .bak first, then replaced. Restart Winc or reload the window afterwards."
+}
