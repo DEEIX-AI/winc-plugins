@@ -1,0 +1,14 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "declarative",
+  "license": "GPL-3.0-or-later",
+  "id": "winc.zh-hant",
+  "name": "繁體中文",
+  "version": "1.0.0",
+  "winc": ">0.3.978",
+  "description": "Traditional Chinese interface for Winc. Winc 的繁體中文介面。",
+  "contributes": {
+    "localizations": [{ "id": "zh-Hant", "name": "繁體中文", "path": "zh-Hant" }]
+  }
+}

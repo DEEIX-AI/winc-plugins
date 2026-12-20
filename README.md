@@ -81,7 +81,13 @@ or folder installation when testing plugin source changes.
 | Markdown Export | `winc.markdown-export` | Export Markdown to HTML, PDF and Word with pandoc              |
 | Terraform       | `winc.terraform`       | Init, validate, plan, apply, format, workspaces, OpenTofu      |
 
-Every plugin puts its main actions, such as run, build, test and check, on the plugin toolbar
+### Interface languages
+
+| Plugin   | Id             | What it adds                            |
+| -------- | -------------- | --------------------------------------- |
+| 繁體中文 | `winc.zh-hant` | The Winc interface in Traditional Chinese |
+
+Every other plugin puts its main actions, such as run, build, test and check, on the plugin toolbar
 under the tabs. The bar only shows the buttons that apply to the current file and project. Every
 command is also in the menus and the command palette, and language plugins keep `ctrl+alt+n` for
 running the current file. Project commands appear only when the project has the matching files,
@@ -112,7 +118,8 @@ single plugin, use `winc plugin pack plugins/python`.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The Traditional Chinese interface uses [GPL-3.0-or-later](plugins/zh-hant/LICENSE),
+like Winc.
 
 ## 中文说明
 
@@ -141,11 +148,11 @@ Winc 按官方插件列表中的版本安装和检查更新，并提示插件弃
 
 ### 插件
 
-语言插件、运行时与构建工具、其他工具共 41 个，列表见上文英文部分的三张表。每个插件把运行、构建、
+语言插件、运行时与构建工具、其他工具和界面语言共 42 个，列表见上文英文部分的四张表。界面语言之外的每个插件把运行、构建、
 测试、检查等主要操作放在标签下方的插件栏中，插件栏只显示适用于当前文件和项目的按钮。全部命令也都在
 菜单和命令面板中，语言插件仍保留运行当前文件的 `ctrl+alt+n` 快捷键。项目命令只在项目含有对应文件时
 出现，例如 `Cargo.toml` 或 `pom.xml`。
 
 ### 许可证
 
-[MIT](LICENSE)
+[MIT](LICENSE)。繁体中文界面与 Winc 相同，使用 [GPL-3.0-or-later](plugins/zh-hant/LICENSE)。
