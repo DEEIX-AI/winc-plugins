@@ -45,10 +45,16 @@ fn tool_size(tool: &Tool) -> usize {
     tool.title.len() + content + 400
 }
 
-/// The index of the oldest entry that fits in the page.
-fn first_visible(state: &State) -> usize {
+/// The end of the part of the chat that is shown.
+fn shown_end(state: &State) -> usize {
+    let len = state.items.len();
+    state.shown_end.map_or(len, |end| end.min(len))
+}
+
+/// The index of the oldest entry that fits in the page together with the entries up to `end`.
+fn first_visible(state: &State, end: usize) -> usize {
     let (mut bytes, mut lines) = (0, 0);
-    for (at, item) in state.items.iter().enumerate().rev() {
+    for (at, item) in state.items[..end].iter().enumerate().rev() {
         let (size, count) = match item {
             Item::User(text) | Item::Notice { text, .. } | Item::Boundary(text) => (text.len(), 2),
             Item::Agent { text, .. } | Item::Thought { text, .. } => (
@@ -63,10 +69,8 @@ fn first_visible(state: &State) -> usize {
             Item::Image { .. } => (0, IMAGE_LINES),
             Item::Plan(_) => (0, 0),
         };
-        let last = at + 1 == state.items.len();
-        let over = bytes + size > MAX_BYTES
-            || lines + count > MAX_LINES
-            || state.items.len() - at > MAX_ITEMS;
+        let last = at + 1 == end;
+        let over = bytes + size > MAX_BYTES || lines + count > MAX_LINES || end - at > MAX_ITEMS;
         if over && !last {
             return at + 1;
         }
@@ -76,14 +80,36 @@ fn first_visible(state: &State) -> usize {
     0
 }
 
+/// Shows the part of the chat before the one that is shown, from its end.
+pub fn show_earlier(ctx: &Ctx) {
+    {
+        let mut state = ctx.lock();
+        let first = first_visible(&state, shown_end(&state));
+        if first == 0 {
+            return;
+        }
+        state.shown_end = Some(first);
+    }
+    render(ctx);
+    winc::reveal(&ctx.host, LATEST);
+}
+
+/// Shows the newest part of the chat again.
+pub fn show_latest(ctx: &Ctx) {
+    ctx.lock().shown_end = None;
+    render(ctx);
+}
+
 /// The conversation and connection status.
 pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
-    let first = first_visible(state);
+    let end = shown_end(state);
+    let first = first_visible(state, end);
     let mut children = Vec::new();
     if first > 0 {
-        children.push(muted(ctx.tr(UI_HIDDEN)));
+        children
+            .push(json!({"type": "link", "id": "earlier", "text": ctx.tr(UI_EARLIER_MESSAGES)}));
     }
-    let items = &state.items[first..];
+    let items = &state.items[first..end];
     let mut at = 0;
     while let Some(item) = items.get(at) {
         at += 1;
@@ -129,6 +155,9 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
                 "children": [{"type": "separator"}, muted(text.as_str())],
             }),
         });
+    }
+    if end < state.items.len() {
+        children.push(json!({"type": "link", "id": LATEST, "text": ctx.tr(UI_LATEST_MESSAGES)}));
     }
     if state.prompting && state.quiet && streaming_thought(state).is_none() {
         children.push(thinking_node(ctx, state));

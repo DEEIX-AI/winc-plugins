@@ -294,6 +294,8 @@ impl Agent {
             "customsave" => run(ctx, session::save_custom),
             "customedit" => run(ctx, session::edit_custom),
             "customcancel" => run(ctx, session::cancel_custom),
+            "earlier" => page::show_earlier(ctx),
+            "latest" => page::show_latest(ctx),
             "keepall" => run(ctx, |ctx| review::keep(ctx, None)),
             "rejectall" => run(ctx, confirm::reject_all),
             _ => self.card_click(ctx, id),

@@ -355,6 +355,9 @@ pub struct State {
     pub input_look: String,
     /// The faded icon the chat view was last drawn with, as text. `None` when it had none.
     pub backdrop_seen: Option<String>,
+    /// The index after the last entry of the part of the chat that is shown. `None` for the
+    /// newest part.
+    pub shown_end: Option<usize>,
     /// Whether the status bar says that the agent waits for approval.
     pub waiting_shown: bool,
     /// Whether the chat was last drawn without its sentence because the dock has content.
@@ -449,6 +452,7 @@ impl State {
             changes_open: false,
             input_look: String::new(),
             backdrop_seen: None,
+            shown_end: None,
             waiting_shown: false,
             compact_seen: false,
             shown_commands: Vec::new(),
@@ -624,6 +628,7 @@ impl State {
     /// The waiting requests are returned to be answered.
     pub fn reset_chat(&mut self) -> Vec<Sender<Option<String>>> {
         let waiting = self.end_turn(false);
+        self.shown_end = None;
         self.items.clear();
         self.tools.clear();
         self.terminals.clear();

@@ -26,6 +26,7 @@ use crate::winc;
 
 pub use self::chat::{animating, tick_node};
 use self::chat::{backdrop, center_shown, chat_compact, chat_empty, chat_node, text_node};
+pub use self::chat::{show_earlier, show_latest};
 pub use self::composer::composer_open;
 use self::composer::{actions_node, composer_node, input_look, input_node};
 use self::context::{context_nodes, labels};
@@ -57,6 +58,8 @@ const SELECTS: &str = "selects";
 const ATTACHMENTS: &str = "attachments";
 const SAVE: &str = "customsave";
 const VIEW: &str = "view";
+/// The link at the end of an earlier part of the chat.
+const LATEST: &str = "latest";
 /// The gap between the parts of the chat view.
 const VIEW_GAP: u32 = 12;
 
@@ -161,13 +164,17 @@ pub fn focus_input(ctx: &Ctx) {
     touch(ctx, &[]);
 }
 
-/// Shows an item in the status bar while the agent waits for approval.
+/// Shows an item in the status bar while the agent waits for approval. A new request brings the
+/// newest part of the chat back.
 fn show_waiting(ctx: &Ctx) {
     let text = {
         let mut state = ctx.lock();
         let waiting = state.waiting_approval();
         if std::mem::replace(&mut state.waiting_shown, waiting) == waiting {
             return;
+        }
+        if waiting && state.shown_end.take().is_some() {
+            state.dirty.push(Dirty::Chat);
         }
         let agent = agents::find(&state.agents, &state.provider);
         waiting.then(|| ctx.format(STATUS_APPROVAL_ITEM, &[("agent", &agent.name)]))

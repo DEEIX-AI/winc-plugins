@@ -825,6 +825,7 @@ fn begin(state: &mut State, draft: Draft) -> Result<Turn, Draft> {
     state.quiet = true;
     state.dots = 0;
     state.last_activity = Instant::now();
+    state.shown_end = None;
     let before = state.items.len();
     let title = history::title_of(text);
     if state.session_title.is_none() && !title.is_empty() {
