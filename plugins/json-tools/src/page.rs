@@ -1170,10 +1170,17 @@ impl View {
                 return nodes;
             }
             nodes.push(muted(count("matches", self.hits.total)));
-            let found = self.hits.paths.iter().filter_map(|path| root.at_path(path));
-            if let Some(list) = copied(found, MAX_COPIED) {
-                nodes.push(code(&write::json(&list, true, MAX_VALUE), "json"));
+            let open = self.section.filter(|section| *section == 0);
+            let mut values = json!({"type":"box","children":[]});
+            if open.is_some() {
+                let found = self.hits.paths.iter().filter_map(|path| root.at_path(path));
+                values = match copied(found, MAX_COPIED) {
+                    Some(list) => code(&write::json(&list, true, MAX_VALUE), "json"),
+                    None => muted(host.tr("large")),
+                };
             }
+            nodes.push(json!({"type":"tabs","kind":"accordion","id":"sections",
+                "titles":[host.tr("value")],"selected":open,"children":[values]}));
             return nodes;
         };
         let Some(node) = root.at_path(path) else {
@@ -1227,7 +1234,7 @@ impl View {
             nodes.push(json!({"type":"tabs","id":"view",
                 "titles":[host.tr("value"),host.tr("related")],
                 "selected":usize::from(self.second),"children":children}));
-        } else {
+        } else if !matches!(node.kind, Kind::Null) {
             nodes.push(code(&write::plain(node), ""));
         }
         nodes
@@ -1479,18 +1486,16 @@ fn marked(text: &str, pattern: Option<&Regex>) -> Vec<Value> {
     spans
 }
 
-/// The steps of `path`, each a link that selects it.
+/// `path` in JSONPath syntax. Each step is a link that selects it.
 fn crumbs(path: &[Seg]) -> Vec<Value> {
     let mut spans = vec![match path {
         [] => json!({"text":"$","bold":true}),
         _ => json!({"text":"$","link":"p0"}),
     }];
     for (i, seg) in path.iter().enumerate() {
-        spans.push(json!({"text":" › ","dim":true}));
-        let text = match seg {
-            Seg::Key(key) => clip(key, MAX_CELL),
-            Seg::Index(i) => i.to_string(),
-        };
+        let step = show(std::slice::from_ref(seg));
+        spans.push(json!({"text":step[1..2],"dim":true}));
+        let text = clip(&step[2..], MAX_CELL);
         let mut span = json!({"text":text,"bold":true});
         if i + 1 < path.len() {
             span = json!({"text":text,"link":format!("p{}", i + 1)});
@@ -1520,9 +1525,12 @@ fn name(hint: &Hint) -> &'static str {
 /// Lines of a label and a text.
 fn facts(facts: &[(&str, String)]) -> Value {
     let mut spans = Vec::new();
+    let columns = |label: &str| label.chars().map(width).sum::<usize>();
+    let widest = facts.iter().map(|(label, _)| columns(label)).max();
     for (i, (label, text)) in facts.iter().enumerate() {
         let start = if i > 0 { "\n" } else { "" };
-        spans.push(json!({"text":format!("{start}{label}  "),"dim":true}));
+        let pad = "\u{a0}".repeat(widest.unwrap_or(0) - columns(label) + 2);
+        spans.push(json!({"text":format!("{start}{label}{pad}"),"dim":true}));
         spans.push(json!({"text":clip(text, 500)}));
     }
     json!({"type":"text","mono":true,"spans":spans})
