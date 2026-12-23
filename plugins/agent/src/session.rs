@@ -127,7 +127,7 @@ pub fn fail(ctx: &Ctx, generation: u64, message: String) {
     };
     terminals::release_all(ctx, released);
     if let Some(connection) = connection {
-        connection.stop();
+        connection.stop(None);
     }
     page::touch(ctx, &Dirty::ALL);
 }
@@ -175,7 +175,7 @@ fn establish(
         let mut state = ctx.lock();
         if state.generation != generation {
             drop(state);
-            conn.stop();
+            conn.stop(None);
             return Ok(());
         }
         state.connection = Some(conn.clone());
@@ -346,10 +346,11 @@ fn set_value(
 
 /// Stops the agent and forgets its session. The conversation stays.
 pub fn dispose(ctx: &Ctx) {
-    let (connection, waiting, released, auth) = {
+    let (connection, turn, waiting, released, auth) = {
         let mut state = ctx.lock();
         state.generation += 1;
-        state.session = None;
+        let session = state.session.take();
+        let turn = session.filter(|_| state.prompting);
         state.auth.clear();
         state.choices.clear();
         state.commands.clear();
@@ -362,6 +363,7 @@ pub fn dispose(ctx: &Ctx) {
         let auth = state.auth_run.take().and_then(|run| run.terminal);
         (
             state.connection.take(),
+            turn,
             state.take_waiting(),
             state.retire_terminals(),
             auth,
@@ -370,7 +372,7 @@ pub fn dispose(ctx: &Ctx) {
     answer_cancelled(waiting);
     terminals::release_all(ctx, released.into_iter().chain(auth).collect());
     if let Some(connection) = connection {
-        connection.stop();
+        connection.stop(turn);
     }
 }
 
@@ -501,17 +503,16 @@ pub fn new_chat(ctx: &Ctx) {
     let was_overlay;
     let (restart, cancel, waiting, released) = {
         let mut state = ctx.lock();
-        let conn = state.connection.clone();
-        let cancel = conn
-            .clone()
-            .zip(state.session.clone())
-            .filter(|_| state.prompting);
+        let cancel = state.session.clone().filter(|_| state.prompting);
         let released = state.retire_terminals();
         let waiting = state.reset_chat();
         was_overlay = page::overlay(&state);
         state.history_open = false;
         state.picking = false;
-        let restart = conn.filter(|_| state.phase == Phase::Ready);
+        let restart = state
+            .connection
+            .clone()
+            .filter(|_| state.phase == Phase::Ready);
         if restart.is_some() {
             state.session = None;
             state.choices.clear();
@@ -527,9 +528,6 @@ pub fn new_chat(ctx: &Ctx) {
     };
     answer_cancelled(waiting);
     terminals::release_all(ctx, released);
-    if let Some((conn, session)) = cancel {
-        conn.notify("session/cancel", json!({"sessionId": session}));
-    }
     page::touch(ctx, &Dirty::ALL);
     if was_overlay {
         page::render(ctx);
@@ -537,6 +535,9 @@ pub fn new_chat(ctx: &Ctx) {
     if let Some((conn, generation)) = restart {
         let ctx = ctx.clone();
         thread::spawn(move || {
+            if let Some(session) = cancel {
+                conn.notify("session/cancel", json!({"sessionId": session}));
+            }
             if let Err(message) = open_session(&ctx, generation, &conn) {
                 fail(&ctx, generation, message);
             }
@@ -1128,10 +1129,10 @@ fn cancel_turn(ctx: &Ctx) {
         )
     };
     answer_cancelled(waiting);
+    page::touch(ctx, &[Dirty::Chat]);
     if let (Some(conn), Some(session)) = (conn, session) {
         conn.notify("session/cancel", json!({"sessionId": session}));
     }
-    page::touch(ctx, &[Dirty::Chat]);
 }
 
 /// Ends the running turn without sending a queued message.
@@ -1386,12 +1387,11 @@ fn permission(ctx: &Ctx, params: &Value) -> Result<Value, AcpError> {
 
 /// Ends the agent when the plugin ends.
 pub fn shutdown(state: &Mutex<State>) {
-    let connection = state
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .connection
-        .take();
+    let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+    let connection = state.connection.take();
+    let turn = state.session.take().filter(|_| state.prompting);
+    drop(state);
     if let Some(connection) = connection {
-        connection.stop();
+        connection.end(turn);
     }
 }

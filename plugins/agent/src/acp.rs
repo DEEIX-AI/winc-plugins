@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -19,6 +20,9 @@ pub const INTERNAL: i64 = -32603;
 /// The code of the error of a request that the end of the agent process cut short.
 pub const CLOSED: i64 = -32099;
 const STDERR_TAIL: usize = 4000;
+/// How long a stopped agent has to end its commands and leave. Winc waits 2 seconds for the
+/// plugin when it closes.
+const EXIT_GRACE: Duration = Duration::from_millis(1500);
 
 /// An error object of a JSON-RPC reply.
 #[derive(Debug, Clone)]
@@ -253,20 +257,43 @@ impl Connection {
         let _ = self.write(&message);
     }
 
-    /// Ends the process. Closing its input first lets agents started through a launcher
-    /// stop together with it.
-    pub fn stop(&self) {
+    /// Ends the process and waits for it. The running turn of the session `turn` is cancelled
+    /// and the input closed, so that the agent can end the commands it started. It is killed
+    /// when it is still there after [`EXIT_GRACE`].
+    pub fn end(self: &Arc<Self>, turn: Option<String>) {
         self.stopped.store(true, Relaxed);
-        self.stdin
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        if let Ok(mut child) = self.child.lock() {
-            let _ = child.kill();
+        // A write blocks while the agent does not read its input, until the process is killed.
+        let conn = self.clone();
+        thread::spawn(move || {
+            if let Some(session) = turn {
+                conn.notify("session/cancel", json!({"sessionId": session}));
+            }
+            conn.stdin
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take();
+        });
+        let deadline = Instant::now() + EXIT_GRACE;
+        while let Ok(mut child) = self.child.lock()
+            && child.try_wait().ok().flatten().is_none()
+        {
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                return;
+            }
+            drop(child);
+            thread::sleep(Duration::from_millis(20));
         }
     }
 
-    /// Whether [`Connection::stop`] ended the process.
+    /// [`Connection::end`] on a thread of its own.
+    pub fn stop(self: &Arc<Self>, turn: Option<String>) {
+        self.stopped.store(true, Relaxed);
+        let conn = self.clone();
+        thread::spawn(move || conn.end(turn));
+    }
+
+    /// Whether [`Connection::end`] or [`Connection::stop`] ended the process.
     pub fn was_stopped(&self) -> bool {
         self.stopped.load(Relaxed)
     }
