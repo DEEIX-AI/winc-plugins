@@ -86,8 +86,11 @@ impl Handler for Agent {
                 let mut state = ctx.lock();
                 let changed = state.settings != settings;
                 state.settings = settings;
-                // The agent reads its key when it starts.
-                if changed && matches!(state.phase, Phase::NeedAuth | Phase::Failed(_)) {
+                // The agent reads its key when it starts. A past chat that loads goes on.
+                let starting = matches!(state.phase, Phase::Working(_)) && state.session.is_none();
+                if changed
+                    && (starting || matches!(state.phase, Phase::NeedAuth | Phase::Failed(_)))
+                {
                     run(&ctx, session::restart);
                 }
             }

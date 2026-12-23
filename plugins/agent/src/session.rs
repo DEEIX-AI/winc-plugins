@@ -224,7 +224,6 @@ fn establish(
             state
                 .queue
                 .retain(|queued| !queued.text.is_empty() || !queued.context.is_empty());
-            state.paused &= !state.queue.is_empty();
         }
     }
     open_session(ctx, generation, &conn)
@@ -871,6 +870,7 @@ fn run_turn(ctx: &Ctx, turn: Turn) {
             Dirty::Actions,
             Dirty::Status,
             Dirty::Commands,
+            Dirty::Attachments,
         ],
     );
     history::note_turn(ctx);
@@ -1028,7 +1028,7 @@ pub fn send(ctx: &Ctx, text: &str) {
             }
         } else {
             let id = state.enqueue(text, images, context);
-            if state.stop_sent.is_some() || (state.paused && !state.prompting) {
+            if state.stop_sent.is_some() {
                 state.send_now.get_or_insert(id);
             }
             None
@@ -1078,7 +1078,7 @@ pub fn send_now(ctx: &Ctx, id: u64) {
             return;
         }
         state.send_now = Some(id);
-        state.paused = false;
+        state.paused = 0;
         state.prompting
     };
     if running {
@@ -1093,7 +1093,6 @@ pub fn unqueue(ctx: &Ctx, id: u64) {
     {
         let mut state = ctx.lock();
         state.queue.retain(|queued| queued.id != id);
-        state.paused &= !state.queue.is_empty();
         if state.send_now == Some(id) {
             state.send_now = None;
         }
@@ -1102,7 +1101,8 @@ pub fn unqueue(ctx: &Ctx, id: u64) {
 }
 
 /// Handles the end of a turn. When the agent wants the user to sign in first, the message
-/// `draft` leaves the chat, which had `before` entries, and is the next one to be sent.
+/// `draft` leaves the chat, which had `before` entries, and is the next one to be sent. After a
+/// tool call the entries stay and the message waits for the user, so that nothing runs twice.
 fn finish_turn(
     ctx: &Ctx,
     generation: u64,
@@ -1137,11 +1137,16 @@ fn finish_turn(
             }
             Err(error) if error.code == AUTH_REQUIRED && !state.auth.is_empty() => {
                 state.phase = Phase::NeedAuth;
-                state.items.truncate(before);
+                let ran = state.tools.len() > state.turn_tools;
+                if !ran {
+                    state.items.truncate(before);
+                }
                 let (text, images, context) = draft;
                 let id = state.enqueue(text, images, context);
                 state.queue.rotate_right(1);
-                if state.stop_sent.is_none() {
+                if ran || state.stop_sent.is_some() {
+                    state.paused = id;
+                } else {
                     state.send_now.get_or_insert(id);
                 }
                 done = true;
@@ -1177,7 +1182,7 @@ fn cancel_turn(ctx: &Ctx) {
         )
     };
     answer_cancelled(waiting);
-    page::touch(ctx, &[Dirty::Chat]);
+    page::touch(ctx, &[Dirty::Chat, Dirty::Status]);
     if let (Some(conn), Some(session)) = (conn, session) {
         conn.notify("session/cancel", json!({"sessionId": session}));
     }
@@ -1192,7 +1197,7 @@ pub fn stop(ctx: &Ctx) {
             return;
         }
         state.send_now = None;
-        state.paused = !state.queue.is_empty();
+        state.paused = state.next_id;
         let first = *state.stop_sent.get_or_insert_with(Instant::now);
         let stuck = first.elapsed() >= STOP_WAIT;
         if stuck {
@@ -1428,7 +1433,7 @@ fn permission(ctx: &Ctx, params: &Value) -> Result<Value, AcpError> {
         ));
     };
     let (answer, choice) = channel();
-    let (dirty, id, files) = {
+    let (dirty, id) = {
         let mut state = ctx.lock();
         if state.session.as_deref() != params["sessionId"].as_str() {
             return Err(AcpError::new(acp::INVALID_PARAMS, "Unknown session."));

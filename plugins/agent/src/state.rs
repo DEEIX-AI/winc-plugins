@@ -406,9 +406,9 @@ pub struct State {
     /// The queued message to send as soon as the agent is ready and idle, even when the others
     /// are paused.
     pub send_now: Option<u64>,
-    /// Whether the queued messages wait for the user because a turn was stopped or failed. It is
-    /// set only while messages are queued.
-    pub paused: bool,
+    /// The id of the last queued message that waits for the user because a turn was stopped or
+    /// failed. The messages before it wait too.
+    pub paused: u64,
     /// When the user first stopped the running turn.
     pub stop_sent: Option<Instant>,
     /// The action that waits for a confirmation.
@@ -480,7 +480,7 @@ impl State {
             quiet: false,
             queue: Vec::new(),
             send_now: None,
-            paused: false,
+            paused: 0,
             stop_sent: None,
             confirm: None,
             next_id: 0,
@@ -629,16 +629,16 @@ impl State {
         self.terminals.clear();
         self.queue.clear();
         self.send_now = None;
-        self.paused = false;
+        self.paused = 0;
         self.confirm = None;
         waiting
     }
 
     /// Ends the running turn, if there is one. The queued messages pause unless the turn is
-    /// `done`. The waiting requests are returned to be answered.
+    /// `done` or the user has chosen the next one. The waiting requests are returned to be answered.
     pub fn end_turn(&mut self, done: bool) -> Vec<Sender<Option<String>>> {
-        if self.prompting && !done {
-            self.paused = !self.queue.is_empty();
+        if self.prompting && !done && self.send_now.is_none() {
+            self.paused = self.next_id;
         }
         self.prompting = false;
         self.quiet = false;
@@ -704,16 +704,15 @@ impl State {
     }
 
     /// Removes and returns the next queued message. The one of `send_now` goes first, then the
-    /// oldest unless the queue is paused.
+    /// oldest that is not paused.
     pub fn next_queued(&mut self) -> Option<Queued> {
         let chosen = self
             .send_now
             .take()
             .and_then(|id| self.queue.iter().position(|queued| queued.id == id));
-        let at = chosen.or((!self.paused && !self.queue.is_empty()).then_some(0))?;
-        let next = self.queue.remove(at);
-        self.paused &= !self.queue.is_empty();
-        Some(next)
+        let paused = self.paused;
+        let at = chosen.or_else(|| self.queue.iter().position(|queued| queued.id > paused))?;
+        Some(self.queue.remove(at))
     }
 
     /// Adds an image to the end of the conversation.

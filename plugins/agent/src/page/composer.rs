@@ -171,7 +171,7 @@ pub(super) fn composer_node(ctx: &Ctx, state: &State) -> Value {
 /// remove it.
 pub(super) fn queued_node(ctx: &Ctx, state: &State, queued: &Queued) -> Value {
     let note = match state.phase {
-        _ if state.paused => UI_QUEUED_PAUSED,
+        _ if queued.id <= state.paused => UI_QUEUED_PAUSED,
         Phase::Ready if state.prompting => UI_QUEUED,
         Phase::Working(_) => UI_QUEUED,
         _ => UI_QUEUED_PAUSED,
