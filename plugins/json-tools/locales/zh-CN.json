@@ -21,7 +21,7 @@
   "problem.value": "此处应为值。",
   "problem.comma": "此处应为逗号或右括号。",
   "problem.string": "文本缺少右引号。",
-  "problem.escape": "\\u 后面应有四位十六进制数字。",
+  "problem.escape": "转义中应为十六进制数字。",
   "problem.alias": "别名没有对应的锚点。",
   "problem.aliases": "别名重复的值过多。",
   "rows": "展开的行过多，折叠一部分后可查看其余内容。",

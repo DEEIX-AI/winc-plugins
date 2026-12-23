@@ -232,7 +232,17 @@ impl Json<'_> {
                     Some('r') => out.push('\r'),
                     Some('b') => out.push('\u{8}'),
                     Some('f') => out.push('\u{c}'),
+                    Some('v') => out.push('\u{b}'),
+                    Some('0') => out.push('\0'),
                     Some('\n') => {}
+                    Some('\r') => drop(self.eat('\n')),
+                    Some('x') => {
+                        let Some(code) = self.hex(0, 2) else {
+                            return self.fail("problem.escape");
+                        };
+                        self.i += 2;
+                        out.push(char::from(code as u8));
+                    }
                     Some('u') => out.push(self.unicode()?),
                     Some(c) => out.push(c),
                     None => return self.fail("problem.string"),
@@ -244,13 +254,13 @@ impl Json<'_> {
 
     /// Reads the digits after `\u`, and a second escape when both form one character.
     fn unicode(&mut self) -> Read<char> {
-        let Some(high) = self.hex(0) else {
+        let Some(high) = self.hex(0, 4) else {
             return self.fail("problem.escape");
         };
         self.i += 4;
         if (0xd800..0xdc00).contains(&high)
             && self.text[self.i..].starts_with("\\u")
-            && let Some(low @ 0xdc00..0xe000) = self.hex(2)
+            && let Some(low @ 0xdc00..0xe000) = self.hex(2, 4)
         {
             self.i += 6;
             let code = 0x10000 + ((high - 0xd800) << 10) + (low - 0xdc00);
@@ -259,8 +269,8 @@ impl Json<'_> {
         Ok(char::from_u32(high).unwrap_or(char::REPLACEMENT_CHARACTER))
     }
 
-    fn hex(&self, skip: usize) -> Option<u32> {
-        let digits = self.text.get(self.i + skip..self.i + skip + 4)?;
+    fn hex(&self, skip: usize, len: usize) -> Option<u32> {
+        let digits = self.text.get(self.i + skip..self.i + skip + len)?;
         let valid = digits.bytes().all(|b| b.is_ascii_hexdigit());
         valid.then(|| u32::from_str_radix(digits, 16).ok())?
     }

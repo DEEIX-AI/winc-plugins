@@ -21,7 +21,7 @@
   "problem.value": "expected a value.",
   "problem.comma": "expected a comma or a closing bracket.",
   "problem.string": "the text has no closing quote.",
-  "problem.escape": "expected four hexadecimal digits after \\u.",
+  "problem.escape": "expected hexadecimal digits in the escape.",
   "problem.alias": "the alias names no anchor above it.",
   "problem.aliases": "the aliases repeat too many values.",
   "rows": "Too many open rows. Collapse some to see the rest.",
