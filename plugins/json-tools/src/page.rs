@@ -177,6 +177,7 @@ impl Handler for Plugin {
                     columns: false,
                     group: None,
                     rows: Vec::new(),
+                    problem: None,
                     note: None,
                 };
                 let _ = thread::Builder::new()
@@ -278,7 +279,9 @@ struct View {
     /// The open group of values of the same field.
     group: Option<usize>,
     rows: Vec<Row>,
-    /// A message above the tree and whether it is an error.
+    /// Why the document has no values or not the current ones, and whether it is an error.
+    problem: Option<(String, bool)>,
+    /// What the last action has to say, in the same form. Hides `problem`.
     note: Option<(String, bool)>,
 }
 
@@ -538,6 +541,7 @@ impl View {
         self.data.name = doc.name;
         self.data.place = doc.place;
         self.note = None;
+        self.problem = None;
         match read::read(&doc.text, &doc.language, lines) {
             Ok(root) => {
                 let first = self.data.root.is_none();
@@ -550,7 +554,7 @@ impl View {
             }
             Err(problem) if problem.key == "empty" || doc.text.trim().is_empty() => {
                 self.data.root = None;
-                self.note = Some((self.link.host.tr("empty").to_owned(), false));
+                self.problem = Some((self.link.host.tr("empty").to_owned(), false));
             }
             Err(problem) => {
                 let messages = self.link.host.messages();
@@ -561,7 +565,7 @@ impl View {
                     ("column", &*column.to_string()),
                     ("reason", &*reason),
                 ];
-                self.note = Some((messages.format("problem", &args), true));
+                self.problem = Some((messages.format("problem", &args), true));
             }
         }
         self.draw();
@@ -676,7 +680,9 @@ impl View {
 
     fn event(&mut self, method: &str, p: &Value) {
         let id = p["id"].as_str().unwrap_or_default();
-        self.note = self.note.take().filter(|_| method == "winc/input");
+        if matches!(method, "winc/click" | "winc/change" | "winc/key") {
+            self.note = None;
+        }
         match (method, id) {
             ("winc/input", "find") => {
                 let query = p["value"].as_str().unwrap_or_default();
@@ -816,7 +822,7 @@ impl View {
     fn draw(&mut self) {
         let host = self.link.host.clone();
         let mut note = Vec::new();
-        if let Some((text, error)) = &self.note {
+        if let Some((text, error)) = self.note.as_ref().or(self.problem.as_ref()) {
             note.push(match error {
                 true => json!({"type":"text","tone":"warning","text":text}),
                 false => muted(text.as_str()),
