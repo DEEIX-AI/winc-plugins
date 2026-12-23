@@ -161,7 +161,22 @@ pub fn focus_input(ctx: &Ctx) {
     touch(ctx, &[]);
 }
 
+/// Shows an item in the status bar while the agent waits for approval.
+fn show_waiting(ctx: &Ctx) {
+    let text = {
+        let mut state = ctx.lock();
+        let waiting = state.waiting_approval();
+        if std::mem::replace(&mut state.waiting_shown, waiting) == waiting {
+            return;
+        }
+        let agent = agents::find(&state.agents, &state.provider);
+        waiting.then(|| ctx.format(STATUS_APPROVAL_ITEM, &[("agent", &agent.name)]))
+    };
+    winc::set_status(&ctx.host, "approval", text.as_deref());
+}
+
 fn flush(ctx: &Ctx) {
+    show_waiting(ctx);
     images::upload(ctx);
     flush_nodes(ctx);
     images::release(ctx);

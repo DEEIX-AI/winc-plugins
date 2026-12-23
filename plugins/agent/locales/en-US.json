@@ -136,6 +136,7 @@
   "ui.customArgsHint": "One argument per line. The command must speak ACP.",
   "ui.customReconnectNote": "Saving a new command reconnects the agent and ends the current chat.",
   "status.approval": "Waiting for your approval",
+  "status.approvalItem": "{agent}: waiting for your approval",
   "confirm.running": "The reply in progress will stop.",
   "confirm.queued": "Queued messages will be discarded.",
   "confirm.stopNew": "Stop and start a new chat",

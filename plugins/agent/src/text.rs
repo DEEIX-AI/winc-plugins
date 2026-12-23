@@ -84,6 +84,7 @@ pub const STATUS_AUTH: &str = "status.auth";
 pub const STATUS_READY: &str = "status.ready";
 pub const STATUS_WORKING: &str = "status.working";
 pub const STATUS_APPROVAL: &str = "status.approval";
+pub const STATUS_APPROVAL_ITEM: &str = "status.approvalItem";
 
 pub const STEP_REGISTRY: &str = "step.registry";
 pub const STEP_DOWNLOAD: &str = "step.download";

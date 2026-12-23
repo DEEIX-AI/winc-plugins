@@ -136,6 +136,7 @@
   "ui.customArgsHint": "每行一个参数。命令必须支持 ACP。",
   "ui.customReconnectNote": "保存新命令会重新连接智能体，并结束当前对话。",
   "status.approval": "正在等待您的批准",
+  "status.approvalItem": "{agent}：正在等待您的批准",
   "confirm.running": "正在进行的回复将会停止。",
   "confirm.queued": "排队的消息将被丢弃。",
   "confirm.stopNew": "停止并开始新对话",

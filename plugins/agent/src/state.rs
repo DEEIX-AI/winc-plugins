@@ -355,6 +355,8 @@ pub struct State {
     pub input_look: String,
     /// The faded icon the chat view was last drawn with, as text. `None` when it had none.
     pub backdrop_seen: Option<String>,
+    /// Whether the status bar says that the agent waits for approval.
+    pub waiting_shown: bool,
     /// Whether the chat was last drawn without its sentence because the dock has content.
     pub compact_seen: bool,
     /// The names of the commands listed above the composer when it was last drawn.
@@ -447,6 +449,7 @@ impl State {
             changes_open: false,
             input_look: String::new(),
             backdrop_seen: None,
+            waiting_shown: false,
             compact_seen: false,
             shown_commands: Vec::new(),
             slash_at: 0,

@@ -444,6 +444,11 @@ pub fn drop_image(host: &Host, key: &str) {
     host.notify("winc/putImage", json!({"key": key, "data": null}));
 }
 
+/// `winc/setStatus`: the item `id` in the status bar. `None` removes it.
+pub fn set_status(host: &Host, id: &str, text: Option<&str>) {
+    host.notify("winc/setStatus", json!({"id": id, "text": text}));
+}
+
 /// `winc/notify`: a notice of Winc.
 pub fn notify(host: &Host, message: &str, error: bool) {
     let mut params = json!({"message": message});
