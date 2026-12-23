@@ -33,6 +33,8 @@ const CLIENT_NAME: &str = "winc-agent";
 /// checked.
 const QUIET_AFTER: Duration = Duration::from_millis(800);
 const QUIET_POLL: Duration = Duration::from_millis(200);
+/// How long after Stop another Stop ends an agent that is still working on the turn.
+const STOP_WAIT: Duration = Duration::from_secs(5);
 /// How often the dots of the working line change.
 const TICK: Duration = Duration::from_millis(400);
 
@@ -56,8 +58,7 @@ pub fn connect(ctx: &Ctx) {
             page::touch(ctx, &[Dirty::Chat]);
             return;
         }
-        let waiting = state.take_waiting();
-        state.prompting = false;
+        let waiting = state.end_turn(false);
         let lost = state
             .workspace
             .as_ref()
@@ -218,6 +219,7 @@ fn establish(
             state
                 .queue
                 .retain(|queued| !queued.text.is_empty() || !queued.context.is_empty());
+            state.paused &= !state.queue.is_empty();
         }
     }
     open_session(ctx, generation, &conn)
@@ -355,16 +357,13 @@ pub fn dispose(ctx: &Ctx) {
         state.choices.clear();
         state.commands.clear();
         state.launch = None;
-        state.prompting = false;
         state.replaying = false;
-        state.quiet = false;
-        state.send_now = None;
         state.phase = Phase::Idle;
         let auth = state.auth_run.take().and_then(|run| run.terminal);
         (
             state.connection.take(),
             turn,
-            state.take_waiting(),
+            state.end_turn(false),
             state.retire_terminals(),
             auth,
         )
@@ -794,7 +793,6 @@ fn begin(state: &mut State, draft: Draft) -> Result<Turn, Draft> {
     };
     let (text, images, context) = draft;
     state.prompting = true;
-    state.paused = false;
     state.turn += 1;
     state.turn_tools = state.tools.len();
     state.quiet = true;
@@ -968,7 +966,7 @@ pub fn link_changed(ctx: &Ctx, host: &str, link: &str) {
 
 /// Sends `text` as the next message of the conversation. While the agent works, the message
 /// waits in the queue. When the agent is not running, it is started and the message is sent as
-/// soon as it is ready.
+/// soon as it is ready. Messages that were paused before stay paused.
 pub fn send(ctx: &Ctx, text: &str) {
     let text = text.trim().to_owned();
     let (turn, start) = {
@@ -992,7 +990,10 @@ pub fn send(ctx: &Ctx, text: &str) {
                 }
             }
         } else {
-            state.enqueue(text, images, context);
+            let id = state.enqueue(text, images, context);
+            if state.stop_sent.is_some() || (state.paused && !state.prompting) {
+                state.send_now.get_or_insert(id);
+            }
             None
         };
         (turn, idle)
@@ -1010,7 +1011,7 @@ pub fn send(ctx: &Ctx, text: &str) {
 }
 
 /// Sends the next queued message when the agent is ready and idle.
-fn send_next(ctx: &Ctx) {
+pub fn send_next(ctx: &Ctx) {
     let turn = {
         let mut state = ctx.lock();
         if state.phase != Phase::Ready || state.prompting {
@@ -1030,8 +1031,8 @@ fn send_next(ctx: &Ctx) {
     run_turn(ctx, turn);
 }
 
-/// Sends the queued message `id` first. A running turn is cancelled and the message goes out
-/// once that turn has ended.
+/// Sends the queued message `id` first and ends the pause of the queue. A running turn is
+/// cancelled and the message goes out once that turn has ended.
 pub fn send_now(ctx: &Ctx, id: u64) {
     let running = {
         let mut state = ctx.lock();
@@ -1039,6 +1040,7 @@ pub fn send_now(ctx: &Ctx, id: u64) {
             return;
         }
         state.send_now = Some(id);
+        state.paused = false;
         state.prompting
     };
     if running {
@@ -1053,6 +1055,7 @@ pub fn unqueue(ctx: &Ctx, id: u64) {
     {
         let mut state = ctx.lock();
         state.queue.retain(|queued| queued.id != id);
+        state.paused &= !state.queue.is_empty();
         if state.send_now == Some(id) {
             state.send_now = None;
         }
@@ -1067,15 +1070,14 @@ fn finish_turn(
     conn: &Connection,
     result: Result<Value, AcpError>,
 ) {
-    let (next, waiting) = {
+    // A closed connection takes no message, and the queue waits for the next one.
+    let open = !matches!(&result, Err(error) if error.code == acp::CLOSED);
+    let waiting = {
         let mut state = ctx.lock();
         if state.generation != generation || state.session.as_deref() != Some(session) {
             return;
         }
-        state.prompting = false;
-        state.quiet = false;
-        let waiting = state.take_waiting();
-        let mut next = false;
+        let mut done = false;
         match result {
             Ok(reply) => {
                 let stop = reply["stopReason"].as_str();
@@ -1090,7 +1092,7 @@ fn finish_turn(
                     let text = ctx.tr(key);
                     notice(&mut state, text, tone);
                 }
-                next = stop != Some("cancelled") || state.send_now.is_some();
+                done = stop != Some("cancelled");
             }
             Err(error) if error.code == AUTH_REQUIRED && !state.auth.is_empty() => {
                 state.phase = Phase::NeedAuth;
@@ -1102,15 +1104,12 @@ fn finish_turn(
                 notice(&mut state, text, "error");
             }
         }
-        if !next {
-            state.send_now = None;
-        }
-        (next, waiting)
+        state.end_turn(done)
     };
     answer_cancelled(waiting);
     page::touch(ctx, &Dirty::ALL);
     review::refresh(ctx);
-    if next {
+    if open {
         send_next(ctx);
     }
 }
@@ -1135,14 +1134,29 @@ fn cancel_turn(ctx: &Ctx) {
     }
 }
 
-/// Ends the running turn without sending a queued message.
+/// Ends the running turn and pauses the queued messages. An agent that is still working on the
+/// turn [`STOP_WAIT`] after the first call is started again.
 pub fn stop(ctx: &Ctx) {
-    {
+    let stuck = {
         let mut state = ctx.lock();
+        if !state.prompting {
+            return;
+        }
         state.send_now = None;
-        state.paused = state.prompting && !state.queue.is_empty();
+        state.paused = !state.queue.is_empty();
+        let first = *state.stop_sent.get_or_insert_with(Instant::now);
+        let stuck = first.elapsed() >= STOP_WAIT;
+        if stuck {
+            let text = ctx.tr(NOTICE_STOPPED);
+            notice(&mut state, text, "warning");
+        }
+        stuck
+    };
+    if stuck {
+        restart(ctx);
+    } else {
+        cancel_turn(ctx);
     }
-    cancel_turn(ctx);
 }
 
 /// Handles a message of the agent. `conn` is checked against the current connection.
@@ -1195,9 +1209,6 @@ fn closed(ctx: &Ctx, generation: u64, conn: &Arc<Connection>) {
         }
         state.connection = None;
         state.session = None;
-        state.prompting = false;
-        state.quiet = false;
-        state.send_now = None;
         released = state.retire_terminals();
         if !conn.was_stopped() {
             state.phase = Phase::Failed(describe(
@@ -1206,7 +1217,7 @@ fn closed(ctx: &Ctx, generation: u64, conn: &Arc<Connection>) {
                 &AcpError::new(acp::CLOSED, String::new()),
             ));
         }
-        state.take_waiting()
+        state.end_turn(false)
     };
     answer_cancelled(waiting);
     terminals::release_all(ctx, released);

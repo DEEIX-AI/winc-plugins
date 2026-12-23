@@ -413,6 +413,7 @@ fn opened(
             }
             remember(ctx, false);
             page::touch(ctx, &Dirty::ALL);
+            crate::session::send_next(ctx);
         }
         Err(_) => {
             {

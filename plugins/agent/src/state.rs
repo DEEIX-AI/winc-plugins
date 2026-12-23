@@ -374,10 +374,14 @@ pub struct State {
     pub quiet: bool,
     /// The messages typed during a turn, in the order they are sent.
     pub queue: Vec<Queued>,
-    /// The queued message to send as soon as the cancelled turn has ended.
+    /// The queued message to send as soon as the agent is ready and idle, even when the others
+    /// are paused.
     pub send_now: Option<u64>,
-    /// Whether the queued messages wait because the user stopped the reply.
+    /// Whether the queued messages wait for the user because a turn was stopped or failed. It is
+    /// set only while messages are queued.
     pub paused: bool,
+    /// When the user first stopped the running turn.
+    pub stop_sent: Option<Instant>,
     /// The action that waits for a confirmation.
     pub confirm: Option<Confirm>,
     /// The key of the last text the agent wrote to each file, by path.
@@ -448,6 +452,7 @@ impl State {
             queue: Vec::new(),
             send_now: None,
             paused: false,
+            stop_sent: None,
             confirm: None,
             last_written: HashMap::new(),
             next_id: 0,
@@ -587,19 +592,29 @@ impl State {
 
     /// Forgets the conversation. The waiting requests are returned to be answered.
     pub fn reset_chat(&mut self) -> Vec<Sender<Option<String>>> {
-        let waiting = self.take_waiting();
+        let waiting = self.end_turn(false);
         self.items.clear();
         self.tools.clear();
         self.terminals.clear();
         self.attachments.clear();
         self.context.clear();
-        self.prompting = false;
-        self.quiet = false;
         self.queue.clear();
         self.send_now = None;
         self.paused = false;
         self.confirm = None;
         waiting
+    }
+
+    /// Ends the running turn, if there is one. The queued messages pause unless the turn is
+    /// `done`. The waiting requests are returned to be answered.
+    pub fn end_turn(&mut self, done: bool) -> Vec<Sender<Option<String>>> {
+        if self.prompting && !done {
+            self.paused = !self.queue.is_empty();
+        }
+        self.prompting = false;
+        self.quiet = false;
+        self.stop_sent = None;
+        self.take_waiting()
     }
 
     /// Whether leaving this chat would drop a running reply or queued messages. The changes to
@@ -637,8 +652,13 @@ impl State {
         })
     }
 
-    /// Adds a message to the end of the queue.
-    pub fn enqueue(&mut self, text: String, images: Vec<Attachment>, context: Vec<ContextItem>) {
+    /// Adds a message to the end of the queue and returns its id.
+    pub fn enqueue(
+        &mut self,
+        text: String,
+        images: Vec<Attachment>,
+        context: Vec<ContextItem>,
+    ) -> u64 {
         self.next_id += 1;
         self.queue.push(Queued {
             id: self.next_id,
@@ -646,17 +666,20 @@ impl State {
             images,
             context,
         });
+        self.next_id
     }
 
-    /// Removes and returns the next queued message. The message chosen with Send now goes
-    /// first, then the oldest.
+    /// Removes and returns the next queued message. The one of `send_now` goes first, then the
+    /// oldest unless the queue is paused.
     pub fn next_queued(&mut self) -> Option<Queued> {
         let chosen = self
             .send_now
             .take()
             .and_then(|id| self.queue.iter().position(|queued| queued.id == id));
-        let at = chosen.unwrap_or(0);
-        (at < self.queue.len()).then(|| self.queue.remove(at))
+        let at = chosen.or((!self.paused && !self.queue.is_empty()).then_some(0))?;
+        let next = self.queue.remove(at);
+        self.paused &= !self.queue.is_empty();
+        Some(next)
     }
 
     /// Adds an image to the end of the conversation.

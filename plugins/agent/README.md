@@ -39,7 +39,8 @@ the custom agent do not show it. While the chat is empty, the panel shows only t
 **Ask a question or describe a change.** It makes room while something shows above the input, such
 as the list of commands, a confirmation or the changed files. Type a message and press **Enter** or choose
 **Send**. **Shift+Enter** starts a new line. **Stop** ends a reply and **New chat** opens a new
-session. Open or close the panel with the
+session. When the agent is still working 5 seconds after **Stop**, choose **Stop** again to start
+the agent anew. Open or close the panel with the
 button at the right end of the status bar. The panel sits on the right of the editor, and you can
 drag its edge to resize it.
 
@@ -65,7 +66,8 @@ sends after this reply**, with a **Stop and send** link and a **Remove** link. *
 stops the current reply, waits for it to end and sends that message. When a reply ends normally,
 the queued messages are sent one at a time in order. **Stop** ends the reply with the notice
 **Reply stopped.** and sends nothing, and the messages that are left show that they are paused,
-each with a **Send now** link. Queued messages are dropped when you start a new chat or switch
+each with a **Send now** link. A reply that ends with an error pauses them too. They stay paused
+when you send another message, until you choose **Send now**. Queued messages are dropped when you start a new chat or switch
 agents.
 
 Tool calls that have details show a right or down arrow before their icon. Choose the title or
