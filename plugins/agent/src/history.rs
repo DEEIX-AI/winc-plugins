@@ -424,6 +424,10 @@ fn opened(
                     return;
                 }
                 state.replaying = false;
+                // The agent can end right after its reply.
+                if state.connection.is_none() {
+                    return;
+                }
                 state.resume = None;
                 state.take_waiting(None);
                 state.turn_tools = state.tools.len();

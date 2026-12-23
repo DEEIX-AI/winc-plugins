@@ -281,7 +281,7 @@ pub fn open_session(ctx: &Ctx, generation: u64, conn: &Arc<Connection>) -> Resul
     apply_memory(conn, session, &memory, &provider_id, &mut choices);
     {
         let mut state = ctx.lock();
-        if state.generation != generation {
+        if state.generation != generation || state.connection.is_none() {
             return Ok(());
         }
         if state.conversation_shown() {
