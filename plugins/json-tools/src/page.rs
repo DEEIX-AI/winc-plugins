@@ -809,6 +809,9 @@ impl View {
                     self.toggle(&path);
                 }
             }
+            "up" if self.searching() && self.current().is_none_or(|row| row == 0) => {
+                self.selected = None;
+            }
             "up" | "down" => {
                 let next = match (self.current(), key) {
                     (None, _) => 0,
