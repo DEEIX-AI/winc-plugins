@@ -37,9 +37,10 @@ const MAX_SHOWN: usize = 300;
 const OPEN_ROWS: usize = 60;
 /// Characters of a value in a row.
 const MAX_CELL: usize = 100;
-/// Characters of a value in the details.
-const MAX_VALUE: usize = 100_000;
-/// Characters of a code block that is not editable.
+/// Characters of a value in the details. As Markdown it takes less than the 256 KiB that Winc
+/// shows.
+const MAX_VALUE: usize = 87_000;
+/// Characters of a code block.
 const MAX_CODE: usize = 2000;
 /// Values copied from the search results into the details.
 const MAX_COPIED: usize = 20_000;
@@ -355,15 +356,14 @@ fn button(host: &Host, id: &str, icon: &str) -> Value {
 }
 
 /// A block of text that can be selected.
-fn code(id: &str, text: &str, language: &str) -> Value {
+fn code(text: &str, language: &str) -> Value {
     let text = clip(&text.replace("\r\n", "\n"), MAX_VALUE - 1);
     if text.chars().count() <= MAX_CODE {
         return json!({"type":"code","text":text,"language":language});
     }
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    let id = format!("{id}:{:x}", hasher.finish());
-    json!({"type":"code","id":id,"editable":true,"disabled":true,"text":text,"language":language})
+    let ticks = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(ticks.max(2) + 1);
+    json!({"type":"markdown","source":format!("{fence}{language}\n{text}\n{fence}")})
 }
 
 /// The colored text of `node` on one line.
@@ -1163,7 +1163,7 @@ impl View {
             nodes.push(muted(count("matches", self.hits.total)));
             let found = self.hits.paths.iter().filter_map(|path| root.at_path(path));
             if let Some(list) = copied(found, MAX_COPIED) {
-                nodes.push(code("value", &write::json(&list, true, MAX_VALUE), "json"));
+                nodes.push(code(&write::json(&list, true, MAX_VALUE), "json"));
             }
             return nodes;
         };
@@ -1198,11 +1198,11 @@ impl View {
             let mut sections = [(); 2].map(|()| json!({"type":"box","children":[]}));
             match self.section {
                 Some(0) => {
-                    sections[0] = code("value", &write::json(node, true, MAX_VALUE), "json");
+                    sections[0] = code(&write::json(node, true, MAX_VALUE), "json");
                 }
                 Some(1) => {
                     let schema = write::json(&write::schema(node), true, MAX_VALUE);
-                    sections[1] = code("schema", &schema, "json");
+                    sections[1] = code(&schema, "json");
                 }
                 _ => {}
             }
@@ -1213,13 +1213,13 @@ impl View {
             let empty = json!({"type":"box","children":[]});
             let children = match self.second {
                 true => [empty, self.related(root, path)],
-                false => [code("value", &write::plain(node), ""), empty],
+                false => [code(&write::plain(node), ""), empty],
             };
             nodes.push(json!({"type":"tabs","id":"view",
                 "titles":[host.tr("value"),host.tr("related")],
                 "selected":usize::from(self.second),"children":children}));
         } else {
-            nodes.push(code("value", &write::plain(node), ""));
+            nodes.push(code(&write::plain(node), ""));
         }
         nodes
     }
@@ -1578,15 +1578,11 @@ fn describe(host: &Host, hint: &Hint) -> Vec<Value> {
             if !nodes.is_empty() {
                 out.push(facts(&nodes));
             }
-            out.push(code("header", &write::json(header, true, MAX_CODE), "json"));
-            out.push(code(
-                "payload",
-                &write::json(payload, true, MAX_VALUE),
-                "json",
-            ));
+            out.push(code(&write::json(header, true, MAX_CODE), "json"));
+            out.push(code(&write::json(payload, true, MAX_VALUE), "json"));
             out
         }
-        Hint::Json(node) => vec![code("nested", &write::json(node, true, MAX_VALUE), "json")],
+        Hint::Json(node) => vec![code(&write::json(node, true, MAX_VALUE), "json")],
         Hint::Uuid(version) => vec![facts(&[(host.tr("uuid.version"), version.to_string())])],
         Hint::Date | Hint::Email | Hint::Address => Vec::new(),
     }
