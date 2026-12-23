@@ -69,6 +69,10 @@ fn question(lines: Vec<Value>, yes: (String, bool), no: String) -> Value {
 fn leave_card(ctx: &Ctx, state: &State, leave: &Leave) -> Value {
     let lost: Vec<String> = [
         (state.prompting, CONFIRM_RUNNING),
+        (
+            !state.prompting && state.subagents_active(),
+            CONFIRM_SUBAGENTS,
+        ),
         (!state.queue.is_empty(), CONFIRM_QUEUED),
     ]
     .into_iter()

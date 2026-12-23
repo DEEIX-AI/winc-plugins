@@ -7,11 +7,11 @@ use serde_json::Value;
 use winc_plugin::{Call, Fault, Handler, Host, Reply};
 
 use crate::agents::{self, DEFAULT_AGENT};
-use crate::state::{Ctx, Dirty, Phase, Settings, State, Workspace, answer_cancelled};
+use crate::state::{Ctx, Dirty, Item, Phase, Settings, State, Workspace, answer_cancelled};
 use crate::store::Memory;
 use crate::{
-    actions, attach, confirm, context, history, page, picker, review, session, slash, terminals,
-    winc,
+    actions, attach, confirm, context, history, page, picker, review, session, slash, subagents,
+    terminals, winc,
 };
 
 pub struct Agent {
@@ -114,7 +114,7 @@ impl Handler for Agent {
                         session::dispose(&ctx);
                         let waiting = ctx.lock().reset_chat();
                         answer_cancelled(waiting);
-                        page::touch(&ctx, &Dirty::ALL);
+                        page::render(&ctx);
                         session::connect(&ctx);
                     }
                     page::touch(&ctx, &[Dirty::Review, Dirty::Attachments]);
@@ -265,8 +265,11 @@ impl Agent {
             && params["property"] == "selected"
         {
             let open = !params["value"].is_null();
-            for item in &mut ctx.lock().items {
-                if let crate::state::Item::Thought {
+            for item in ctx.lock().all_items() {
+                if let Item::Thought {
+                    id, open: shown, ..
+                }
+                | Item::Task {
                     id, open: shown, ..
                 } = item
                     && *id == thought
@@ -287,6 +290,8 @@ impl Agent {
             "attach" => run(ctx, attach::pick),
             "new" => run(ctx, confirm::new_chat),
             "backchat" => run(ctx, session::close_view),
+            "subback" => run(ctx, subagents::back),
+            "substop" => run(ctx, subagents::stop),
             "historyback" => run(ctx, history::back),
             "confirmyes" => run(ctx, confirm::accept),
             "confirmno" => run(ctx, confirm::dismiss),
@@ -328,6 +333,9 @@ impl Agent {
                 known.open = !known.open;
             }
             page::touch(ctx, &[Dirty::Tool(tool)]);
+        } else if let Some([subagent]) = numbers(id, "sa:").as_deref() {
+            let subagent = *subagent;
+            run(ctx, move |ctx| subagents::open(ctx, subagent));
         } else if let Some([queued]) = numbers(id, "qs:").as_deref() {
             let queued = *queued as u64;
             run(ctx, move |ctx| session::send_now(ctx, queued));

@@ -622,6 +622,21 @@ pub struct ToolReport {
     pub command: Option<String>,
 }
 
+/// The reported fields of a child session. A field that is `None` was not reported, and one that
+/// holds `None` was cleared.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SubagentReport {
+    pub session: String,
+    pub title: Option<Option<String>>,
+    pub description: Option<Option<String>>,
+    pub cwd: Option<Option<String>>,
+    /// Whether the client may cancel the work of the child alone.
+    pub cancel: Option<bool>,
+    /// The state of the work, named like the status of a tool call, or `unknown`, and the
+    /// message of its error.
+    pub work: Option<(&'static str, Option<String>)>,
+}
+
 /// An entry of the plan of the agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlanEntry {
@@ -662,6 +677,15 @@ pub enum Update {
     Options(Vec<Choice>),
     Mode(String),
     Commands(Vec<AgentCommand>),
+    /// What a session reports about a child session in which a subagent works.
+    Subagent(SubagentReport),
+    /// A message from one session to another. `more` is set when `text` continues the message.
+    Directed {
+        id: String,
+        sender: Option<String>,
+        text: String,
+        more: bool,
+    },
     Ignored,
 }
 
@@ -737,6 +761,55 @@ fn commands(value: &Value) -> Vec<AgentCommand> {
 }
 
 /// Reads the `update` of a `session/update` notification.
+fn subagent_report(update: &Value) -> Option<SubagentReport> {
+    let text = |key: &str| {
+        let value = update.get(key)?;
+        Some(value.as_str().map(str::to_owned))
+    };
+    let work = update.get("state").map(|state| {
+        let status = match (state["state"].as_str(), state["stopReason"].as_str()) {
+            (Some("running"), _) => "in_progress",
+            (Some("requires_action"), _) => "pending",
+            (Some("idle"), Some("end_turn")) => "completed",
+            (Some("idle"), Some("cancelled")) => "cancelled",
+            (Some("idle"), Some("error" | "refusal" | "max_tokens" | "max_turn_requests")) => {
+                "failed"
+            }
+            _ => "unknown",
+        };
+        let error = state["error"]["message"].as_str().map(str::to_owned);
+        (status, error)
+    });
+    Some(SubagentReport {
+        session: update["sessionId"].as_str()?.to_owned(),
+        title: text("title"),
+        description: text("description"),
+        cwd: text("cwd"),
+        cancel: update
+            .get("capabilities")
+            .map(|capabilities| capabilities["cancel"].is_object()),
+        work,
+    })
+}
+
+/// A message between sessions. An update that does not change the text is left out.
+fn directed(update: &Value, more: bool) -> Option<Update> {
+    let content = update.get("content")?;
+    let parts = content
+        .as_array()
+        .map_or(std::slice::from_ref(content), Vec::as_slice);
+    let texts: Vec<&str> = parts
+        .iter()
+        .filter_map(|part| part["text"].as_str())
+        .collect();
+    Some(Update::Directed {
+        id: update["messageId"].as_str()?.to_owned(),
+        sender: update["senderSessionId"].as_str().map(str::to_owned),
+        text: texts.join("\n"),
+        more,
+    })
+}
+
 pub fn update(update: &Value) -> Update {
     let chunk = || {
         let text = update["content"]["text"].as_str()?;
@@ -776,6 +849,11 @@ pub fn update(update: &Value) -> Update {
                 })
                 .unwrap_or_default(),
         ),
+        Some("subagent_update") => {
+            subagent_report(update).map_or(Update::Ignored, Update::Subagent)
+        }
+        Some("session_message") => directed(update, false).unwrap_or(Update::Ignored),
+        Some("session_message_chunk") => directed(update, true).unwrap_or(Update::Ignored),
         Some("config_option_update") => Update::Options(config_options(&update["configOptions"])),
         Some("available_commands_update") => {
             Update::Commands(commands(&update["availableCommands"]))

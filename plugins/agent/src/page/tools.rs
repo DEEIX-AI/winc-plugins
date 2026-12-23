@@ -7,7 +7,7 @@ use crate::diffstat::line_stats;
 /// The changed files of a tool call that are listed.
 const MAX_DIFFS: usize = 5;
 /// The distance from the left edge of a tool row to its title, where the details start.
-const DETAIL_INDENT: u32 = 28;
+pub(super) const DETAIL_INDENT: u32 = 28;
 /// The colour of a command line. It comes from the theme and is legible on light and dark ones.
 const COMMAND_COLOUR: &str = "ansi:magenta";
 
@@ -224,9 +224,15 @@ fn permission_card(
     let mut heading = bold(if named {
         cut(title, MAX_TEXT)
     } else {
-        let agent = agents::find(&state.agents, &state.provider);
+        let name = match tool.owner {
+            Some(at) => {
+                let name = subagent_name(ctx, &state.subagents[at]);
+                format!("“{}”", cut_line(&name, TOOL_WIDTH))
+            }
+            None => agents::find(&state.agents, &state.provider).name.clone(),
+        };
         let action = action_text(ctx, tool);
-        ctx.format(PERM_TITLE, &[("agent", &agent.name), ("action", &action)])
+        ctx.format(PERM_TITLE, &[("agent", &name), ("action", &action)])
     });
     heading["tone"] = json!("warning");
     let mut children = vec![heading];
@@ -283,13 +289,14 @@ pub(super) fn status_name(ctx: &Ctx, status: &str) -> String {
         "completed" => TOOL_DONE,
         "failed" => TOOL_FAILED,
         "cancelled" => TOOL_CANCELLED,
+        "unknown" => TOOL_UNKNOWN,
         _ => TOOL_PENDING,
     })
 }
 
 /// The row of a tool call. With details it is a click target, else it keeps the room that a
 /// click target has around its content.
-fn tool_row(id: Option<&str>, children: Vec<Value>) -> Value {
+pub(super) fn tool_row(id: Option<&str>, children: Vec<Value>) -> Value {
     let mut row = json!({"type": "box", "direction": "row", "gap": 6, "children": children});
     if let Some(id) = id {
         row["id"] = json!(id);

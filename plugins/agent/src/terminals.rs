@@ -140,14 +140,14 @@ pub fn create(ctx: &Ctx, params: &Value) -> Result<Value, AcpError> {
         return Err(AcpError::new(INVALID_PARAMS, "Unknown session."));
     }
     let request = create_request(params)?;
-    let workspace = ctx
-        .lock()
-        .workspace
-        .clone()
-        .unwrap_or_else(|| Workspace::local(""));
-    let cwd = request
-        .cwd
-        .clone()
+    let (workspace, own) = {
+        let state = ctx.lock();
+        let owner = state.owner_of(&params["sessionId"]).flatten();
+        (state.workspace.clone(), state.directory_of(owner))
+    };
+    let workspace = workspace.unwrap_or_else(|| Workspace::local(""));
+    let cwd = (request.cwd.clone())
+        .or(own)
         .unwrap_or_else(|| workspace.path.clone());
     if !workspace.contains(&cwd) {
         return Err(AcpError::new(

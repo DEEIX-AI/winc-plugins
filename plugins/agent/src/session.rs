@@ -196,6 +196,7 @@ fn establish(
                     "fs": {"readTextFile": true, "writeTextFile": true},
                     "terminal": true,
                     "auth": {"terminal": true},
+                    "subagents": {},
                 },
                 "clientInfo": {
                     "name": CLIENT_NAME,
@@ -355,8 +356,8 @@ pub fn dispose(ctx: &Ctx) {
     let (connection, turn, waiting, released, auth) = {
         let mut state = ctx.lock();
         state.generation += 1;
-        let session = state.session.take();
-        let turn = session.filter(|_| state.prompting);
+        let working = state.working();
+        let turn = state.session.take().filter(|_| working);
         state.auth.clear();
         state.choices.clear();
         state.commands.clear();
@@ -364,10 +365,12 @@ pub fn dispose(ctx: &Ctx) {
         state.replaying = false;
         state.phase = Phase::Idle;
         let auth = state.auth_run.take().and_then(|run| run.terminal);
+        let mut waiting = state.end_turn(false);
+        waiting.extend(state.lose_subagents());
         (
             state.connection.take(),
             turn,
-            state.end_turn(false),
+            waiting,
             state.retire_terminals(),
             auth,
         )
@@ -516,11 +519,11 @@ pub fn new_chat(ctx: &Ctx) {
     let was_overlay;
     let (restart, cancel, old, waiting, released) = {
         let mut state = ctx.lock();
-        let cancel = state.session.clone().filter(|_| state.prompting);
+        let cancel = state.session.clone().filter(|_| state.working());
         let old = state.session.clone().filter(|_| state.caps.close);
         let released = state.retire_terminals();
+        was_overlay = page::covered(&state);
         let waiting = state.reset_chat();
-        was_overlay = page::overlay(&state);
         state.history_open = false;
         state.picking = false;
         let restart = state
@@ -1178,7 +1181,7 @@ fn cancel_turn(ctx: &Ctx) {
         (
             state.connection.clone(),
             state.session.clone(),
-            state.take_waiting(),
+            state.take_waiting(None),
         )
     };
     answer_cancelled(waiting);
@@ -1271,7 +1274,9 @@ fn closed(ctx: &Ctx, generation: u64, conn: &Arc<Connection>) {
                 &AcpError::new(acp::CLOSED, String::new()),
             ));
         }
-        state.end_turn(false)
+        let mut waiting = state.end_turn(false);
+        waiting.extend(state.lose_subagents());
+        waiting
     };
     answer_cancelled(waiting);
     terminals::release_all(ctx, released);
@@ -1281,7 +1286,8 @@ fn closed(ctx: &Ctx, generation: u64, conn: &Arc<Connection>) {
 fn update(ctx: &Ctx, generation: u64, params: &Value) {
     let mut dirty = Vec::new();
     let mut shown = Vec::new();
-    let mut thinking = false;
+    let mut waiting = Vec::new();
+    let thinking;
     let mut edits = None;
     {
         let mut state = ctx.lock();
@@ -1289,19 +1295,22 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
             return;
         }
         let update = acp::update(&params["update"]);
-        let current = state.session.as_deref() == params["sessionId"].as_str();
+        let owner = state.owner_of(&params["sessionId"]);
         // The commands may arrive before the reply that opens the session has been handled.
         let opening = state.session.is_none() && matches!(state.phase, Phase::Working(_));
-        if !current && !(opening && matches!(update, acp::Update::Commands(_))) {
+        if owner.is_none() && !(opening && matches!(update, acp::Update::Commands(_))) {
             return;
         }
-        if matches!(
-            update,
-            acp::Update::Message { .. }
-                | acp::Update::Image(_)
-                | acp::Update::Thought { .. }
-                | acp::Update::Tool(_)
-        ) {
+        let owner = owner.flatten();
+        if owner.is_none()
+            && matches!(
+                update,
+                acp::Update::Message { .. }
+                    | acp::Update::Image(_)
+                    | acp::Update::Thought { .. }
+                    | acp::Update::Tool(_)
+            )
+        {
             state.last_activity = Instant::now();
             if std::mem::take(&mut state.quiet) {
                 dirty.push(Dirty::Chat);
@@ -1309,20 +1318,46 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
         }
         match update {
             acp::Update::Message { id, text } => {
-                let (at, created) = state.add_message(id, &text, false);
-                dirty.push(if created {
+                let (at, created) = state.add_message(owner, id, &text, false);
+                let part = if created {
                     Dirty::Chat
                 } else {
                     Dirty::Text(at)
-                });
+                };
+                dirty.extend(state.shown_part(owner, part));
             }
             acp::Update::Image(image) => {
-                state.add_image(image, false);
-                dirty.push(Dirty::Chat);
+                state.add_image(owner, image, false);
+                dirty.extend(state.shown_part(owner, Dirty::Chat));
             }
+            acp::Update::Subagent(report) => {
+                (dirty, waiting) = state.report_subagent(owner, report);
+            }
+            acp::Update::Directed {
+                id,
+                sender,
+                text,
+                more,
+            } => {
+                // The one that the subagent sends itself is not part of what it was asked.
+                let received =
+                    sender.is_none_or(|sender| state.owner_of(&json!(sender)) != Some(owner));
+                if let Some(at) = owner.filter(|_| received) {
+                    state.report_message(at, id, &text, more);
+                    dirty.extend(state.shown_part(owner, Dirty::Chat));
+                }
+            }
+            // The other updates of a subagent have no place on the page.
+            acp::Update::UserImage(_)
+            | acp::Update::UserMessage { .. }
+            | acp::Update::Plan(_)
+            | acp::Update::Options(_)
+            | acp::Update::Commands(_)
+            | acp::Update::Mode(_)
+                if owner.is_some() => {}
             acp::Update::UserImage(image) => {
                 if state.replaying {
-                    state.add_image(image, true);
+                    state.add_image(None, image, true);
                     dirty.push(Dirty::Chat);
                 }
             }
@@ -1333,18 +1368,18 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
                 }
             }
             acp::Update::Thought { id, text } => {
-                thinking = state.prompting;
-                let (at, created) = state.add_message(id, &text, true);
-                dirty.push(if created {
+                let (at, created) = state.add_message(owner, id, &text, true);
+                let part = if created {
                     Dirty::Chat
                 } else {
                     Dirty::Text(at)
-                });
+                };
+                dirty.extend(state.shown_part(owner, part));
             }
             acp::Update::Tool(report) => {
                 // Only a finished call changes files. Permission requests are previews, and a
                 // replayed session shows the diffs it once reported but changes nothing now.
-                let (at, created) = state.report_tool(report);
+                let (at, created) = state.report_tool(owner, report);
                 if !state.replaying
                     && state.tools[at].status == "completed"
                     && !state.tools[at].recorded
@@ -1376,11 +1411,12 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
                             _ => None,
                         }),
                 );
-                dirty.push(if created {
+                let part = if created {
                     Dirty::Chat
                 } else {
                     Dirty::Tool(at)
-                });
+                };
+                dirty.extend(state.shown_part(owner, part));
             }
             acp::Update::Plan(entries) => {
                 match state.items.iter_mut().find_map(|item| match item {
@@ -1410,7 +1446,9 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
             }
             acp::Update::Ignored => {}
         }
+        thinking = page::animating(&state);
     }
+    answer_cancelled(waiting);
     page::touch(ctx, &dirty);
     if let Some((id, files)) = edits {
         review::keep_texts(ctx, &id, files);
@@ -1435,13 +1473,15 @@ fn permission(ctx: &Ctx, params: &Value) -> Result<Value, AcpError> {
     let (answer, choice) = channel();
     let (dirty, id) = {
         let mut state = ctx.lock();
-        if state.session.as_deref() != params["sessionId"].as_str() {
+        let Some(owner) = state.owner_of(&params["sessionId"]) else {
             return Err(AcpError::new(acp::INVALID_PARAMS, "Unknown session."));
-        }
-        let (at, created) = state.report_tool(report);
+        };
+        let (at, created) = state.report_tool(owner, report);
         state.tools[at].prompt = Some(Prompt { options, answer });
+        // The card shows at the end of the view of another session.
+        let elsewhere = owner != state.viewing;
         state.last_activity = Instant::now();
-        let dirty = if std::mem::take(&mut state.quiet) || created {
+        let dirty = if std::mem::take(&mut state.quiet) || created || elsewhere {
             Dirty::Chat
         } else {
             Dirty::Tool(at)
@@ -1466,7 +1506,8 @@ fn permission(ctx: &Ctx, params: &Value) -> Result<Value, AcpError> {
 pub fn shutdown(state: &Mutex<State>) {
     let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
     let connection = state.connection.take();
-    let turn = state.session.take().filter(|_| state.prompting);
+    let working = state.working();
+    let turn = state.session.take().filter(|_| working);
     drop(state);
     if let Some(connection) = connection {
         connection.end(turn);

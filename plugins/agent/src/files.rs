@@ -25,10 +25,7 @@ fn checked_path(ctx: &Ctx, params: &Value) -> Result<(Workspace, String), AcpErr
 }
 
 pub fn session_matches(ctx: &Ctx, params: &Value) -> bool {
-    ctx.lock()
-        .session
-        .as_deref()
-        .is_some_and(|session| params["sessionId"] == session)
+    ctx.lock().owner_of(&params["sessionId"]).is_some()
 }
 
 fn lines(text: &str, line: Option<u64>, limit: Option<u64>) -> String {

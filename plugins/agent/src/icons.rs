@@ -55,6 +55,9 @@ fn kind_body(kind: &str) -> &'static str {
         "move" => r#"<path d="M2.5 8h10M9 4.5L12.5 8 9 11.5"/>"#,
         "search" => r#"<circle cx="7" cy="7" r="4.25"/><path d="M10.2 10.2l3.3 3.3"/>"#,
         "execute" => r#"<path d="M2.5 4l4 4-4 4M8 12h5.5"/>"#,
+        "subagent" => {
+            r#"<rect x="2.75" y="5.25" width="10.5" height="8" rx="2"/><path d="M8 5.25V2.5M6 9v.5M10 9v.5"/>"#
+        }
         "think" => {
             r#"<path d="M8 2.5a4 4 0 0 0-2.2 7.3V11h4.4V9.8A4 4 0 0 0 8 2.5zM6.2 13.5h3.6"/>"#
         }
@@ -74,6 +77,7 @@ fn status_body(status: &str) -> &'static str {
         "in_progress" => r#"<path d="M8 2.5a5.5 5.5 0 1 0 5.5 5.5"/>"#,
         "completed" => r#"<path d="M3.5 8.5l3 3 6-6.5"/>"#,
         "failed" => r#"<path d="M4 4l8 8M12 4l-8 8"/>"#,
+        "unknown" => r#"<path d="M4.5 8h7"/>"#,
         "cancelled" => r#"<circle cx="8" cy="8" r="5.5"/><path d="M4.5 11.5l7-7"/>"#,
         _ => r#"<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2 1.3"/>"#,
     }

@@ -78,6 +78,14 @@ the output is longer, and a **Diff** button, with the path and the line counts o
 each file when there are several. They say how many more diffs are not shown when there are more
 than five.
 
+Each subagent that the agent starts is one row as well, with its name and status. While it works, its
+latest step is shown below in muted text. Choose the row to see what the subagent was asked, its tool
+calls and its answer in place of the chat, and the arrow at the top to go back. **Stop** beside the
+name ends the work of that subagent alone. Subagents that outlast the reply keep working, and the
+status dot stays yellow until they are done. A permission request of a subagent names it and shows at
+the end of the chat, so you can answer without opening its row. This works with agents that report
+subagents as sessions of their own, such as Claude Code and Codex.
+
 A long chat shows its newest part. **Earlier messages** at the top shows the part before it,
 and **Latest messages** goes back to the end.
 

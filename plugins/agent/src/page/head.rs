@@ -10,10 +10,8 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
         Phase::Failed(message) => ("#e05b60", message.clone()),
         Phase::Working(step) => ("#d59a32", step.clone()),
         Phase::NeedAuth => ("#d59a32", ctx.tr(STATUS_AUTH)),
-        Phase::Ready if state.prompting && state.waiting_approval() => {
-            ("#d59a32", ctx.tr(STATUS_APPROVAL))
-        }
-        Phase::Ready if state.prompting => ("#d59a32", ctx.tr(STATUS_WORKING)),
+        Phase::Ready if state.waiting_approval() => ("#d59a32", ctx.tr(STATUS_APPROVAL)),
+        Phase::Ready if state.working() => ("#d59a32", ctx.tr(STATUS_WORKING)),
         Phase::Ready => ("#56b87a", ctx.tr(STATUS_READY)),
     };
     let mut tip = format!("{} · {}", ctx.tr(UI_AGENT), agent.name);

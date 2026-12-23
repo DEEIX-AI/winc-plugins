@@ -8,7 +8,7 @@ use crate::state::{Confirm, Ctx, Dirty, Leave};
 
 /// Draws the part of the page that shows the confirmation.
 fn show(ctx: &Ctx) {
-    if page::overlay(&ctx.lock()) {
+    if page::covered(&ctx.lock()) {
         page::render(ctx);
     } else {
         page::touch(ctx, &[Dirty::Review]);

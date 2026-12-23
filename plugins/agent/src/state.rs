@@ -17,6 +17,7 @@ use crate::agents::{AgentInfo, DEFAULT_AGENT};
 use crate::pictures::{Pic, Pictures};
 use crate::review::{Before, Change};
 use crate::store::Memory;
+use crate::subagents::{Owner, Subagent};
 use crate::winc::Position;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -141,6 +142,8 @@ pub enum Phase {
 /// What a tool call has produced so far.
 pub struct Tool {
     pub id: String,
+    /// The session that the call belongs to.
+    pub owner: Owner,
     pub title: String,
     pub status: String,
     pub content: Vec<Content>,
@@ -183,6 +186,15 @@ pub enum Item {
         open: bool,
     },
     Tool(usize),
+    /// A subagent that the session has started.
+    Subagent(usize),
+    /// A message that a subagent received from another session.
+    Task {
+        id: u64,
+        message: String,
+        text: String,
+        open: bool,
+    },
     /// The labels of the code that the user added to the message above.
     Context(Vec<String>),
     /// An image in the message of the agent, or one the user attached when `user` is set.
@@ -289,6 +301,8 @@ pub enum Dirty {
     /// The streamed text of an agent message or thought, by its entry id.
     Text(u64),
     Tool(usize),
+    /// The row of a subagent, or its bar when its view is shown.
+    Subagent(usize),
 }
 
 impl Dirty {
@@ -354,6 +368,10 @@ pub struct State {
     /// The index after the last entry of the part of the chat that is shown. `None` for the
     /// newest part.
     pub shown_end: Option<usize>,
+    /// The subagents of the chat, in the order they were announced.
+    pub subagents: Vec<Subagent>,
+    /// The subagent whose view replaces the chat.
+    pub viewing: Owner,
     /// Whether the status bar says that the agent waits for approval.
     pub waiting_shown: bool,
     /// Whether the chat was last drawn without its sentence because the dock has content.
@@ -448,6 +466,8 @@ impl State {
             changes_open: false,
             input_look: String::new(),
             shown_end: None,
+            subagents: Vec::new(),
+            viewing: None,
             waiting_shown: false,
             compact_seen: false,
             shown_commands: Vec::new(),
@@ -501,11 +521,12 @@ impl State {
     /// second value tells whether the entry was not visible before, because it is new or blank.
     pub fn add_message(
         &mut self,
+        owner: Owner,
         message: Option<String>,
         text: &str,
         thought: bool,
     ) -> (u64, bool) {
-        if let Some(last) = self.items.last_mut() {
+        if let Some(last) = self.items_of(owner).last_mut() {
             match last {
                 Item::Agent {
                     id,
@@ -532,7 +553,7 @@ impl State {
         self.next_id += 1;
         let id = self.next_id;
         let text = text.to_owned();
-        self.items.push(if thought {
+        self.items_of(owner).push(if thought {
             Item::Thought {
                 id,
                 message,
@@ -567,12 +588,17 @@ impl State {
         }
     }
 
-    /// Applies a report of a tool call, adding the call to the conversation when it is new.
-    pub fn report_tool(&mut self, report: ToolReport) -> (usize, bool) {
+    /// Applies a report of a tool call, adding the call to its session when it is new. The ids
+    /// of the calls of a subagent get its index, as two sessions may use the same id.
+    pub fn report_tool(&mut self, owner: Owner, mut report: ToolReport) -> (usize, bool) {
+        if let Some(at) = owner {
+            report.id = format!("{at}/{}", report.id);
+        }
         let found = self.tools.iter().position(|tool| tool.id == report.id);
         let at = found.unwrap_or_else(|| {
             self.tools.push(Tool {
                 id: report.id.clone(),
+                owner,
                 title: String::new(),
                 status: "pending".to_owned(),
                 content: Vec::new(),
@@ -614,7 +640,7 @@ impl State {
             tool.command = report.command;
         }
         if found.is_none() {
-            self.items.push(Item::Tool(at));
+            self.items_of(owner).push(Item::Tool(at));
         }
         (at, found.is_none())
     }
@@ -622,9 +648,12 @@ impl State {
     /// Forgets the conversation. The message being written stays, with what is attached to it.
     /// The waiting requests are returned to be answered.
     pub fn reset_chat(&mut self) -> Vec<Sender<Option<String>>> {
-        let waiting = self.end_turn(false);
+        let mut waiting = self.end_turn(false);
+        waiting.extend(self.lose_subagents());
         self.shown_end = None;
+        self.viewing = None;
         self.items.clear();
+        self.subagents.clear();
         self.tools.clear();
         self.terminals.clear();
         self.queue.clear();
@@ -643,13 +672,18 @@ impl State {
         self.prompting = false;
         self.quiet = false;
         self.stop_sent = None;
-        self.take_waiting()
+        self.take_waiting(None)
     }
 
-    /// Whether leaving this chat would drop a running reply or queued messages. The changes to
+    /// Whether the agent or one of its subagents works. A subagent may outlast the reply.
+    pub fn working(&self) -> bool {
+        self.prompting || self.subagents_active()
+    }
+
+    /// Whether leaving this chat would drop work in progress or queued messages. The changes to
     /// review belong to the files and stay.
     pub fn needs_leave_confirm(&self) -> bool {
-        self.prompting || !self.queue.is_empty()
+        self.working() || !self.queue.is_empty()
     }
 
     /// Whether the user has chosen the agent `id`. The default agent counts once it is started.
@@ -671,19 +705,24 @@ impl State {
                     | Item::Agent { .. }
                     | Item::Thought { .. }
                     | Item::Tool(_)
+                    | Item::Subagent(_)
                     | Item::Image { .. }
             )
         })
     }
 
-    /// Whether the running turn has a tool call that has not finished or that waits for the
-    /// user.
+    /// Whether the running turn has a subagent at work, or a tool call that has not finished or
+    /// that waits for the user.
     pub fn tool_active(&self) -> bool {
-        self.tools.get(self.turn_tools..).is_some_and(|tools| {
-            tools.iter().any(|tool| {
-                tool.prompt.is_some() || matches!(tool.status.as_str(), "pending" | "in_progress")
-            })
-        })
+        let tools = self.tools.get(self.turn_tools..).unwrap_or_default();
+        self.turn_subagents_active()
+            || tools
+                .iter()
+                .filter(|tool| tool.owner.is_none())
+                .any(|tool| {
+                    tool.prompt.is_some()
+                        || matches!(tool.status.as_str(), "pending" | "in_progress")
+                })
     }
 
     /// Adds a message to the end of the queue and returns its id.
@@ -715,10 +754,10 @@ impl State {
         Some(self.queue.remove(at))
     }
 
-    /// Adds an image to the end of the conversation.
-    pub fn add_image(&mut self, image: acp::Image, user: bool) {
+    /// Adds an image to the end of a session.
+    pub fn add_image(&mut self, owner: Owner, image: acp::Image, user: bool) {
         let pic = self.pictures.admit(&image.mime, image.data, image.bytes);
-        self.items.push(Item::Image { pic, user });
+        self.items_of(owner).push(Item::Image { pic, user });
     }
 
     /// Lets Winc drop the images that no entry of the chat, tool call, queued message or
@@ -733,7 +772,7 @@ impl State {
                 used.insert(key.to_owned());
             }
         };
-        for item in &self.items {
+        for item in self.all_items() {
             if let Item::Image { pic, .. } = item {
                 note(pic);
             }
@@ -750,11 +789,11 @@ impl State {
         self.pictures.retain(|key| used.contains(key));
     }
 
-    /// Takes the requests of the agent that wait for the user and marks them cancelled. Tool
+    /// Takes the requests of a session that wait for the user and marks them cancelled. Its tool
     /// calls that have not finished are marked cancelled too.
-    pub fn take_waiting(&mut self) -> Vec<Sender<Option<String>>> {
+    pub fn take_waiting(&mut self, owner: Owner) -> Vec<Sender<Option<String>>> {
         let mut waiting = Vec::new();
-        for tool in &mut self.tools {
+        for tool in self.tools.iter_mut().filter(|tool| tool.owner == owner) {
             waiting.extend(tool.prompt.take().map(|prompt| prompt.answer));
             if matches!(tool.status.as_str(), "pending" | "in_progress") {
                 "cancelled".clone_into(&mut tool.status);
@@ -856,9 +895,9 @@ mod tests {
             match acp::update(&json!({"sessionUpdate": "agent_message_chunk", "content": content}))
             {
                 Update::Message { id, text } => {
-                    state.add_message(id, &text, false);
+                    state.add_message(None, id, &text, false);
                 }
-                Update::Image(image) => state.add_image(image, false),
+                Update::Image(image) => state.add_image(None, image, false),
                 other => panic!("unexpected update {other:?}"),
             }
         }

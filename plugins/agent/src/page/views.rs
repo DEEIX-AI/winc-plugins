@@ -35,6 +35,15 @@ pub(super) fn history_nodes(ctx: &Ctx, state: &State) -> Value {
     )
 }
 
+/// What the subagent `at` does in place of the chat.
+pub(super) fn subagent_nodes(ctx: &Ctx, state: &State, at: usize) -> Value {
+    view(
+        ctx,
+        state,
+        vec![subagent_bar(ctx, state, at), chat_node(ctx, state)],
+    )
+}
+
 fn entry_title(ctx: &Ctx, title: &str) -> String {
     if title.is_empty() {
         ctx.tr(UI_UNTITLED)

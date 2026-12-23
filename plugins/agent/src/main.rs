@@ -18,6 +18,7 @@ mod session;
 mod slash;
 mod state;
 mod store;
+mod subagents;
 mod terminals;
 mod text;
 mod winc;

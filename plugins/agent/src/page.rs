@@ -6,6 +6,7 @@ mod context;
 mod dock;
 mod head;
 mod images;
+mod subagents;
 mod tools;
 mod views;
 
@@ -25,7 +26,7 @@ use crate::text::*;
 use crate::winc;
 
 pub use self::chat::{animating, tick_node};
-use self::chat::{center_shown, chat_compact, chat_empty, chat_node, text_node};
+use self::chat::{center_shown, chat_compact, chat_empty, chat_id, chat_node, text_node};
 pub use self::chat::{show_earlier, show_latest};
 pub use self::composer::composer_open;
 use self::composer::{actions_node, composer_node, input_look, input_node};
@@ -33,9 +34,10 @@ use self::context::{context_nodes, labels};
 use self::dock::{confirm_overlay, dock_node};
 use self::head::{center_node, custom_setup_shown, head_node, save_node};
 use self::images::{attachments_node, message_image, queued_images, tool_images};
+use self::subagents::{subagent_bar, subagent_name, subagent_row};
 use self::tools::tool_node;
 pub use self::views::picker_parts;
-use self::views::{history_nodes, picker_nodes};
+use self::views::{history_nodes, picker_nodes, subagent_nodes};
 
 pub const INPUT: &str = "input";
 pub const FILTER: &str = "filter";
@@ -57,7 +59,9 @@ const ATTACHMENTS: &str = "attachments";
 const SAVE: &str = "customsave";
 const VIEW: &str = "view";
 const CHANGES: &str = "cb";
+const SUBAGENT_BAR: &str = "subbar";
 const CLOSE_ICON: &str = "icons/close.svg";
+const BACK_ICON: &str = "icons/back.svg";
 /// The link at the end of an earlier part of the chat.
 const LATEST: &str = "latest";
 /// The gap between the parts of the chat view. The dock and the list of commands bring it
@@ -111,6 +115,8 @@ pub fn render(ctx: &Ctx) {
             picker_nodes(ctx, &state)
         } else if state.history_open {
             history_nodes(ctx, &state)
+        } else if let Some(at) = state.viewing {
+            subagent_nodes(ctx, &state, at)
         } else {
             state.input_look = input_look(ctx, &state);
             state.shown_commands = slash::shown(&state);
@@ -140,6 +146,11 @@ pub fn render(ctx: &Ctx) {
 /// Whether a view replaces the chat and the composer: the picker or the history.
 pub fn overlay(state: &State) -> bool {
     state.picking || state.history_open
+}
+
+/// Whether anything replaces the chat and the composer: a view or a subagent.
+pub fn covered(state: &State) -> bool {
+    overlay(state) || state.viewing.is_some()
 }
 
 /// Marks parts of the page as changed. They are drawn again shortly, together with other
@@ -197,7 +208,7 @@ fn flush(ctx: &Ctx) {
         let mut state = ctx.lock();
         state.opened
             && composer_open(&state)
-            && !overlay(&state)
+            && !covered(&state)
             && std::mem::take(&mut state.refocus)
     };
     if focus {
@@ -224,7 +235,7 @@ fn flush_nodes(ctx: &Ctx) {
             match *part {
                 Dirty::Status => {
                     push(HEAD.to_owned(), head_node(ctx, &state));
-                    if !overlay(&state) && !chat && center_shown(&state) {
+                    if !covered(&state) && !chat && center_shown(&state) {
                         push(CENTER.to_owned(), center_node(ctx, &state));
                     }
                 }
@@ -234,6 +245,34 @@ fn flush_nodes(ctx: &Ctx) {
                     }
                 }
                 _ if overlay(&state) => continue,
+                Dirty::Chat => {
+                    push(chat_id(&state), chat_node(ctx, &state));
+                    if let Some(at) = state.viewing {
+                        push(SUBAGENT_BAR.to_owned(), subagent_bar(ctx, &state, at));
+                    }
+                }
+                Dirty::Text(id) => {
+                    if let Some(node) = text_node(ctx, &state, id).filter(|_| !chat) {
+                        push(node_id(&node), node);
+                    }
+                }
+                Dirty::Tool(at) if !chat => {
+                    if let Some(tool) = state.tools.get(at) {
+                        if tool.owner == state.viewing || tool.prompt.is_some() {
+                            push(format!("tool{at}"), tool_node(ctx, &state, at, tool));
+                        } else if let Some(row) = state.row_of(tool.owner) {
+                            push(format!("sub{row}"), subagent_row(ctx, &state, row));
+                        }
+                    }
+                }
+                Dirty::Subagent(at) if at < state.subagents.len() => {
+                    if state.viewing == Some(at) {
+                        push(SUBAGENT_BAR.to_owned(), subagent_bar(ctx, &state, at));
+                    } else if let Some(row) = state.row_of(Some(at)).filter(|_| !chat) {
+                        push(format!("sub{row}"), subagent_row(ctx, &state, row));
+                    }
+                }
+                _ if covered(&state) => continue,
                 Dirty::Actions => push(ACTIONS.to_owned(), actions_node(ctx, &state)),
                 Dirty::Attachments => push(ATTACHMENTS.to_owned(), attachments_node(ctx, &state)),
                 Dirty::Commands => {
@@ -245,23 +284,12 @@ fn flush_nodes(ctx: &Ctx) {
                         state.input_look = look;
                     }
                 }
-                Dirty::Chat => push(CHAT.to_owned(), chat_node(ctx, &state)),
                 Dirty::Setup if !chat => push(SAVE.to_owned(), save_node(ctx, &state)),
                 Dirty::Plan | Dirty::Review => push(DOCK.to_owned(), dock_node(ctx, &state)),
-                Dirty::Text(id) if !chat => {
-                    if let Some(node) = text_node(ctx, &state, id) {
-                        push(node_id(&node), node);
-                    }
-                }
-                Dirty::Tool(at) if !chat => {
-                    if let Some(tool) = state.tools.get(at) {
-                        push(format!("tool{at}"), tool_node(ctx, &state, at, tool));
-                    }
-                }
                 _ => {}
             }
         }
-        if !overlay(&state) && dirty.contains(&Dirty::Status) {
+        if !covered(&state) && dirty.contains(&Dirty::Status) {
             let look = input_look(ctx, &state);
             if look != state.input_look {
                 push(INPUT.to_owned(), input_node(ctx, &state));
@@ -272,7 +300,7 @@ fn flush_nodes(ctx: &Ctx) {
         // dock empties. It changes in the same batch as the dock. The side that shrinks goes
         // first, so the view never overflows.
         let now = chat_compact(&state);
-        if !overlay(&state) && now != state.compact_seen {
+        if !covered(&state) && now != state.compact_seen {
             state.compact_seen = now;
             if !out.iter().any(|(id, _)| id == CHAT) {
                 let node = (CHAT.to_owned(), chat_node(ctx, &state));

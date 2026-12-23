@@ -48,14 +48,14 @@ fn tool_size(tool: &Tool) -> usize {
 
 /// The end of the part of the chat that is shown.
 fn shown_end(state: &State) -> usize {
-    let len = state.items.len();
+    let len = state.shown_items().len();
     state.shown_end.map_or(len, |end| end.min(len))
 }
 
 /// The index of the oldest entry that fits in the page together with the entries up to `end`.
 fn first_visible(state: &State, end: usize) -> usize {
     let (mut bytes, mut lines) = (0, 0);
-    for (at, item) in state.items[..end].iter().enumerate().rev() {
+    for (at, item) in state.shown_items()[..end].iter().enumerate().rev() {
         let (size, count) = match item {
             Item::User(text) | Item::Notice { text, .. } => (text.len(), 2),
             Item::Agent { text, .. } | Item::Thought { text, .. } => (
@@ -66,6 +66,8 @@ fn first_visible(state: &State, end: usize) -> usize {
                 .tools
                 .get(*index)
                 .map_or((0, 1), |tool| (tool_size(tool), 8)),
+            Item::Subagent(_) => (600, 2),
+            Item::Task { text, .. } => (text.len(), 1),
             Item::Context(labels) => (labels.iter().map(String::len).sum(), 1),
             Item::Image { .. } => (0, IMAGE_LINES),
             Item::Plan(_) => (0, 0),
@@ -110,17 +112,21 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
         children
             .push(json!({"type": "link", "id": "earlier", "text": ctx.tr(UI_EARLIER_MESSAGES)}));
     }
-    let items = &state.items[first..end];
+    let items = &state.shown_items()[first..end];
     let mut at = 0;
     // Whether the last child is a box of tool calls, which holds the calls that follow too.
     let mut calls = false;
     while let Some(item) = items.get(at) {
         at += 1;
-        if let Item::Tool(at) = item {
-            let Some(tool) = state.tools.get(*at) else {
-                continue;
-            };
-            let node = tool_node(ctx, state, *at, tool);
+        let row = match item {
+            Item::Tool(at) => match state.tools.get(*at) {
+                Some(tool) => Some(tool_node(ctx, state, *at, tool)),
+                None => continue,
+            },
+            Item::Subagent(at) => Some(subagent_row(ctx, state, *at)),
+            _ => None,
+        };
+        if let Some(node) = row {
             let known = children.last_mut().filter(|_| calls);
             match known.and_then(|calls| calls["children"].as_array_mut()) {
                 Some(rows) => rows.push(node),
@@ -154,12 +160,15 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
             Item::Agent { text, .. } | Item::Thought { text, .. } if text.trim().is_empty() => {
                 continue;
             }
-            Item::Agent { id, .. } | Item::Thought { id, .. } => match text_node(ctx, state, *id) {
-                Some(node) => node,
-                None => continue,
-            },
+            Item::Task { text, .. } if text.trim().is_empty() => continue,
+            Item::Agent { id, .. } | Item::Thought { id, .. } | Item::Task { id, .. } => {
+                match text_node(ctx, state, *id) {
+                    Some(node) => node,
+                    None => continue,
+                }
+            }
             Item::Image { pic, .. } => message_image(ctx, state, pic, false),
-            Item::Tool(_) | Item::Plan(_) => continue,
+            Item::Tool(_) | Item::Subagent(_) | Item::Plan(_) => continue,
             Item::Notice {
                 text,
                 tone: "muted",
@@ -168,39 +177,65 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
         });
         calls = false;
     }
-    if end < state.items.len() {
+    if end < state.shown_items().len() {
         children.push(json!({"type": "link", "id": LATEST, "text": ctx.tr(UI_LATEST_MESSAGES)}));
     }
-    if state.prompting && state.quiet && streaming_thought(state).is_none() {
-        children.push(thinking_node(ctx, state));
-    }
+    // The requests of the other sessions wait here too.
+    let asking = state.tools.iter().enumerate();
     children.extend(
-        state
-            .queue
-            .iter()
-            .map(|queued| composer::queued_node(ctx, state, queued)),
+        asking
+            .filter(|(_, tool)| tool.prompt.is_some() && tool.owner != state.viewing)
+            .map(|(at, tool)| tool_node(ctx, state, at, tool)),
     );
-    if center_shown(state) {
-        children.push(center_node(ctx, state));
+    let root = state.viewing.is_none();
+    if let Some(at) = state.viewing {
+        let error = state.subagents[at].error.as_deref();
+        children.extend(error.map(|error| tone("error", clip(error, MAX_TEXT))));
+    } else {
+        if working_line(state) {
+            children.push(thinking_node(ctx, state));
+        }
+        children.extend(
+            state
+                .queue
+                .iter()
+                .map(|queued| composer::queued_node(ctx, state, queued)),
+        );
+        if center_shown(state) {
+            children.push(center_node(ctx, state));
+        }
     }
     let mut node = json!({
         "type": "box",
-        "id": CHAT,
+        "id": chat_id(state),
         "grow": true,
         "anchor": "end",
         "gap": 10,
         "children": children,
     });
-    if chat_empty(state) && !chat_compact(state) && !custom_setup_shown(state) {
+    if root && chat_empty(state) && !chat_compact(state) && !custom_setup_shown(state) {
         node["align"] = json!("center");
     }
     node
 }
 
-/// The id of the thought that is still streaming: the last entry of the chat while a turn runs.
+/// The id of the box with the entries. Each view has its own, so each starts at its end.
+pub(super) fn chat_id(state: &State) -> String {
+    match state.viewing {
+        Some(at) => format!("{CHAT}{at}"),
+        None => CHAT.to_owned(),
+    }
+}
+
+/// Whether the working line shows at the end of the chat.
+fn working_line(state: &State) -> bool {
+    state.viewing.is_none() && state.prompting && state.quiet && streaming_thought(state).is_none()
+}
+
+/// The id of the thought that is still streaming: the last entry while the session works.
 fn streaming_thought(state: &State) -> Option<u64> {
-    match state.items.last() {
-        Some(Item::Thought { id, text, .. }) if state.prompting && !text.trim().is_empty() => {
+    match state.shown_items().last() {
+        Some(Item::Thought { id, text, .. }) if state.shown_active() && !text.trim().is_empty() => {
             Some(*id)
         }
         _ => None,
@@ -219,10 +254,7 @@ fn thought_title(ctx: &Ctx, state: &State, id: u64) -> String {
 
 /// Whether a line of the chat shows moving dots: the working line or a streaming thought.
 pub fn animating(state: &State) -> bool {
-    state.opened
-        && state.prompting
-        && !overlay(state)
-        && (state.quiet || streaming_thought(state).is_some())
+    state.opened && !overlay(state) && (working_line(state) || streaming_thought(state).is_some())
 }
 
 /// The id and the new node of the line that shows moving dots.
@@ -230,7 +262,7 @@ pub fn tick_node(ctx: &Ctx, state: &State) -> Option<(String, Value)> {
     if let Some(id) = streaming_thought(state) {
         return text_node(ctx, state, id).map(|node| (node_id(&node), node));
     }
-    (state.prompting && state.quiet).then(|| (THINKING.to_owned(), thinking_node(ctx, state)))
+    working_line(state).then(|| (THINKING.to_owned(), thinking_node(ctx, state)))
 }
 
 /// The working line: the word with up to three dots after it.
@@ -239,9 +271,9 @@ pub fn thinking_node(ctx: &Ctx, state: &State) -> Value {
     json!({"type": "text", "id": THINKING, "muted": true, "text": text})
 }
 
-/// The node of the agent message or thought `id`.
+/// The node of the message or thought `id` of the session that is shown.
 pub(super) fn text_node(ctx: &Ctx, state: &State, id: u64) -> Option<Value> {
-    state.items.iter().find_map(|item| match item {
+    state.shown_items().iter().find_map(|item| match item {
         Item::Agent { id: at, text, .. } if *at == id => Some(json!({
             "type": "markdown",
             "id": format!("a{id}"),
@@ -254,6 +286,16 @@ pub(super) fn text_node(ctx: &Ctx, state: &State, id: u64) -> Option<Value> {
             "kind": "accordion",
             "id": format!("t{id}"),
             "titles": [thought_title(ctx, state, id)],
+            "selected": open.then_some(0),
+            "children": [muted(clip(text, MAX_TEXT))],
+        })),
+        Item::Task {
+            id: at, text, open, ..
+        } if *at == id => Some(json!({
+            "type": "tabs",
+            "kind": "accordion",
+            "id": format!("t{id}"),
+            "titles": [ctx.tr(UI_TASK)],
             "selected": open.then_some(0),
             "children": [muted(clip(text, MAX_TEXT))],
         })),

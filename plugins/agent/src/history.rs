@@ -318,10 +318,9 @@ pub fn choose(ctx: &Ctx, index: usize) {
         ) else {
             return;
         };
-        let old = state
-            .session
-            .take()
-            .filter(|old| state.caps.close && *old != entry.id);
+        let working = state.working();
+        let old = state.session.take().filter(|old| *old != entry.id);
+        let (close, cancel) = (state.caps.close, working && !state.caps.close);
         let released = state.retire_terminals();
         let waiting = state.reset_chat();
         state.history_open = false;
@@ -336,14 +335,18 @@ pub fn choose(ctx: &Ctx, index: usize) {
             conn,
             state.generation,
             way,
-            old,
+            old.map(|old| (old, close, cancel)),
             released,
             waiting,
             workspace,
         )
     };
-    if let Some(old) = old {
-        crate::session::close_session(&conn, old);
+    if let Some((old, close, cancel)) = old {
+        if close {
+            crate::session::close_session(&conn, old);
+        } else if cancel {
+            conn.notify("session/cancel", json!({"sessionId": old}));
+        }
     }
     crate::state::answer_cancelled(waiting);
     terminals::release_all(ctx, released);
@@ -431,6 +434,8 @@ fn opened(
                 }
                 state.replaying = false;
                 state.items.clear();
+                state.subagents.clear();
+                state.viewing = None;
                 state.tools.clear();
                 let text = ctx.tr(NOTICE_REOPEN_FAILED);
                 state.items.push(Item::Notice {
