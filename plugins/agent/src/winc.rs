@@ -15,19 +15,24 @@ const WAIT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// A failed request.
 #[derive(Debug)]
 pub struct Failure {
+    pub code: i32,
     pub message: String,
 }
 
 impl Failure {
     /// A failure of the plugin itself.
     pub fn new(message: String) -> Self {
-        Self { message }
+        Self { code: 0, message }
     }
 }
+
+/// The code of a refused write to a file that no longer holds the text of the last write.
+pub const CHANGED: i32 = -32002;
 
 fn failure(host: &Host, error: RpcError) -> Failure {
     let value = error.to_value(host.messages());
     Failure {
+        code: error.code(),
         message: value["message"].as_str().unwrap_or_default().to_owned(),
     }
 }

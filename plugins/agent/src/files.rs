@@ -80,9 +80,19 @@ pub fn write(ctx: &Ctx, params: &Value) -> Result<Value, AcpError> {
         .host
         .as_ref()
         .and_then(|_| review::look(ctx, &workspace, &path, usize::MAX));
-    winc::write_file(&ctx.host, &Cancel::default(), &workspace, &path, content).map_err(
-        |error| AcpError::new(INTERNAL, format!("Cannot write {path}: {}", error.message)),
-    )?;
+    let cancel = Cancel::default();
+    let write = || winc::write_file(&ctx.host, &cancel, &workspace, &path, content);
+    write()
+        .or_else(|error| {
+            if error.code == winc::CHANGED && review::accept_outside_edit(ctx, &workspace, &path) {
+                write()
+            } else {
+                Err(error)
+            }
+        })
+        .map_err(|error| {
+            AcpError::new(INTERNAL, format!("Cannot write {path}: {}", error.message))
+        })?;
     if let Some(before) = before {
         review::record_remote_write(ctx, &path, before, content);
     }

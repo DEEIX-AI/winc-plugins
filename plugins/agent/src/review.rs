@@ -427,6 +427,20 @@ pub fn record_remote_write(ctx: &Ctx, path: &str, before: Before, content: &str)
     }
 }
 
+/// Accepts the text of a file that somebody else changed after the last write of the plugin, so
+/// that Winc allows the next write. Nothing happens while the file has unsaved text.
+pub fn accept_outside_edit(ctx: &Ctx, place: &Workspace, path: &str) -> bool {
+    let cancel = Cancel::default();
+    let read = |unsaved| {
+        winc::read_file(&ctx.host, &cancel, place, (path, unsaved))
+            .ok()
+            .flatten()
+    };
+    winc::baseline(&ctx.host, &cancel, place, path).is_ok()
+        && read(false).is_some_and(|saved| read(true) == Some(saved))
+        && winc::keep_changes(&ctx.host, &cancel, Some(&[path.to_owned()])).is_ok()
+}
+
 /// A late reply must not undo a newer refresh or a review decision.
 pub fn refresh(ctx: &Ctx) {
     let seq = {

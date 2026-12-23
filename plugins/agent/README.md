@@ -279,7 +279,9 @@ Shell edits such as `sed -i` stay untracked when the agent reports no diff.
   moved to the trash or deleted if no trash command is available. For a change tracked only
   through tool diffs, the plugin finds the earlier text as **Diff** does. If it cannot tell that
   text safely, or a created file differs in the saved or unsaved text, the plugin leaves the file
-  in place and tells you.
+  in place and tells you. When you or a formatter change a file between two writes of the agent
+  through Winc, the earlier write counts as kept, so **Reject** goes back to the text before the
+  last write.
 - **Keep all** and **Reject all** sit below the rows of several files and do the same for every
   file in the list. **Reject all** first asks, in the list, whether to reject the changes to that
   many files. Rejecting never restores a file over later edits: when the text of a file that
