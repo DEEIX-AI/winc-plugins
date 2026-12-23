@@ -543,7 +543,7 @@ impl View {
                 }
                 self.search();
             }
-            Err(_) if doc.text.trim().is_empty() => {
+            Err(problem) if problem.key == "empty" || doc.text.trim().is_empty() => {
                 self.data.root = None;
                 self.note = Some((self.link.host.tr("empty").to_owned(), false));
             }

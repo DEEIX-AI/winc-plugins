@@ -415,7 +415,8 @@ fn yaml(text: &str) -> Read<Node> {
                 if aliased > MAX_ALIASED {
                     return fail("problem.aliases");
                 }
-                (node.clone(), 0)
+                let kind = node.kind.clone();
+                (Node { kind, at }, 0)
             }
             _ => continue,
         };
@@ -444,7 +445,7 @@ fn yaml(text: &str) -> Read<Node> {
     }
     match documents.len() {
         0 => Err(Problem {
-            key: "problem.end",
+            key: "empty",
             detail: String::new(),
             at: (1, 1),
         }),
