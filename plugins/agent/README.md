@@ -118,7 +118,7 @@ it was in muted text, and the open chat is marked **Current chat**. Without chat
 that there are no chats yet for this agent in this folder. The list comes from the agent when it
 can list its sessions. Otherwise it holds the chats
 this plugin started, up to 50 for each agent, which are kept with their id, title, time, agent and
-folder in the `.winc-agents` folder. A title is the one of the agent or the first message.
+folder in the data folder of the plugin. A title is the one of the agent or the first message.
 
 Choose a chat to load it. An agent that can load sessions replays the messages into the chat, and
 a muted separator **Resumed:** with the title closes the replay. The block of context that the
@@ -197,7 +197,7 @@ input and output. While no command is saved, the picker offers **Set up custom a
 panel shows a setup view with a **Command** box, an **Arguments** box and the hint that takes one
 argument per line and that the command must speak ACP. **Save and connect**, which starts the
 agent, stays dimmed while the command is empty. The composer stays disabled until a command is
-saved. The command and arguments are kept in the `.winc-agents` folder inside the plugin folder.
+saved. The command and arguments are kept in the data folder of the plugin.
 Once a command is saved, the chat shows it as a muted line, and a chat that is not running shows
 an edit button next to it that brings the setup view back. The Custom entry of the picker has an
 **Edit command** button for a saved command, also while the agent runs. Saving a new command then
@@ -216,14 +216,16 @@ available to code plugins, which is why the key is read from a file.
 ## Installing agents
 
 The plugin loads the list of agents from `cdn.agentclientprotocol.com` in the background, at most
-once a day, and downloads the icon of each agent into the `icons` folder inside `.winc-agents`.
+once a day, and downloads the icon of each agent into the `.winc-agents/icons` folder inside the
+plugin folder.
 The first time an agent that is a program starts, the plugin downloads the program with `curl`, checks
 its SHA-256 against the list with `shasum`, `sha256sum` or `certutil`, and unpacks it with `tar`.
-The program is kept in the `.winc-agents` folder inside the plugin folder, together with the list
-and the choices the plugin remembers. Agents published as an npm package are installed once with `npm install` into their own folder
-inside `.winc-agents`, and the panel says so while it downloads. They start from that folder
-without `npx` and without network access, and a newer version replaces the older one. A plugin
-update replaces the plugin folder, so the next start may download the agent again.
+The program is kept in the data folder of the plugin, together with the list and the choices the
+plugin remembers. That folder is `~/.cache/winc-agent` on macOS and Linux and
+`%LOCALAPPDATA%\winc-agent` on Windows, so it stays when the plugin is updated or removed. Agents
+published as an npm package are installed once with `npm install` into their own folder there, and
+the panel says so while it downloads. They start from that folder without `npx` and without
+network access, and a newer version replaces the older one.
 
 ## Model and mode
 

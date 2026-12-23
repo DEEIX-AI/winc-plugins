@@ -15,7 +15,7 @@ use crate::acp::Launch;
 use crate::page;
 use crate::remote;
 use crate::state::{Ctx, Dirty, Settings};
-use crate::store::data_dir;
+use crate::store::{data_dir, icon_dir};
 use crate::text::*;
 
 const REGISTRY_URL: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
@@ -178,7 +178,7 @@ fn icon_file(id: &str) -> Option<PathBuf> {
         && id
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
-    safe.then(|| data_dir().join("icons").join(format!("{id}.svg")))
+    safe.then(|| icon_dir().join(format!("{id}.svg")))
 }
 
 /// The registry entries that can be started on this system: a download for it or an npx

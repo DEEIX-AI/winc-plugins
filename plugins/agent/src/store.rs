@@ -1,4 +1,4 @@
-//! The data folder of the plugin and the choices it remembers between runs.
+//! The data folders of the plugin and the choices it remembers between runs.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -6,12 +6,21 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value, json};
 
-/// The folder for downloaded agents, the registry cache and the remembered choices. It lies in
-/// the working directory of the process.
+/// The folder for downloaded agents, the registry cache and the remembered choices. It belongs
+/// to the user, because an update of the plugin replaces the plugin folder.
 pub fn data_dir() -> PathBuf {
-    std::env::current_dir()
-        .unwrap_or_default()
-        .join(".winc-agents")
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cache"))
+    };
+    base.unwrap_or_else(std::env::temp_dir).join("winc-agent")
+}
+
+/// The folder for the icons of the agents. It lies in the plugin folder, the working directory
+/// of the process, because pages name icons by a path relative to it.
+pub fn icon_dir() -> PathBuf {
+    PathBuf::from(".winc-agents/icons")
 }
 
 /// The most sessions kept for each agent.
