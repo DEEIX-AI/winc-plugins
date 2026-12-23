@@ -427,16 +427,14 @@ fn select_provider(ctx: &Ctx, id: &str) {
         return;
     }
     dispose(ctx);
-    let memory = {
-        let mut state = ctx.lock();
-        state.provider = id.to_owned();
-        state.editing_custom = false;
-        state.memory.provider = Some(id.to_owned());
-        let waiting = state.reset_chat();
-        answer_cancelled(waiting);
-        state.memory.clone()
-    };
-    memory.save();
+    let mut state = ctx.lock();
+    state.provider = id.to_owned();
+    state.editing_custom = false;
+    state
+        .memory
+        .update(|memory| memory.provider = Some(id.to_owned()));
+    let waiting = state.reset_chat();
+    answer_cancelled(waiting);
 }
 
 /// Shows the setup view of the custom agent with the stored command and arguments.
@@ -465,7 +463,7 @@ pub fn cancel_custom(ctx: &Ctx) {
 /// Stores the command and arguments typed in the setup view of the custom agent and connects.
 /// A running agent ends first. Nothing happens while the command is empty.
 pub fn save_custom(ctx: &Ctx) {
-    let memory = {
+    {
         let mut state = ctx.lock();
         let command = state.custom_draft.0.trim().to_owned();
         if command.is_empty()
@@ -473,12 +471,13 @@ pub fn save_custom(ctx: &Ctx) {
         {
             return;
         }
-        state.memory.custom_command = command;
-        state.memory.custom_args = state.custom_draft.1.clone();
+        let args = state.custom_draft.1.clone();
+        state.memory.update(|memory| {
+            memory.custom_command = command;
+            memory.custom_args = args;
+        });
         state.editing_custom = false;
-        state.memory.clone()
-    };
-    memory.save();
+    }
     if ctx.lock().phase == Phase::Ready {
         dispose(ctx);
     }
@@ -709,7 +708,7 @@ pub fn set_choice(ctx: &Ctx, at: usize, value_at: usize) {
         let ctx = ctx.clone();
         move || {
             let result = set_value(&conn, &session, &choice, &value);
-            let memory = {
+            {
                 let mut state = ctx.lock();
                 if state.generation != generation {
                     return;
@@ -726,8 +725,9 @@ pub fn set_choice(ctx: &Ctx, at: usize, value_at: usize) {
                                 }
                             }
                         }
-                        state.memory.remember(&provider_id, &choice.id, &value);
-                        Some(state.memory.clone())
+                        state
+                            .memory
+                            .update(|memory| memory.remember(&provider_id, &choice.id, &value));
                     }
                     Err(error) => {
                         if let Some(known) = state
@@ -742,12 +742,8 @@ pub fn set_choice(ctx: &Ctx, at: usize, value_at: usize) {
                             &[("name", &choice.name), ("message", &error.message)],
                         );
                         notice(&mut state, text, "error");
-                        None
                     }
                 }
-            };
-            if let Some(memory) = memory {
-                memory.save();
             }
             page::touch(&ctx, &[Dirty::Actions, Dirty::Chat]);
         }

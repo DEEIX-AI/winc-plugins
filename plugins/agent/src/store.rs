@@ -43,11 +43,10 @@ pub struct Memory {
 }
 
 impl Memory {
-    pub fn load() -> Self {
-        let value = fs::read(data_dir().join("state.json"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-            .unwrap_or_default();
+    /// The stored values, or `None` when the file cannot be read.
+    pub fn load() -> Option<Self> {
+        let bytes = fs::read(data_dir().join("state.json")).ok()?;
+        let value = serde_json::from_slice::<Value>(&bytes).ok()?;
         let choices = value["choices"]
             .as_object()
             .map(|providers| {
@@ -83,16 +82,26 @@ impl Memory {
             })
             .unwrap_or_default();
         let custom = |key: &str| value["custom"][key].as_str().unwrap_or_default().to_owned();
-        Self {
+        Some(Self {
             provider: value["provider"].as_str().map(str::to_owned),
             custom_command: custom("command"),
             custom_args: custom("args"),
             choices,
             sessions,
-        }
+        })
     }
 
-    pub fn save(&self) {
+    /// Applies `change` to the stored values, which another window may have saved, and saves
+    /// them. The values in memory are used when the file cannot be read.
+    pub fn update(&mut self, change: impl FnOnce(&mut Self)) {
+        if let Some(stored) = Self::load() {
+            *self = stored;
+        }
+        change(self);
+        self.save();
+    }
+
+    fn save(&self) {
         let choices: Map<String, Value> = self
             .choices
             .iter()

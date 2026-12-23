@@ -68,7 +68,7 @@ impl Handler for Agent {
         let ctx = self.ctx(host);
         match method {
             "winc/initialize" => {
-                let memory = Memory::load();
+                let memory = Memory::load().unwrap_or_default();
                 let list = agents::load_list(&ctx);
                 let mut state = ctx.lock();
                 state.settings = Settings::read(&params["settings"]);

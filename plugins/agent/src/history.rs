@@ -147,29 +147,25 @@ fn strip_selections(mut text: &str) -> &str {
 
 /// Keeps the open session, with its title so far, among the sessions of this plugin.
 fn remember(ctx: &Ctx, with_title: bool) {
-    let memory = {
-        let mut state = ctx.lock();
-        let Some(session) = state.session.clone() else {
-            return;
-        };
-        let Some(workspace) = state.workspace.as_ref().map(|workspace| workspace.key()) else {
-            return;
-        };
-        let title = state.session_title.clone().unwrap_or_default();
-        if with_title && title.is_empty() {
-            return;
-        }
-        let agent = state.provider.clone();
-        state.memory.record_session(Saved {
-            id: session,
-            agent,
-            workspace,
-            title,
-            time: now(),
-        });
-        state.memory.clone()
+    let mut state = ctx.lock();
+    let Some(session) = state.session.clone() else {
+        return;
     };
-    memory.save();
+    let Some(workspace) = state.workspace.as_ref().map(|workspace| workspace.key()) else {
+        return;
+    };
+    let title = state.session_title.clone().unwrap_or_default();
+    if with_title && title.is_empty() {
+        return;
+    }
+    let saved = Saved {
+        id: session,
+        agent: state.provider.clone(),
+        workspace,
+        title,
+        time: now(),
+    };
+    state.memory.update(|memory| memory.record_session(saved));
 }
 
 /// Records a session that has just been opened.
