@@ -171,7 +171,7 @@ fn remark(ctx: &Ctx, state: &State, agent: &AgentInfo) -> String {
         .as_ref()
         .is_some_and(|place| place.host.is_some());
     match agent.readiness().filter(|_| !remote) {
-        _ if state.provider == agent.id => String::new(),
+        _ if state.chosen(&agent.id) => String::new(),
         Some(Readiness::NeedsNode) => ctx.tr(UI_NEEDS_NODE),
         Some(Readiness::Cached) => ctx.tr(UI_INSTALLED),
         Some(Readiness::Downloads) | None => String::new(),

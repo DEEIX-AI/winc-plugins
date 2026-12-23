@@ -165,7 +165,7 @@ fn fallback(ctx: &Ctx) -> Vec<AgentInfo> {
         source: Source::Unknown,
     };
     vec![
-        entry("claude-acp", "Claude Code"),
+        entry("claude-acp", "Claude"),
         entry("codex-acp", "Codex"),
         entry("gemini", "Gemini CLI"),
         custom_entry(ctx),
@@ -242,9 +242,11 @@ fn list_from(ctx: &Ctx, registry: &Value) -> Vec<AgentInfo> {
         .into_iter()
         .map(|agent| {
             let id = agent["id"].as_str().unwrap_or_default();
+            let name = agent["name"].as_str().unwrap_or(id);
             AgentInfo {
                 id: id.to_owned(),
-                name: agent["name"].as_str().unwrap_or(id).to_owned(),
+                // Every entry of the list is an agent, so the word is left out of the names.
+                name: name.strip_suffix(" Agent").unwrap_or(name).to_owned(),
                 icon: cached_icon(id),
                 family: family_of(id),
                 source: source_of(id, agent),
