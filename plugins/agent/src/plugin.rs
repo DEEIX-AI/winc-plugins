@@ -113,9 +113,11 @@ impl Handler for Agent {
                     chats::close_others(&ctx);
                     if connected {
                         session::dispose(&ctx);
-                        let waiting = ctx.lock().reset_chat();
-                        answer_cancelled(waiting);
-                        page::render(&ctx);
+                    }
+                    let waiting = ctx.lock().reset_chat();
+                    answer_cancelled(waiting);
+                    page::render(&ctx);
+                    if connected {
                         session::connect(&ctx);
                     }
                     page::touch(&ctx, &[Dirty::Status, Dirty::Review, Dirty::Attachments]);
