@@ -233,10 +233,10 @@ fn to_toml(node: &Node, path: &mut Path) -> Result<toml::Value, Unfit> {
     Ok(match &node.kind {
         Kind::Null => return Err(unfit("unfit.null", path)),
         Kind::Bool(b) => (*b).into(),
-        Kind::Number(n) if n.contains(['.', 'e', 'y', 'N']) => n
-            .parse::<f64>()
-            .map_err(|_| unfit("unfit.number", path))?
-            .into(),
+        Kind::Number(n) if n.contains(['.', 'e', 'E', 'y', 'N']) => match n.parse::<f64>() {
+            Ok(f) if f.is_finite() || n.ends_with(['y', 'N']) => f.into(),
+            _ => return Err(unfit("unfit.number", path)),
+        },
         Kind::Number(n) => n
             .parse::<i64>()
             .map_err(|_| unfit("unfit.number", path))?
@@ -287,7 +287,10 @@ pub fn csv(node: &Node) -> Result<String, Unfit> {
                 false => cell,
             })
             .collect();
-        out += &cells.join(",");
+        out += match cells.join(",").as_str() {
+            "" if cells.len() == 1 => "\"\"",
+            row => row,
+        };
         out.push('\n');
     };
     let cell = |node: &Node| match node.kind {
