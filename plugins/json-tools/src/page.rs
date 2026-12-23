@@ -660,9 +660,13 @@ impl View {
         self.scroll();
     }
 
-    /// Shows more results, or more children of the container at `path`, the ones before the
-    /// first shown when `before`. Returns the nearest of the new values.
-    fn extend(&mut self, path: &[Seg], before: bool) -> Option<Path> {
+    /// Shows the values that `row` stands for. Returns the nearest of them.
+    fn extend(&mut self, row: usize) -> Option<Path> {
+        let (path, before) = match self.rows.get(row)? {
+            Row::Value(_) => return None,
+            Row::More(path) => (path, false),
+            Row::Before(path) => (path, true),
+        };
         if self.searching() {
             self.shown += STEP;
             return self.hits.paths.get(self.shown - STEP).cloned();
@@ -680,7 +684,7 @@ impl View {
             end
         };
         let (seg, _) = node.child(nearest)?;
-        Some([path, &[seg]].concat())
+        Some([path.as_slice(), &[seg]].concat())
     }
 
     /// Opens the containers around the selected value as far as its row needs.
@@ -811,10 +815,14 @@ impl View {
                     (Some(i), "up") => i.saturating_sub(1),
                     (Some(i), _) => i + 1,
                 };
-                if let Some(Row::Value(path)) = self.rows.get(next)
-                    && (!self.columns || self.searching() || self.beside_selected(path))
+                let path = match self.rows.get(next) {
+                    Some(Row::Value(path)) => Some(path.clone()),
+                    _ => self.extend(next),
+                };
+                if let Some(path) = path
+                    && (!self.columns || self.searching() || self.beside_selected(&path))
                 {
-                    self.select(path.clone());
+                    self.select(path);
                     self.draw();
                     self.scroll();
                 }
@@ -847,10 +855,8 @@ impl View {
                     }
                     self.select(path);
                 }
-                Some(row @ (Row::More(path) | Row::Before(path))) => {
-                    let before = matches!(row, Row::Before(_));
-                    let path = path.clone();
-                    let next = self.extend(&path, before);
+                Some(_) => {
+                    let next = self.extend(i);
                     self.draw();
                     if let Some(row) = next.and_then(|path| self.row_of(&path)) {
                         self.scroll_to(row);
