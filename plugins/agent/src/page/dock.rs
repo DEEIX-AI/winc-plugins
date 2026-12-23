@@ -64,9 +64,8 @@ fn question(lines: Vec<Value>, yes: (String, bool), no: String) -> Value {
     json!({"type": "box", "id": "confirm", "style": "card", "gap": 8, "children": children})
 }
 
-/// The card that asks before a new chat, another agent or an opened chat drops a running reply
-/// or queued messages.
-fn leave_card(ctx: &Ctx, state: &State, leave: &Leave) -> Value {
+/// The card that asks before a closed chat drops a running reply or queued messages.
+fn close_card(ctx: &Ctx, state: &State) -> Value {
     let lost: Vec<String> = [
         (state.prompting, CONFIRM_RUNNING),
         (
@@ -80,21 +79,13 @@ fn leave_card(ctx: &Ctx, state: &State, leave: &Leave) -> Value {
     .map(|(_, key)| ctx.tr(key))
     .collect();
     let lines = vec![json!({"type": "text", "text": lost.join(" · ")})];
-    let yes = match leave {
-        Leave::NewChat => ctx.tr(CONFIRM_STOP_NEW),
-        Leave::Agent(id) => ctx.format(
-            CONFIRM_STOP_SWITCH,
-            &[("agent", &agents::find(&state.agents, id).name)],
-        ),
-        Leave::History(_) => ctx.tr(CONFIRM_STOP_OPEN),
-    };
-    question(lines, (yes, true), ctx.tr(UI_CANCEL))
+    question(lines, (ctx.tr(UI_CLOSE_CHAT), true), ctx.tr(UI_CANCEL))
 }
 
-/// The confirmation card that replaces the chat views, which is the one for a new chat.
+/// The confirmation card that replaces the chat views, which is the one for closing the chat.
 pub(super) fn confirm_overlay(ctx: &Ctx, state: &State) -> Option<Value> {
     match &state.confirm {
-        Some(Confirm::Leave(leave)) => Some(leave_card(ctx, state, leave)),
+        Some(Confirm::CloseChat) => Some(close_card(ctx, state)),
         _ => None,
     }
 }
@@ -102,7 +93,7 @@ pub(super) fn confirm_overlay(ctx: &Ctx, state: &State) -> Option<Value> {
 /// The confirmation card above the composer.
 fn confirm_node(ctx: &Ctx, state: &State) -> Option<Value> {
     match state.confirm.as_ref()? {
-        Confirm::Leave(leave) => Some(leave_card(ctx, state, leave)),
+        Confirm::CloseChat => Some(close_card(ctx, state)),
         Confirm::RejectAll => None,
     }
 }

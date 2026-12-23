@@ -1,36 +1,33 @@
 //! Winc events: page lifecycle, settings, terminal exits, the controls and the buttons.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use serde_json::Value;
 use winc_plugin::{Call, Fault, Handler, Host, Reply};
 
 use crate::agents::{self, DEFAULT_AGENT};
-use crate::state::{Ctx, Dirty, Item, Phase, Settings, State, Workspace, answer_cancelled};
+use crate::chats::Chats;
+use crate::state::{Ctx, Dirty, Item, Phase, Settings, Workspace, answer_cancelled};
 use crate::store::Memory;
 use crate::{
-    actions, attach, confirm, context, history, page, picker, review, session, slash, subagents,
-    terminals, winc,
+    actions, attach, chats, confirm, context, history, page, picker, review, session, slash,
+    subagents, terminals, winc,
 };
 
+#[derive(Default)]
 pub struct Agent {
-    state: Arc<Mutex<State>>,
-}
-
-impl Default for Agent {
-    fn default() -> Self {
-        Self {
-            state: Arc::new(Mutex::new(State::new())),
-        }
-    }
+    chats: Arc<Mutex<Chats>>,
 }
 
 impl Agent {
+    /// The chat that is shown. The events of the page belong to it.
     fn ctx(&self, host: &Host) -> Ctx {
+        let mut chats = self.chats.lock().unwrap_or_else(PoisonError::into_inner);
         Ctx {
             host: host.clone(),
-            state: self.state.clone(),
+            state: chats.shown(),
+            chats: self.chats.clone(),
         }
     }
 }
@@ -83,15 +80,17 @@ impl Handler for Agent {
             }
             "winc/settingsChanged" => {
                 let settings = Settings::read(&params["settings"]);
-                let mut state = ctx.lock();
-                let changed = state.settings != settings;
-                state.settings = settings;
-                // The agent reads its key when it starts. A past chat that loads goes on.
-                let starting = matches!(state.phase, Phase::Working(_)) && state.session.is_none();
-                if changed
-                    && (starting || matches!(state.phase, Phase::NeedAuth | Phase::Failed(_)))
-                {
-                    run(&ctx, session::restart);
+                for chat in chats::all(&ctx) {
+                    let mut state = chat.lock();
+                    let changed = state.settings != settings;
+                    state.settings = settings.clone();
+                    // The agent reads its key when it starts. A past chat that loads goes on.
+                    let starting =
+                        matches!(state.phase, Phase::Working(_)) && state.session.is_none();
+                    let stuck = matches!(state.phase, Phase::NeedAuth | Phase::Failed(_));
+                    if changed && (starting || stuck) {
+                        run(&chat, session::restart);
+                    }
                 }
             }
             "winc/workspaceChanged" => {
@@ -110,6 +109,7 @@ impl Handler for Agent {
                     (moved, state.phase != Phase::Idle)
                 };
                 if moved {
+                    chats::close_others(&ctx);
                     if connected {
                         session::dispose(&ctx);
                         let waiting = ctx.lock().reset_chat();
@@ -123,8 +123,9 @@ impl Handler for Agent {
             }
             "winc/pageOpened" if params["page"] == winc::PAGE => {
                 let chosen = {
+                    ctx.chats().opened = true;
                     let mut state = ctx.lock();
-                    state.opened = true;
+                    state.unseen = false;
                     let chosen = state.memory.provider.is_some();
                     state.picking |= !chosen;
                     chosen
@@ -137,21 +138,29 @@ impl Handler for Agent {
                 run(&ctx, agents::refresh);
             }
             "winc/pageClosed" if params["page"] == winc::PAGE => {
-                ctx.lock().opened = false;
+                ctx.chats().opened = false;
             }
             "winc/connectionChanged" => {
                 let host = params["host"].as_str().unwrap_or_default().to_owned();
                 let state = params["state"].as_str().unwrap_or_default().to_owned();
-                run(&ctx, move |ctx| session::link_changed(ctx, &host, &state));
+                run(&ctx, move |ctx| {
+                    for chat in chats::all(ctx) {
+                        session::link_changed(&chat, &host, &state);
+                    }
+                });
             }
             "winc/diffClosed" => {
                 if let Some(id) = params["id"].as_str() {
-                    ctx.lock().open_diffs.retain(|_, open| open != id);
+                    for chat in chats::all(&ctx) {
+                        chat.lock().open_diffs.retain(|_, open| open != id);
+                    }
                 }
             }
             "winc/terminalExited" => {
                 if let Some(id) = params["id"].as_u64() {
-                    run(&ctx, move |ctx| terminals::exited(ctx, id));
+                    for chat in chats::all(&ctx) {
+                        run(&chat, move |ctx| terminals::exited(ctx, id));
+                    }
                 }
             }
             "winc/input" if params["id"] == page::INPUT => {
@@ -240,7 +249,7 @@ impl Handler for Agent {
     }
 
     fn close(&self) {
-        session::shutdown(&self.state);
+        chats::shutdown(&self.chats);
     }
 }
 
@@ -252,6 +261,10 @@ impl Agent {
             if let Some(value) = value {
                 let at = *at;
                 run(ctx, move |ctx| session::set_choice(ctx, at, value));
+            }
+        } else if id == page::TABS && params["property"] == "selected" {
+            if let Some(at) = value {
+                run(ctx, move |ctx| chats::show(ctx, at));
             }
         } else if id == "plan" && params["property"] == "selected" {
             ctx.lock().plan_open = !params["value"].is_null();
@@ -288,7 +301,8 @@ impl Agent {
             }
             "stop" => run(ctx, session::stop),
             "attach" => run(ctx, attach::pick),
-            "new" => run(ctx, confirm::new_chat),
+            "new" => run(ctx, chats::new),
+            "closechat" => run(ctx, confirm::close_chat),
             "backchat" => run(ctx, session::close_view),
             "subback" => run(ctx, subagents::back),
             "substop" => run(ctx, subagents::stop),
@@ -350,13 +364,13 @@ impl Agent {
             run(ctx, move |ctx| session::unqueue(ctx, queued));
         } else if let Some([at]) = numbers(id, "hs:").as_deref() {
             let at = *at;
-            run(ctx, move |ctx| confirm::open_history(ctx, at));
+            run(ctx, move |ctx| chats::open_history(ctx, at));
         } else if let Some(name) = id.strip_prefix("cmd:") {
             let name = name.to_owned();
             run(ctx, move |ctx| slash::pick(ctx, &name));
         } else if let Some(agent) = id.strip_prefix("pick:") {
             let agent = agent.to_owned();
-            run(ctx, move |ctx| confirm::pick_agent(ctx, &agent));
+            run(ctx, move |ctx| chats::pick_agent(ctx, &agent));
         } else if let Some([tool, at]) = numbers(id, "tdiff:").as_deref() {
             let (tool, at) = (*tool, *at);
             run(ctx, move |ctx| actions::tool_diff(ctx, tool, at));

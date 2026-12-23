@@ -12,6 +12,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::acp::Launch;
+use crate::chats;
 use crate::page;
 use crate::remote;
 use crate::state::{Ctx, Dirty, Settings};
@@ -616,8 +617,10 @@ pub fn refresh(ctx: &Ctx) {
 
 fn publish_list(ctx: &Ctx, registry: &Value) {
     let list = list_from(ctx, registry);
-    ctx.lock().agents = list;
-    page::touch(ctx, &[Dirty::Status, Dirty::Picker]);
+    for chat in chats::all(ctx) {
+        chat.lock().agents.clone_from(&list);
+        page::touch(&chat, &[Dirty::Status, Dirty::Picker]);
+    }
 }
 
 /// The SHA-256 of a file in lowercase hexadecimal, from the program of the system.

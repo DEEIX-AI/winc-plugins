@@ -90,6 +90,8 @@ pub fn write(ctx: &Ctx, params: &Value) -> Result<Value, AcpError> {
         .map_err(|error| {
             AcpError::new(INTERNAL, format!("Cannot write {path}: {}", error.message))
         })?;
+    let chat = ctx.lock().chat;
+    ctx.chats().wrote(&path, chat);
     if let Some(before) = before {
         review::record_remote_write(ctx, &path, before, content);
     }

@@ -11,7 +11,7 @@ use serde_json::json;
 use crate::acp::{self, AcpError};
 use crate::page;
 use crate::state::{Ctx, Dirty, HistoryEntry, Item, Phase};
-use crate::store::Saved;
+use crate::store::{Memory, Saved};
 use crate::terminals;
 use crate::text::*;
 
@@ -188,6 +188,10 @@ pub fn toggle(ctx: &Ctx) {
         state.history_detail = None;
         state.history_loading = state.history_open;
         state.history.clear();
+        // The other chats record their sessions too.
+        if let Some(stored) = Memory::load() {
+            state.memory = stored;
+        }
         state.history_open
     };
     page::render(ctx);
@@ -291,24 +295,33 @@ fn load_list(ctx: &Ctx) {
 /// Opens the past session at `index` of the history view. An agent that can neither load nor
 /// resume sessions shows the first message of the session instead.
 pub fn choose(ctx: &Ctx, index: usize) {
+    let entry = {
+        let mut state = ctx.lock();
+        if !state.caps.load && !state.caps.resume {
+            state.history_detail = Some(index);
+            None
+        } else {
+            state.history.get(index).cloned()
+        }
+    };
+    match entry {
+        Some(entry) => open(ctx, entry),
+        None => page::render(ctx),
+    }
+}
+
+/// Opens a past session in place of the one of this chat.
+pub fn open(ctx: &Ctx, entry: HistoryEntry) {
     enum Way {
         Load,
         Resume,
     }
-    let (entry, conn, generation, way, old, released, waiting, workspace) = {
+    let (conn, generation, way, old, released, waiting, workspace) = {
         let mut state = ctx.lock();
-        let Some(entry) = state.history.get(index).cloned() else {
-            return;
-        };
         let way = match (state.caps.load, state.caps.resume) {
             (true, _) => Way::Load,
             (false, true) => Way::Resume,
-            _ => {
-                state.history_detail = Some(index);
-                drop(state);
-                page::render(ctx);
-                return;
-            }
+            _ => return,
         };
         let (Phase::Ready, false, Some(conn), Some(workspace)) = (
             &state.phase,
@@ -318,9 +331,10 @@ pub fn choose(ctx: &Ctx, index: usize) {
         ) else {
             return;
         };
-        let working = state.working();
-        let old = state.session.take().filter(|old| *old != entry.id);
-        let (close, cancel) = (state.caps.close, working && !state.caps.close);
+        let old = state
+            .session
+            .take()
+            .filter(|old| state.caps.close && *old != entry.id);
         let released = state.retire_terminals();
         let waiting = state.reset_chat();
         state.history_open = false;
@@ -331,22 +345,17 @@ pub fn choose(ctx: &Ctx, index: usize) {
         state.commands.clear();
         state.phase = Phase::Working(ctx.tr(STEP_SESSION));
         (
-            entry,
             conn,
             state.generation,
             way,
-            old.map(|old| (old, close, cancel)),
+            old,
             released,
             waiting,
             workspace,
         )
     };
-    if let Some((old, close, cancel)) = old {
-        if close {
-            crate::session::close_session(&conn, old);
-        } else if cancel {
-            conn.notify("session/cancel", json!({"sessionId": old}));
-        }
+    if let Some(old) = old {
+        crate::session::close_session(&conn, old);
     }
     crate::state::answer_cancelled(waiting);
     terminals::release_all(ctx, released);

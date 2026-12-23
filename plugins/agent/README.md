@@ -19,15 +19,21 @@ and a check at the right end for the current agent. The remark says **Needs Node
 when the agent is an npm package that is not installed and `npm` is not on the `PATH`. For a folder on an SSH host no remark shows, because
 the agents are cached on the host.
 **Custom** stays below a separator. The search matches the
-names, and **No matching agents** shows when none does. Switching ends the previous agent’s
-process. Choose the close button, press **Escape** in the search box or choose the agent button
+names, and **No matching agents** shows when none does. An empty chat switches to the
+agent, and otherwise the agent opens in a new tab. Choose the close button, press **Escape** in the search box or choose the agent button
 again to return to the chat without switching.
 
 The **New chat** and **History** buttons stay in place in every state. They are dimmed while they
-do not apply, and **History** says why while the agent replies. When a reply is running or messages
-are queued, **New chat**, switching the agent and opening a chat from the history first ask in
-the chat, with what will be stopped or dropped above the buttons **Start a new chat**, **Switch
-to** the agent or **Open this chat**, and **Cancel**. Otherwise they act at once.
+do not apply.
+
+**New chat** opens another chat in a new tab, unless the chat is still empty. With two or more chats
+their titles show as tabs below the top bar. Each chat has its own agent, session, draft and list of
+changes, and keeps working while you look at another. A tab shows **○** while its chat works and
+**●** when it waits for you, after a reply, a permission request or a failure. The close button at
+the right end of the tabs closes the chat that is shown and ends its agent. When a reply is running
+or messages are queued it first asks in the chat, with what will be stopped or dropped above the
+buttons **Close chat** and **Cancel**. The tabs last until Winc closes or the folder changes, and
+closed chats stay in the history.
 
 The first time you open the panel it shows the picker, and nothing is downloaded or started until
 you choose an agent. If you go back to the chat without choosing, your first message or
@@ -37,8 +43,7 @@ empty, the panel shows the icon of the agent, large and faded, in the colour of 
 no text. It also stands above the text while the agent starts, when it asks you to sign in and when it fails. Agents without a known brand colour
 get a neutral grey. The icon makes room while something shows above the input, such as the list
 of commands, a confirmation or the changed files. Type a message and press **Enter** or choose
-**Send**. **Shift+Enter** starts a new line. **Stop** ends a reply and **New chat** opens a new
-session. When the agent is still working 5 seconds after **Stop**, choose **Stop** again to start
+**Send**. **Shift+Enter** starts a new line. **Stop** ends a reply. When the agent is still working 5 seconds after **Stop**, choose **Stop** again to start
 the agent anew. Open or close the panel with the
 button at the right end of the status bar. The panel sits on the right of the editor, and you can
 drag its edge to resize it.
@@ -66,8 +71,7 @@ stops the current reply, waits for it to end and sends that message. When a repl
 the queued messages are sent one at a time in order. **Stop** ends the reply with the notice
 **Stopped** and sends nothing, and the messages that are left say **Not sent**, each with a
 **Send now** button. A reply that ends with an error pauses them too. They stay paused
-when you send another message, until you choose **Send now**. Queued messages are dropped when you start a new chat or switch
-agents.
+when you send another message, until you choose **Send now**. Queued messages are dropped when you close the chat.
 
 A link to a file of the folder in a message opens the file, at its line when the link names one.
 
@@ -107,9 +111,9 @@ arrive, between the text around them, and also when a past chat is loaded. Tool 
 below the tool row. PNG, JPEG, GIF, WebP and SVG images are drawn at their own size, scaled down to
 the width of the panel. Other types and images over 3 MB (2 MB for SVG) are replaced by a muted
 line such as **Image not shown: too large**. Winc keeps the images under a name and the page
-refers to that name. A chat holds up to 32 MB of images, and when a new image does not fit the
+refers to that name. A chat holds up to 32 MB of images, all chats together up to 60 MB, and when a new image does not fit the
 oldest ones are dropped and show **Image not shown: image limit reached**. Images are also freed
-when a new chat starts, when you switch agents, and when no message or tool call shows them any
+when you close the chat and when no message or tool call shows them any
 more.
 
 When the agent says it accepts images, an attach button appears left of the dropdowns beside
@@ -128,7 +132,7 @@ Agents that do not accept images get no attach button, and the menu entry says s
 
 ## Chat history
 
-The history button in the top bar, available while the agent is ready and idle, replaces the chat
+The history button in the top bar, available while the agent is ready, replaces the chat
 with the heading **History**, a close button at the right end and the past chats of the current
 agent and folder, newest first. They are grouped under **Today**, **Yesterday** and **Earlier**
 by the local calendar day. Each shows its title in full, wrapped when it is long, with how long ago
@@ -138,7 +142,8 @@ can list its sessions. Otherwise it holds the chats
 this plugin started, up to 50 for each agent, which are kept with their id, title, time, agent and
 folder in the data folder of the plugin. A title is the one of the agent or the first message.
 
-Choose a chat to load it. An agent that can load sessions replays the messages into the chat. The block of context that the
+Choose a chat to load it. An empty chat makes room for it, and otherwise it opens in a new tab. A
+chat that is already open in a tab is shown there. An agent that can load sessions replays the messages into the chat. The block of context that the
 plugin adds to each message is left out of the replayed text. An
 agent that can only resume sessions continues the chat without showing the earlier messages and
 says so. If the agent can do neither, the view shows the first message with a note that this agent
@@ -271,9 +276,9 @@ undo step and creates any missing files and folders. Some agents write files the
 Both appear in the same list under the chat. A single changed file is one row with its name, its added and
 removed lines and the **Keep** and **Reject** buttons. Choose the name to open the diff. Several files show **N files
 changed**. Choose it to show one row per file. A row uses as much of the path as it takes to tell
-files with the same name apart. The changes belong to the files in the folder, so the list stays
-when you start a new chat, open a past chat or switch agents, and it is cleared when the folder
-changes. A tool diff counts when the tool call finishes, so a file waiting for
+files with the same name apart. Each chat lists the files that it
+changed last. The changes of a chat that you close move to the chat that is shown next, and all are
+cleared when the folder changes. A tool diff counts when the tool call finishes, so a file waiting for
 permission or a denied edit is not listed. The plugin treats the texts of a tool diff as parts of
 the file, not as the whole file, unless the diff has no old text.
 

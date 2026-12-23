@@ -3,7 +3,7 @@
 use super::*;
 
 /// Whether the chat has no message, sent or queued. A notice alone leaves it empty.
-pub(super) fn chat_empty(state: &State) -> bool {
+pub fn chat_empty(state: &State) -> bool {
     let notice = |item: &Item| matches!(item, Item::Notice { .. });
     state.items.iter().all(notice) && state.queue.is_empty()
 }
@@ -222,8 +222,8 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
 /// The id of the box with the entries. Each view has its own, so each starts at its end.
 pub(super) fn chat_id(state: &State) -> String {
     match state.viewing {
-        Some(at) => format!("{CHAT}{at}"),
-        None => CHAT.to_owned(),
+        Some(at) => format!("{CHAT}{}-{at}", state.chat),
+        None => format!("{CHAT}{}", state.chat),
     }
 }
 
@@ -253,8 +253,10 @@ fn thought_title(ctx: &Ctx, state: &State, id: u64) -> String {
 }
 
 /// Whether a line of the chat shows moving dots: the working line or a streaming thought.
-pub fn animating(state: &State) -> bool {
-    state.opened && !overlay(state) && (working_line(state) || streaming_thought(state).is_some())
+pub fn animating(ctx: &Ctx, state: &State) -> bool {
+    !overlay(state)
+        && (working_line(state) || streaming_thought(state).is_some())
+        && ctx.shows(state)
 }
 
 /// The id and the new node of the line that shows moving dots.

@@ -14,6 +14,7 @@ use crate::acp::{
     ToolReport,
 };
 use crate::agents::{AgentInfo, DEFAULT_AGENT};
+use crate::chats::Chats;
 use crate::pictures::{Pic, Pictures};
 use crate::review::{Before, Change};
 use crate::store::Memory;
@@ -209,20 +210,10 @@ pub enum Item {
     },
 }
 
-/// What a confirmation asks before it starts a new chat.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Leave {
-    NewChat,
-    /// Switch to the agent with this id.
-    Agent(String),
-    /// Open the past chat at this index of the history view.
-    History(usize),
-}
-
 /// An action that waits for the user to confirm it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Confirm {
-    Leave(Leave),
+    CloseChat,
     RejectAll,
 }
 
@@ -324,7 +315,12 @@ pub struct State {
     pub workspace: Option<Workspace>,
     /// Whether the SSH connection of the folder is lost or stalled.
     pub link_lost: bool,
-    pub opened: bool,
+    /// The number of the chat among those of the panel.
+    pub chat: u64,
+    /// Whether the agent finished or failed while the chat was not shown.
+    pub unseen: bool,
+    /// The past session to continue as soon as the agent is ready.
+    pub resume: Option<HistoryEntry>,
     /// The id of the chosen agent.
     pub provider: String,
     /// The agents of the picker.
@@ -372,7 +368,7 @@ pub struct State {
     pub subagents: Vec<Subagent>,
     /// The subagent whose view replaces the chat.
     pub viewing: Owner,
-    /// Whether the status bar says that the agent waits for approval.
+    /// Whether the last drawn page had a request that waits for approval.
     pub waiting_shown: bool,
     /// Whether the chat was last drawn without its sentence because the dock has content.
     pub compact_seen: bool,
@@ -443,7 +439,9 @@ impl State {
             memory: Memory::default(),
             workspace: None,
             link_lost: false,
-            opened: false,
+            chat: 0,
+            unseen: false,
+            resume: None,
             provider: DEFAULT_AGENT.to_owned(),
             agents: Vec::new(),
             picking: false,
@@ -506,6 +504,20 @@ impl State {
             next_id: 0,
             dirty: Vec::new(),
             flushing: false,
+        }
+    }
+
+    /// The state of a new chat with the same agent and folder.
+    pub fn beside(&self) -> Self {
+        Self {
+            settings: self.settings.clone(),
+            memory: self.memory.clone(),
+            workspace: self.workspace.clone(),
+            link_lost: self.link_lost,
+            provider: self.provider.clone(),
+            agents: self.agents.clone(),
+            pictures: self.pictures.beside(),
+            ..Self::new()
         }
     }
 
@@ -680,9 +692,9 @@ impl State {
         self.prompting || self.subagents_active()
     }
 
-    /// Whether leaving this chat would drop work in progress or queued messages. The changes to
+    /// Whether closing this chat would drop work in progress or queued messages. The changes to
     /// review belong to the files and stay.
-    pub fn needs_leave_confirm(&self) -> bool {
+    pub fn needs_close_confirm(&self) -> bool {
         self.working() || !self.queue.is_empty()
     }
 
@@ -810,14 +822,32 @@ pub fn answer_cancelled(waiting: Vec<Sender<Option<String>>>) {
     }
 }
 
-/// The connection to Winc and the shared state.
+/// The connection to Winc, the state of a chat and the list of all chats.
 #[derive(Clone)]
 pub struct Ctx {
     pub host: Host,
     pub state: Arc<Mutex<State>>,
+    pub chats: Arc<Mutex<Chats>>,
 }
 
 impl Ctx {
+    pub fn chats(&self) -> MutexGuard<'_, Chats> {
+        self.chats.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The same for the chat with another state.
+    pub fn with(&self, state: Arc<Mutex<State>>) -> Self {
+        Self {
+            state,
+            ..self.clone()
+        }
+    }
+
+    /// Whether the page shows the chat of `state`.
+    pub fn shows(&self, state: &State) -> bool {
+        self.chats().shows(state.chat)
+    }
+
     pub fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }

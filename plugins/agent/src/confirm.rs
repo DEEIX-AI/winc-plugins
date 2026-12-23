@@ -1,10 +1,9 @@
 //! Inline confirmations before an action that discards work.
 
-use crate::history;
+use crate::chats;
 use crate::page;
 use crate::review;
-use crate::session;
-use crate::state::{Confirm, Ctx, Dirty, Leave};
+use crate::state::{Confirm, Ctx, Dirty};
 
 /// Draws the part of the page that shows the confirmation.
 fn show(ctx: &Ctx) {
@@ -15,64 +14,20 @@ fn show(ctx: &Ctx) {
     }
 }
 
-/// Starts a new chat, after a confirmation when that drops work in progress.
-pub fn new_chat(ctx: &Ctx) {
+/// Closes the chat, after a confirmation when that drops work in progress.
+pub fn close_chat(ctx: &Ctx) {
     let ask = {
         let mut state = ctx.lock();
-        let ask = state.needs_leave_confirm();
+        let ask = state.needs_close_confirm();
         if ask {
-            state.confirm = Some(Confirm::Leave(Leave::NewChat));
+            state.confirm = Some(Confirm::CloseChat);
         }
         ask
     };
     if ask {
         show(ctx);
     } else {
-        session::new_chat(ctx);
-    }
-}
-
-/// Switches to the agent `id`, after a confirmation when that drops work in progress.
-pub fn pick_agent(ctx: &Ctx, id: &str) {
-    let ask = {
-        let mut state = ctx.lock();
-        let ask = state.provider != id
-            && state.agents.iter().any(|agent| agent.id == id)
-            && state.needs_leave_confirm();
-        if ask {
-            state.confirm = Some(Confirm::Leave(Leave::Agent(id.to_owned())));
-        }
-        ask
-    };
-    if ask {
-        show(ctx);
-    } else {
-        session::pick_agent(ctx, id);
-    }
-}
-
-/// Opens the past chat at `index`, after a confirmation when that drops queued messages. An
-/// agent that cannot open chats shows the first message and drops nothing. The open chat is shown
-/// as it is.
-pub fn open_history(ctx: &Ctx, index: usize) {
-    let ask = {
-        let mut state = ctx.lock();
-        let id = state.history.get(index).map(|entry| entry.id.as_str());
-        if id.is_some() && id == state.session.as_deref() {
-            drop(state);
-            session::close_view(ctx);
-            return;
-        }
-        let ask = (state.caps.load || state.caps.resume) && state.needs_leave_confirm();
-        if ask {
-            state.confirm = Some(Confirm::Leave(Leave::History(index)));
-        }
-        ask
-    };
-    if ask {
-        show(ctx);
-    } else {
-        history::choose(ctx, index);
+        chats::close(ctx);
     }
 }
 
@@ -88,9 +43,7 @@ pub fn accept(ctx: &Ctx) {
         return;
     };
     match confirm {
-        Confirm::Leave(Leave::NewChat) => session::new_chat(ctx),
-        Confirm::Leave(Leave::Agent(id)) => session::pick_agent(ctx, &id),
-        Confirm::Leave(Leave::History(index)) => history::choose(ctx, index),
+        Confirm::CloseChat => chats::close(ctx),
         Confirm::RejectAll => {
             page::touch(ctx, &[Dirty::Review]);
             review::reject(ctx, None);

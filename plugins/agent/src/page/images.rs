@@ -83,7 +83,7 @@ pub(super) fn upload(ctx: &Ctx) {
 }
 
 /// Tells Winc to drop the images that nothing shows any more.
-pub(super) fn release(ctx: &Ctx) {
+pub fn release(ctx: &Ctx) {
     let freed = {
         let mut state = ctx.lock();
         state.free_pictures();

@@ -407,6 +407,23 @@ impl State {
     }
 }
 
+/// Takes over the reported changes of a chat that was closed. A file that this chat lists itself
+/// keeps its own entry.
+pub fn adopt(ctx: &Ctx, changes: Vec<Change>) {
+    {
+        let mut state = ctx.lock();
+        for mut change in changes {
+            let known = state.changes.iter().any(|known| known.path == change.path);
+            if change.report.is_some() && !known {
+                state.next_id += 1;
+                change.id = state.next_id;
+                state.changes.push(change);
+            }
+        }
+    }
+    refresh(ctx);
+}
+
 /// Whether nothing exists at `path`. It is `false` when that cannot be told.
 fn missing(place: &Workspace, path: &str) -> bool {
     match &place.host {
@@ -529,6 +546,11 @@ fn reload(ctx: &Ctx) {
         if state.review_seq != seq {
             return;
         }
+        // A file is reviewed in the chat that wrote it last.
+        let mut list = list;
+        let chats = ctx.chats();
+        list.retain(|change| !chats.is_of_other(&change.path, state.chat));
+        drop(chats);
         state.set_changes(list);
         let rows = if state.changes_open { MAX_COUNTED } else { 1 };
         let hidden = state.changes.len() > 1 && !state.changes_open;
@@ -617,7 +639,7 @@ fn show(
             None if refresh => return Ok(()),
             None => {
                 state.next_id += 1;
-                let id = format!("agent-review:{}", state.next_id);
+                let id = format!("agent-review:{}:{}", state.chat, state.next_id);
                 state.open_diffs.insert(key.into(), id.clone());
                 (id, true)
             }

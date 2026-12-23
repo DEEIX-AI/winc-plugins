@@ -55,7 +55,6 @@ pub const UI_BACK_TO_HISTORY: &str = "ui.backToHistory";
 pub const UI_PLACEHOLDER_QUEUE: &str = "ui.placeholderQueue";
 pub const UI_QUEUED_PAUSED: &str = "ui.queuedPaused";
 pub const UI_STOP_AND_SEND: &str = "ui.stopAndSend";
-pub const UI_HISTORY_BUSY: &str = "ui.historyBusy";
 pub const UI_TODAY: &str = "ui.today";
 pub const UI_YESTERDAY: &str = "ui.yesterday";
 pub const UI_EARLIER: &str = "ui.earlier";
@@ -114,9 +113,7 @@ pub const NOTICE_REOPEN_FAILED: &str = "notice.reopenFailed";
 
 pub const CONFIRM_RUNNING: &str = "confirm.running";
 pub const CONFIRM_QUEUED: &str = "confirm.queued";
-pub const CONFIRM_STOP_NEW: &str = "confirm.stopNew";
-pub const CONFIRM_STOP_SWITCH: &str = "confirm.stopSwitch";
-pub const CONFIRM_STOP_OPEN: &str = "confirm.stopOpen";
+pub const UI_CLOSE_CHAT: &str = "ui.closeChat";
 pub const CONFIRM_REJECT_ALL: &str = "confirm.rejectAll";
 
 pub const PERM_TITLE: &str = "perm.title";

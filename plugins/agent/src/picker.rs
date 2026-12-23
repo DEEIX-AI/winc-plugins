@@ -5,7 +5,7 @@ use std::thread;
 
 use crate::agents::{self, AgentInfo};
 use crate::state::{Ctx, State};
-use crate::{confirm, page, session, winc};
+use crate::{chats, page, session, winc};
 
 /// The entries that match the search, in the order of the picker: the agents of the registry,
 /// then Custom.
@@ -63,7 +63,7 @@ pub fn key(ctx: &Ctx, key: &str) {
             };
             drop(state);
             let ctx = ctx.clone();
-            thread::spawn(move || confirm::pick_agent(&ctx, &id));
+            thread::spawn(move || chats::pick_agent(&ctx, &id));
         }
         "escape" => {
             drop(state);

@@ -296,7 +296,11 @@ pub fn open_session(ctx: &Ctx, generation: u64, conn: &Arc<Connection>) -> Resul
     }
     history::note_session(ctx, session);
     page::touch(ctx, &Dirty::ALL);
-    send_next(ctx);
+    let resume = ctx.lock().resume.take();
+    match resume {
+        Some(entry) => history::open(ctx, entry),
+        None => send_next(ctx),
+    }
     Ok(())
 }
 
@@ -512,59 +516,6 @@ pub fn cancel_connect(ctx: &Ctx) {
 pub fn close_session(conn: &Arc<Connection>, session: String) {
     let conn = conn.clone();
     thread::spawn(move || conn.request("session/close", json!({"sessionId": session})));
-}
-
-/// Starts a new conversation in a new session.
-pub fn new_chat(ctx: &Ctx) {
-    let was_overlay;
-    let (restart, cancel, old, waiting, released) = {
-        let mut state = ctx.lock();
-        let cancel = state.session.clone().filter(|_| state.working());
-        let old = state.session.clone().filter(|_| state.caps.close);
-        let released = state.retire_terminals();
-        was_overlay = page::covered(&state);
-        let waiting = state.reset_chat();
-        state.history_open = false;
-        state.picking = false;
-        let restart = state
-            .connection
-            .clone()
-            .filter(|_| state.phase == Phase::Ready);
-        if restart.is_some() {
-            state.session = None;
-            state.choices.clear();
-            state.commands.clear();
-            state.phase = Phase::Working(ctx.tr(STEP_SESSION));
-        }
-        (
-            restart.map(|conn| (conn, state.generation)),
-            cancel,
-            old,
-            waiting,
-            released,
-        )
-    };
-    answer_cancelled(waiting);
-    terminals::release_all(ctx, released);
-    page::touch(ctx, &Dirty::ALL);
-    if was_overlay {
-        page::render(ctx);
-    }
-    page::focus_input(ctx);
-    if let Some((conn, generation)) = restart {
-        let ctx = ctx.clone();
-        thread::spawn(move || {
-            if let Some(session) = cancel {
-                conn.notify("session/cancel", json!({"sessionId": session}));
-            }
-            if let Some(session) = old {
-                close_session(&conn, session);
-            }
-            if let Err(message) = open_session(&ctx, generation, &conn) {
-                fail(&ctx, generation, message);
-            }
-        });
-    }
 }
 
 /// Signs in with the method `at` of the agent, which signs in itself.
@@ -957,9 +908,10 @@ fn start_ticker(ctx: &Ctx) {
     thread::spawn(move || {
         loop {
             thread::sleep(TICK);
+            let _drawing = page::drawing();
             let line = {
                 let mut state = ctx.lock();
-                if !page::animating(&state) {
+                if !page::animating(&ctx, &state) {
                     state.ticker = false;
                     return;
                 }
@@ -978,7 +930,7 @@ fn start_ticker(ctx: &Ctx) {
 pub fn resume_ticker(ctx: &Ctx) {
     let due = {
         let state = ctx.lock();
-        page::animating(&state) && !state.ticker
+        page::animating(ctx, &state) && !state.ticker
     };
     if due {
         start_ticker(ctx);
@@ -1161,6 +1113,7 @@ fn finish_turn(
                 notice(&mut state, text, "error");
             }
         }
+        state.unseen = !ctx.shows(&state);
         state.end_turn(done)
     };
     answer_cancelled(waiting);
@@ -1268,6 +1221,7 @@ fn closed(ctx: &Ctx, generation: u64, conn: &Arc<Connection>) {
         state.session = None;
         released = state.retire_terminals();
         if !conn.was_stopped() {
+            state.unseen = !ctx.shows(&state);
             state.phase = Phase::Failed(describe(
                 ctx,
                 conn,
@@ -1446,7 +1400,7 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
             }
             acp::Update::Ignored => {}
         }
-        thinking = page::animating(&state);
+        thinking = page::animating(ctx, &state);
     }
     answer_cancelled(waiting);
     page::touch(ctx, &dirty);

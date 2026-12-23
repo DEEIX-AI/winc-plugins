@@ -22,12 +22,11 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
     let ready = state.phase == Phase::Ready;
     let history_tip = if state.history_open {
         UI_BACK_TO_CHAT
-    } else if ready && state.prompting {
-        UI_HISTORY_BUSY
     } else {
         UI_HISTORY
     };
-    let history_on = state.history_open || (ready && !state.prompting);
+    let history_on = state.history_open || ready;
+    let (titles, active) = tab_titles(ctx);
     let children = vec![
         json!({"type": "box", "direction": "row", "gap": 6, "children": [
             {
@@ -41,7 +40,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
         ]}),
         disabled(
             icon_button("new", ctx.tr(UI_NEW), "winc:add", false),
-            !ready,
+            chat_empty(state),
         ),
         disabled(
             icon_button(
@@ -53,7 +52,50 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
             !history_on,
         ),
     ];
-    json!({"type": "box", "id": HEAD, "direction": "row", "gap": 4, "children": children})
+    let mut rows = vec![json!({"type": "box", "direction": "row", "gap": 4, "children": children})];
+    if titles.len() > 1 {
+        let empty = vec![json!({"type": "box", "gap": 0, "children": []}); titles.len()];
+        rows.push(
+            json!({"type": "box", "direction": "row", "gap": 4, "children": [
+                {"type": "box", "gap": 0, "children": [{
+                    "type": "tabs",
+                    "id": TABS,
+                    "titles": titles,
+                    "selected": active,
+                    "children": empty,
+                }]},
+                icon_button("closechat", ctx.tr(UI_CLOSE_CHAT), CLOSE_ICON, false),
+            ]}),
+        );
+    }
+    json!({"type": "box", "id": HEAD, "gap": 8, "children": rows})
+}
+
+/// The titles of the chats and the index of the one that is shown. A full dot marks another chat
+/// that waits for the user, an empty one another chat that works.
+fn tab_titles(ctx: &Ctx) -> (Vec<String>, usize) {
+    let chats = ctx.chats();
+    let (labels, active) = chats.labels();
+    let width = if labels.len() > 2 {
+        SHORT_TAB_WIDTH
+    } else {
+        TAB_WIDTH
+    };
+    let titles = labels.iter().enumerate().map(|(at, label)| {
+        let mark = match (at == active, label.look, label.working) {
+            (true, ..) | (_, false, false) => "",
+            (_, true, _) => "● ",
+            _ => "○ ",
+        };
+        let title = label
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty());
+        let title = title.map_or_else(|| ctx.tr(UI_NEW), |title| cut_columns(title, width));
+        format!("{mark}{title}")
+    });
+    (titles.collect(), active)
 }
 
 /// The sign in methods: a button for each with its description below. The button of a method that

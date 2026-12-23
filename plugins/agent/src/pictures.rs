@@ -4,13 +4,17 @@
 
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// The largest bitmap image that Winc stores, in bytes after decoding.
 pub const MAX_BYTES: usize = 3_000_000;
 /// The largest SVG image that Winc stores.
 const MAX_SVG_BYTES: usize = 2 << 20;
-/// The bytes of all images kept for one chat, well below the 64 MiB that Winc allows a process.
+/// The bytes of all images kept for one chat, and for all chats together, below the 64 MiB that
+/// Winc allows a process.
 const BUDGET: usize = 32 << 20;
+const SHARED_BUDGET: usize = 60 << 20;
 
 /// Why an image is not shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +57,10 @@ pub struct Pictures {
     /// The stored images with their sizes, the oldest first.
     live: Vec<(String, usize)>,
     total: usize,
+    /// The bytes that all chats keep.
+    shared: Arc<AtomicUsize>,
+    /// Sets the names apart from those of the other chats.
+    chat: u64,
     unsent: Vec<Upload>,
     /// The names of sent images that Winc has to drop.
     freed: Vec<String>,
@@ -71,14 +79,25 @@ pub fn kind(mime: &str) -> Option<&'static str> {
     })
 }
 
-fn name_of(mime: &str, data: &str) -> String {
+fn name_of(chat: u64, mime: &str, data: &str) -> String {
     let mut hasher = DefaultHasher::new();
+    chat.hash(&mut hasher);
     mime.hash(&mut hasher);
     data.hash(&mut hasher);
     format!("p{:016x}", hasher.finish())
 }
 
 impl Pictures {
+    /// The images of a new chat, which counts against the same budget.
+    pub fn beside(&self) -> Self {
+        static CHATS: AtomicUsize = AtomicUsize::new(1);
+        Self {
+            shared: self.shared.clone(),
+            chat: CHATS.fetch_add(1, Relaxed) as u64,
+            ..Self::default()
+        }
+    }
+
     /// Whether no image is kept.
     pub fn is_empty(&self) -> bool {
         self.live.is_empty()
@@ -91,7 +110,7 @@ impl Pictures {
 
     /// Stores an image of `bytes` bytes after decoding, given as base64 `data`. The same image
     /// is stored once. The oldest images are dropped to make room, so a chat never holds more
-    /// than the budget.
+    /// than the budget. An image that finds no room beside those of the other chats is not kept.
     pub fn admit(&mut self, mime: &str, data: String, bytes: usize) -> Pic {
         let Some(mime) = kind(mime) else {
             return Pic::Skipped(Skip::Unsupported);
@@ -106,11 +125,14 @@ impl Pictures {
         } else {
             data
         };
-        let key = name_of(mime, &data);
+        let key = name_of(self.chat, mime, &data);
         if !self.is_live(&key) {
-            self.make_room(bytes);
+            if !self.make_room(bytes) {
+                return Pic::Stored { key, svg };
+            }
             self.freed.retain(|freed| *freed != key);
             self.total += bytes;
+            self.shared.fetch_add(bytes, Relaxed);
             self.live.push((key.clone(), bytes));
             self.unsent.push(Upload {
                 key: key.clone(),
@@ -121,12 +143,18 @@ impl Pictures {
         Pic::Stored { key, svg }
     }
 
-    fn make_room(&mut self, bytes: usize) {
-        while self.total + bytes > BUDGET && !self.live.is_empty() {
+    /// Drops the oldest images until `bytes` more fit. The value tells whether they do.
+    fn make_room(&mut self, bytes: usize) -> bool {
+        let full = |own: usize, shared: &AtomicUsize| {
+            own + bytes > BUDGET || shared.load(Relaxed) + bytes > SHARED_BUDGET
+        };
+        while full(self.total, &self.shared) && !self.live.is_empty() {
             let (key, size) = self.live.remove(0);
             self.total -= size;
+            self.shared.fetch_sub(size, Relaxed);
             self.forget(key);
         }
+        !full(self.total, &self.shared)
     }
 
     fn forget(&mut self, key: String) {
@@ -146,6 +174,7 @@ impl Pictures {
                 self.live.push((key, size));
             } else {
                 self.total -= size;
+                self.shared.fetch_sub(size, Relaxed);
                 self.forget(key);
             }
         }

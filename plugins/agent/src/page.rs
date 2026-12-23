@@ -10,6 +10,7 @@ mod subagents;
 mod tools;
 mod views;
 
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
@@ -18,21 +19,24 @@ use winc_plugin::Cancel;
 
 use crate::acp::{AuthKind, Choice, Content, Launch, PlanEntry};
 use crate::agents::{self, AgentInfo, Readiness, command_line};
+use crate::chats;
 use crate::icons;
 use crate::picker;
 use crate::slash;
-use crate::state::{Confirm, Ctx, Dirty, Item, Leave, Phase, Queued, State, Tool};
+use crate::state::{Confirm, Ctx, Dirty, Item, Phase, Queued, State, Tool};
 use crate::text::*;
 use crate::winc;
 
+pub use self::chat::chat_empty;
 pub use self::chat::{animating, tick_node};
-use self::chat::{center_shown, chat_compact, chat_empty, chat_id, chat_node, text_node};
+use self::chat::{center_shown, chat_compact, chat_id, chat_node, text_node};
 pub use self::chat::{show_earlier, show_latest};
 pub use self::composer::composer_open;
 use self::composer::{actions_node, composer_node, input_look, input_node};
 use self::context::{context_nodes, labels};
 use self::dock::{confirm_overlay, dock_node};
 use self::head::{center_node, custom_setup_shown, head_node, save_node};
+pub use self::images::release as release_images;
 use self::images::{attachments_node, message_image, queued_images, tool_images};
 use self::subagents::{subagent_bar, subagent_name, subagent_row};
 use self::tools::tool_node;
@@ -45,6 +49,8 @@ pub const CUSTOM_COMMAND: &str = "customcmd";
 pub const CUSTOM_ARGS: &str = "customargs";
 pub const THINKING: &str = "thinking";
 pub const ERROR_DETAILS: &str = "errdetails";
+/// The titles of the chats.
+pub const TABS: &str = "chats";
 const HISTORY: &str = "historylist";
 const HEAD: &str = "head";
 const CENTER: &str = "center";
@@ -96,6 +102,9 @@ const TAIL_LINES: usize = 4;
 /// name of a changed file.
 const TOOL_WIDTH: usize = 44;
 const FILE_WIDTH: usize = 34;
+/// Display width of the title of a chat on its tab, and when there are more than two.
+const TAB_WIDTH: usize = 16;
+const SHORT_TAB_WIDTH: usize = 10;
 /// Characters of a command line in the row of a tool call.
 const COMMAND_WIDTH: usize = 42;
 /// How long changes are collected before the page is updated.
@@ -103,12 +112,21 @@ const FLUSH_DELAY: Duration = Duration::from_millis(50);
 /// The categories of session options that get a control.
 const SHOWN_CATEGORIES: [&str; 3] = ["model", "thought_level", "mode"];
 
+/// Held while nodes are made and sent, so that none of a chat that is no longer shown follow the
+/// page of another.
+static DRAWING: Mutex<()> = Mutex::new(());
+
+pub fn drawing() -> MutexGuard<'static, ()> {
+    DRAWING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Draws the whole page.
 pub fn render(ctx: &Ctx) {
     images::upload(ctx);
+    let guard = drawing();
     let nodes = {
         let mut state = ctx.lock();
-        if !state.opened {
+        if !ctx.shows(&state) {
             return;
         }
         if state.picking {
@@ -139,6 +157,7 @@ pub fn render(ctx: &Ctx) {
         }
     };
     winc::render(&ctx.host, nodes);
+    drop(guard);
     images::release(ctx);
     crate::session::resume_ticker(ctx);
 }
@@ -181,32 +200,25 @@ pub fn focus_input(ctx: &Ctx) {
     touch(ctx, &[]);
 }
 
-/// Shows an item in the status bar while the agent waits for approval. A new request brings the
-/// newest part of the chat back.
+/// Brings the newest part of the chat back when a new request waits for approval.
 fn show_waiting(ctx: &Ctx) {
-    let text = {
-        let mut state = ctx.lock();
-        let waiting = state.waiting_approval();
-        if std::mem::replace(&mut state.waiting_shown, waiting) == waiting {
-            return;
-        }
-        if waiting && state.shown_end.take().is_some() {
-            state.dirty.push(Dirty::Chat);
-        }
-        let agent = agents::find(&state.agents, &state.provider);
-        waiting.then(|| ctx.format(STATUS_APPROVAL_ITEM, &[("agent", &agent.name)]))
-    };
-    winc::set_status(&ctx.host, "approval", text.as_deref());
+    let mut state = ctx.lock();
+    let waiting = state.waiting_approval();
+    let new = !std::mem::replace(&mut state.waiting_shown, waiting) && waiting;
+    if new && state.shown_end.take().is_some() {
+        state.dirty.push(Dirty::Chat);
+    }
 }
 
 fn flush(ctx: &Ctx) {
     show_waiting(ctx);
+    chats::publish(ctx);
     images::upload(ctx);
     flush_nodes(ctx);
     images::release(ctx);
     let focus = {
         let mut state = ctx.lock();
-        state.opened
+        ctx.shows(&state)
             && composer_open(&state)
             && !covered(&state)
             && std::mem::take(&mut state.refocus)
@@ -217,11 +229,12 @@ fn flush(ctx: &Ctx) {
 }
 
 fn flush_nodes(ctx: &Ctx) {
+    let _drawing = drawing();
     let updates = {
         let mut state = ctx.lock();
         state.flushing = false;
         let dirty = std::mem::take(&mut state.dirty);
-        if !state.opened {
+        if !ctx.shows(&state) {
             return;
         }
         let chat = dirty.contains(&Dirty::Chat);
@@ -302,8 +315,9 @@ fn flush_nodes(ctx: &Ctx) {
         let now = chat_compact(&state);
         if !covered(&state) && now != state.compact_seen {
             state.compact_seen = now;
-            if !out.iter().any(|(id, _)| id == CHAT) {
-                let node = (CHAT.to_owned(), chat_node(ctx, &state));
+            let id = chat_id(&state);
+            if !out.iter().any(|(known, _)| *known == id) {
+                let node = (id, chat_node(ctx, &state));
                 if now {
                     out.insert(0, node);
                 } else {
@@ -417,7 +431,7 @@ fn count_spans(added: usize, removed: usize) -> Vec<Value> {
 }
 
 /// The first line of the first message of the user.
-fn chat_title(state: &State) -> Option<&str> {
+pub fn chat_title(state: &State) -> Option<&str> {
     state.items.iter().find_map(|item| match item {
         Item::User(text) => text.lines().map(str::trim).find(|line| !line.is_empty()),
         _ => None,
@@ -466,6 +480,31 @@ fn cut_line(text: &str, width: usize) -> String {
         return line.to_owned();
     }
     line.chars().take(width - 1).collect::<String>() + "…"
+}
+
+/// The start of the first line of `text`, cut at `width` columns.
+fn cut_columns(text: &str, width: usize) -> String {
+    let line = text.lines().next().unwrap_or_default();
+    let mut room = width;
+    let fits = |c: char| {
+        let units = if c.is_ascii() { 1 } else { 2 };
+        room.checked_sub(units).is_some_and(|left| {
+            room = left;
+            true
+        })
+    };
+    let start: String = line
+        .chars()
+        .take_while({
+            let mut fits = fits;
+            move |c| fits(*c)
+        })
+        .collect();
+    if start.len() == line.len() {
+        start
+    } else {
+        format!("{}…", start.trim_end())
+    }
 }
 
 /// Keep the file extension and the start of the name visible in a narrow column.
