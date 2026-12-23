@@ -501,7 +501,8 @@ fn curl(ctx: &Ctx, url: &str, to: &Path, seconds: &str, limit: &str) -> Result<(
         Command::new(command_name("curl"))
             .args(["--fail", "--silent", "--show-error", "--location"])
             .args(["--proto", "=https", "--proto-redir", "=https"])
-            .args(["--max-time", seconds, "--max-filesize", limit])
+            .args(["--connect-timeout", "20", "--max-time", seconds])
+            .args(["--max-filesize", limit])
             .arg("--output")
             .arg(to)
             .arg(url),
@@ -540,12 +541,9 @@ fn fetch_registry(ctx: &Ctx) -> Result<(), String> {
     fetched
 }
 
-/// The registry, fetched at most once a day. A cache that is too old is used when the fetch
-/// fails.
+/// The registry. The cached one is used when there is one, and [`refresh`] keeps it current.
 pub fn registry(ctx: &Ctx, report: &dyn Fn(String)) -> Result<Value, String> {
-    if registry_is_fresh(&data_dir().join("registry.json"))
-        && let Some(value) = cached_registry()
-    {
+    if let Some(value) = cached_registry() {
         return Ok(value);
     }
     report(ctx.tr(STEP_REGISTRY));
@@ -685,6 +683,7 @@ pub fn folder_label(id: &str, version: &str) -> String {
 
 /// Downloads the program of `binary` into the data folder, checks it against the checksum of
 /// the registry and unpacks it. Nothing is downloaded when the folder of this version exists.
+/// When that fails, the version that is already installed is used.
 fn install(
     ctx: &Ctx,
     (id, version, name): (&str, &str, &str),
@@ -700,26 +699,31 @@ fn install(
     else {
         return Err(ctx.format(ERROR_NO_CHECKSUM, &[("name", name)]));
     };
-    let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
     let agents = data_dir().join("agents");
     let label = folder_label(id, version);
     let folder = agents.join(&label);
-    let program = folder.join(cmd.trim_start_matches("./"));
-    let launch = Launch {
-        program: program.to_string_lossy().into_owned(),
-        args: strings(&binary["args"]),
-        env: environment(&binary["env"]),
-        input: String::new(),
+    let launch = |folder: &Path| {
+        let program = folder.join(cmd.trim_start_matches("./"));
+        program.is_file().then(|| Launch {
+            program: program.to_string_lossy().into_owned(),
+            args: strings(&binary["args"]),
+            env: environment(&binary["env"]),
+            input: String::new(),
+        })
     };
-    if program.is_file() {
+    if let Some(launch) = launch(&folder) {
+        return Ok(launch);
+    }
+    let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(launch) = launch(&folder) {
         return Ok(launch);
     }
     let fail = |error: String| ctx.format(ERROR_DOWNLOAD, &[("name", name), ("error", &error)]);
     let partial = agents.join(format!("{label}.partial"));
     let archive = agents.join(format!("{label}.download"));
     let _ = fs::remove_dir_all(&partial);
-    fs::create_dir_all(&partial).map_err(|error| fail(error.to_string()))?;
     let result = (|| {
+        fs::create_dir_all(&partial).map_err(|error| fail(error.to_string()))?;
         report(ctx.format(STEP_DOWNLOAD, &[("name", name)]));
         curl(ctx, url, &archive, DOWNLOAD_SECONDS, "2000000000").map_err(&fail)?;
         report(ctx.format(STEP_VERIFY, &[("name", name)]));
@@ -731,13 +735,12 @@ fn install(
             .map_err(|error| ctx.format(ERROR_UNPACK, &[("name", name), ("error", &error)]))?;
         make_executable(&partial.join(cmd.trim_start_matches("./")));
         let _ = fs::remove_dir_all(&folder);
-        fs::rename(&partial, &folder).map_err(|error| fail(error.to_string()))
+        fs::rename(&partial, &folder).map_err(|error| fail(error.to_string()))?;
+        launch(&folder).ok_or_else(|| ctx.format(ERROR_NO_BIN, &[("name", name)]))
     })();
     let _ = fs::remove_file(&archive);
     let _ = fs::remove_dir_all(&partial);
-    result?;
-    remove_older(&agents, id, &label);
-    Ok(launch)
+    settle(&agents, (id, &label), result, launch)
 }
 
 /// The package name without its version, such as `@scope/name` for `@scope/name@1.2.3`.
@@ -791,68 +794,69 @@ pub fn tail(text: &str, max: usize) -> &str {
 }
 
 /// Installs the npm package `spec` into the data folder with npm and starts the program it
-/// provides. Nothing is installed when the folder of this version exists.
+/// provides. Nothing is installed when the folder of this version exists. When that fails, the
+/// version that is already installed is used.
 fn install_npm(
     ctx: &Ctx,
     (id, version, name): (&str, &str, &str),
     spec: &str,
-    launch: &Value,
+    entry: &Value,
     report: &dyn Fn(String),
 ) -> Result<Launch, String> {
     let package = package_name(spec);
-    let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
     let agents = data_dir().join("agents");
     let label = folder_label(id, version);
     let folder = agents.join(&label);
-    let fail = |error: String| ctx.format(ERROR_DOWNLOAD, &[("name", name), ("error", &error)]);
-    let program = match npm_program(&folder, package) {
-        Some(program) => program,
-        None => {
-            let partial = agents.join(format!("{label}.partial"));
-            let _ = fs::remove_dir_all(&partial);
-            fs::create_dir_all(&partial).map_err(|error| fail(error.to_string()))?;
-            let result = (|| {
-                report(ctx.format(STEP_NPM, &[("name", name)]));
-                let output = run_raw(
-                    Command::new(command_file("npm"))
-                        .args(["install", "--prefix"])
-                        .arg(&partial)
-                        .args(["--no-audit", "--no-fund", "--no-save"])
-                        .arg(spec),
-                )
-                .map_err(|error| {
-                    if error.kind() == ErrorKind::NotFound {
-                        ctx.tr(ERROR_NO_NPM)
-                    } else {
-                        ctx.format(
-                            ERROR_SPAWN,
-                            &[("program", "npm"), ("error", &error.to_string())],
-                        )
-                    }
-                })?;
-                if !output.status.success() {
-                    let errors = String::from_utf8_lossy(&output.stderr);
-                    return Err(fail(tail(&errors, 600).trim().to_owned()));
-                }
-                if npm_program(&partial, package).is_none() {
-                    return Err(ctx.format(ERROR_NO_BIN, &[("name", name)]));
-                }
-                let _ = fs::remove_dir_all(&folder);
-                fs::rename(&partial, &folder).map_err(|error| fail(error.to_string()))
-            })();
-            let _ = fs::remove_dir_all(&partial);
-            result?;
-            remove_older(&agents, id, &label);
-            npm_program(&folder, package)
-                .ok_or_else(|| ctx.format(ERROR_NO_BIN, &[("name", name)]))?
-        }
+    let launch = |folder: &Path| {
+        npm_program(folder, package).map(|program| Launch {
+            program: program.to_string_lossy().into_owned(),
+            args: strings(&entry["args"]),
+            env: environment(&entry["env"]),
+            input: String::new(),
+        })
     };
-    Ok(Launch {
-        program: program.to_string_lossy().into_owned(),
-        args: strings(&launch["args"]),
-        env: environment(&launch["env"]),
-        input: String::new(),
-    })
+    if let Some(launch) = launch(&folder) {
+        return Ok(launch);
+    }
+    let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(launch) = launch(&folder) {
+        return Ok(launch);
+    }
+    let fail = |error: String| ctx.format(ERROR_DOWNLOAD, &[("name", name), ("error", &error)]);
+    let partial = agents.join(format!("{label}.partial"));
+    let _ = fs::remove_dir_all(&partial);
+    let result = (|| {
+        fs::create_dir_all(&partial).map_err(|error| fail(error.to_string()))?;
+        report(ctx.format(STEP_NPM, &[("name", name)]));
+        let output = run_raw(
+            Command::new(command_file("npm"))
+                .args(["install", "--prefix"])
+                .arg(&partial)
+                .args(["--no-audit", "--no-fund", "--no-save"])
+                .arg(spec),
+        )
+        .map_err(|error| {
+            if error.kind() == ErrorKind::NotFound {
+                ctx.tr(ERROR_NO_NPM)
+            } else {
+                ctx.format(
+                    ERROR_SPAWN,
+                    &[("program", "npm"), ("error", &error.to_string())],
+                )
+            }
+        })?;
+        if !output.status.success() {
+            let errors = String::from_utf8_lossy(&output.stderr);
+            return Err(fail(tail(&errors, 600).trim().to_owned()));
+        }
+        let no_bin = || ctx.format(ERROR_NO_BIN, &[("name", name)]);
+        launch(&partial).ok_or_else(no_bin)?;
+        let _ = fs::remove_dir_all(&folder);
+        fs::rename(&partial, &folder).map_err(|error| fail(error.to_string()))?;
+        launch(&folder).ok_or_else(no_bin)
+    })();
+    let _ = fs::remove_dir_all(&partial);
+    settle(&agents, (id, &label), result, launch)
 }
 
 fn unpack(ctx: &Ctx, archive: &Path, url: &str, into: &Path, cmd: &str) -> Result<(), String> {
@@ -885,20 +889,37 @@ fn unpack(ctx: &Ctx, archive: &Path, url: &str, into: &Path, cmd: &str) -> Resul
     }
 }
 
-/// Removes the folders of other versions of the agent `id`.
-fn remove_older(agents: &Path, id: &str, keep: &str) {
+/// Handles the end of an install of the agent `id` into the folder `label`. A new version
+/// replaces the other ones. After a failure an installed version that `launch` can start is
+/// used.
+fn settle(
+    agents: &Path,
+    (id, label): (&str, &str),
+    result: Result<Launch, String>,
+    launch: impl Fn(&Path) -> Option<Launch>,
+) -> Result<Launch, String> {
     let prefix = format!("{id}-");
-    let Ok(entries) = fs::read_dir(agents) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let old_version = name
-            .strip_prefix(&prefix)
-            .is_some_and(|rest| rest.chars().next().is_some_and(|c| c.is_ascii_digit()));
-        if old_version && name != keep && entry.path().is_dir() {
-            let _ = fs::remove_dir_all(entry.path());
+    let mut others = fs::read_dir(agents)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name != label
+                && name
+                    .strip_prefix(&prefix)
+                    .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+        })
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir());
+    match result {
+        Ok(done) => {
+            for path in others {
+                let _ = fs::remove_dir_all(path);
+            }
+            Ok(done)
         }
+        Err(error) => others.find_map(|path| launch(&path)).ok_or(error),
     }
 }
 
