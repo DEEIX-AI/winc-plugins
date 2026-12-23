@@ -44,6 +44,9 @@ impl Before {
     }
 }
 
+/// The most files whose lines are counted at once.
+const MAX_COUNTED: usize = 50;
+
 /// An edit that an agent reported for a file. A text can be the whole file or only the part
 /// that changed. `old` is `None` when the edit created the file.
 #[derive(Clone)]
@@ -472,27 +475,31 @@ fn reload(ctx: &Ctx) {
     let Ok(list) = winc::list_changes(&ctx.host, &Cancel::default()) else {
         return;
     };
-    let single = {
+    let drawn: Vec<Change> = {
         let mut state = ctx.lock();
         if state.review_seq != seq {
             return;
         }
         state.set_changes(list);
-        state
-            .changes
-            .first()
-            .filter(|change| state.changes.len() == 1 && change.winc_created.is_some())
+        let rows = if state.changes_open { MAX_COUNTED } else { 1 };
+        let hidden = state.changes.len() > 1 && !state.changes_open;
+        let listed = state.changes.iter().take(rows).filter(|_| !hidden);
+        listed
+            .filter(|change| change.winc_created.is_some())
             .cloned()
+            .collect()
     };
     page::touch(ctx, &[Dirty::Review]);
-    // The row of a single file shows its counts, which Winc does not report.
-    if let Some(single) = single
-        && let Some(counts) = winc_counts(ctx, &single.path)
-    {
+    // The rows show their counts, which Winc does not report.
+    for row in drawn {
+        let Some(counts) = winc_counts(ctx, &row.path) else {
+            continue;
+        };
         let mut state = ctx.lock();
-        if state.review_seq == seq
-            && let Some(change) = state.changes.iter_mut().find(|c| c.id == single.id)
-        {
+        if state.review_seq != seq {
+            return;
+        }
+        if let Some(change) = state.changes.iter_mut().find(|c| c.id == row.id) {
             change.winc_counts = Some(counts);
             drop(state);
             page::touch(ctx, &[Dirty::Review]);

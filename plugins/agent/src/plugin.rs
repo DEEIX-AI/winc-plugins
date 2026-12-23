@@ -254,6 +254,8 @@ impl Agent {
             ctx.lock().plan_open = !params["value"].is_null();
         } else if id == "cb" && params["property"] == "selected" {
             ctx.lock().changes_open = !params["value"].is_null();
+            page::touch(ctx, &[Dirty::Review]);
+            run(ctx, review::refresh);
         } else if id == page::ERROR_DETAILS && params["property"] == "selected" {
             ctx.lock().details_open = !params["value"].is_null();
         } else if let Some(thought) = id.strip_prefix('t').and_then(|n| n.parse::<u64>().ok())
