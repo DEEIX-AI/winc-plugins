@@ -96,7 +96,7 @@ Python 3 with `ipykernel`. Agent needs `curl` and `tar`, and Node.js for agents 
 | PNG Image Editor   | `winc.image-annotator` | Draw and write on PNG images, merged into the image on save   |
 | ipynb Notebook     | `winc.ipynb`           | Open, edit and run notebooks with a local Jupyter kernel      |
 | Better PDF         | `winc.pdfium`          | Read, search and annotate PDF files                           |
-| Database           | `winc.database`        | Browse tables, views and structure of SQLite files, read-only |
+| Database           | `winc.database`        | Browse and query SQLite, PostgreSQL and MySQL, read-only      |
 | Typst Live Preview | `winc.typst`           | Preview Typst pages beside the source                         |
 | Agent              | `winc.agent`           | Chat with coding agents over ACP and review their changes     |
 

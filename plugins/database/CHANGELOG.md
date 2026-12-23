@@ -5,4 +5,6 @@
 - Open `*.db`, `*.sqlite` and `*.sqlite3` files read-only in a Winc page.
 - Pick a table or view, page through its rows, sort by a column and filter text columns.
 - See the columns, indexes and `CREATE` SQL of each table and view.
+- Connect to PostgreSQL, MySQL and MariaDB servers by URL or from the `.env` files of the project.
+- Run a single read-only SQL statement and cancel it.
 - English and Simplified Chinese interface text.
