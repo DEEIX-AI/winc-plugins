@@ -70,6 +70,17 @@ impl Workspace {
         }
     }
 
+    /// `path` under the name Winc uses for it, `None` when it is not an absolute path inside the
+    /// folder.
+    pub fn resolve(&self, path: &str) -> Option<String> {
+        match self.host {
+            Some(_) => self.contains(path).then(|| path.to_owned()),
+            None => workspace_path(&self.path, path)?
+                .to_str()
+                .map(str::to_owned),
+        }
+    }
+
     /// The text that tells folders apart in the saved sessions.
     pub fn key(&self) -> String {
         match &self.host {

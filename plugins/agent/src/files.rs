@@ -13,14 +13,14 @@ use crate::winc;
 fn checked_path(ctx: &Ctx, params: &Value) -> Result<(Workspace, String), AcpError> {
     let path = params["path"].as_str().unwrap_or_default();
     let workspace = ctx.lock().workspace.clone();
-    if let Some(workspace) = workspace.filter(|root| root.contains(path)) {
-        Ok((workspace, path.to_owned()))
-    } else {
-        Err(AcpError::new(
-            INVALID_PARAMS,
-            format!("{path} is not an absolute path inside the workspace folder."),
-        ))
-    }
+    workspace
+        .and_then(|root| root.resolve(path).map(|file| (root, file)))
+        .ok_or_else(|| {
+            AcpError::new(
+                INVALID_PARAMS,
+                format!("{path} is not an absolute path inside the workspace folder."),
+            )
+        })
 }
 
 pub fn session_matches(ctx: &Ctx, params: &Value) -> bool {

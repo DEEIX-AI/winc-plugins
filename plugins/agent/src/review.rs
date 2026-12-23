@@ -164,8 +164,7 @@ impl State {
             }
             path.to_owned()
         } else {
-            if !Path::new(path).starts_with(root) || (old.is_none() && Path::new(path).is_symlink())
-            {
+            if old.is_none() && Path::new(path).is_symlink() {
                 return false;
             }
             let Some(file) = workspace_path(root, path) else {
