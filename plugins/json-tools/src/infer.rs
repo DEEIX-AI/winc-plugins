@@ -100,7 +100,9 @@ pub fn format(text: &str) -> Option<&'static str> {
         if bytes.len() == 10 {
             return text.parse::<Date>().is_ok().then_some("date");
         }
-        return time(text).map(|_| "date-time");
+        let zone = text.ends_with('Z') || bytes.iter().rev().nth(2) == Some(&b':');
+        let full = zone && bytes.get(16) == Some(&b':') && time(text).is_some();
+        return full.then_some("date-time");
     }
     if text.starts_with("http://") || text.starts_with("https://") {
         return Url::parse(text).is_ok().then_some("uri");
@@ -113,6 +115,7 @@ pub fn format(text: &str) -> Option<&'static str> {
     }
     let (user, host) = text.split_once('@')?;
     let labels = host.split('.').all(|part| !part.is_empty());
+    let labels = labels && !host.ends_with(|c: char| c.is_ascii_digit());
     let email = !user.is_empty() && !user.contains(['/', ':']) && host.contains('.');
     (email && labels && !host.contains(['@', '/', ':'])).then_some("email")
 }
