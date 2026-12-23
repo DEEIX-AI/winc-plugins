@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Map, Value, json};
 
@@ -103,6 +104,8 @@ impl Memory {
     /// Applies `change` to the stored values, which another window may have saved, and saves
     /// them. The values in memory are used when the file cannot be read.
     pub fn update(&mut self, change: impl FnOnce(&mut Self)) {
+        static SAVING: Mutex<()> = Mutex::new(());
+        let _guard = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(stored) = Self::load() {
             *self = stored;
         }

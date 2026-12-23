@@ -2,7 +2,7 @@
 //! queued messages.
 
 use super::*;
-use crate::pictures::{Pic, Skip, Upload};
+use crate::pictures::{Pic, Skip};
 
 /// The height of the images the user attached, in logical pixels.
 const USER_HEIGHT: u32 = 96;
@@ -74,9 +74,15 @@ pub(super) fn attachments_node(ctx: &Ctx, state: &State) -> Value {
     json!({"type": "box", "id": ATTACHMENTS, "gap": 4, "children": children})
 }
 
-/// Sends the images that Winc does not have yet.
+/// Sends the images that Winc does not have yet, after dropping those that made room for them.
 pub(super) fn upload(ctx: &Ctx) {
-    let unsent: Vec<Upload> = ctx.lock().pictures.take_unsent();
+    let (freed, unsent) = {
+        let pictures = &mut ctx.lock().pictures;
+        (pictures.take_freed(), pictures.take_unsent())
+    };
+    for key in freed {
+        winc::drop_image(&ctx.host, &key);
+    }
     for image in unsent {
         winc::put_image(&ctx.host, &image.key, image.mime, &image.data);
     }

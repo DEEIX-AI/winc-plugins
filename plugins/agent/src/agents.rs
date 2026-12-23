@@ -745,7 +745,7 @@ fn install(
     })();
     let _ = fs::remove_file(&archive);
     let _ = fs::remove_dir_all(&partial);
-    settle(&agents, (id, &label), result, launch)
+    settle(ctx, &agents, (id, &label), result, launch)
 }
 
 /// The package name without its version, such as `@scope/name` for `@scope/name@1.2.3`.
@@ -861,7 +861,7 @@ fn install_npm(
         launch(&folder).ok_or_else(no_bin)
     })();
     let _ = fs::remove_dir_all(&partial);
-    settle(&agents, (id, &label), result, launch)
+    settle(ctx, &agents, (id, &label), result, launch)
 }
 
 fn unpack(ctx: &Ctx, archive: &Path, url: &str, into: &Path, cmd: &str) -> Result<(), String> {
@@ -895,9 +895,10 @@ fn unpack(ctx: &Ctx, archive: &Path, url: &str, into: &Path, cmd: &str) -> Resul
 }
 
 /// Handles the end of an install of the agent `id` into the folder `label`. A new version
-/// replaces the other ones. After a failure an installed version that `launch` can start is
+/// replaces the other ones that no chat runs. After a failure an installed version that `launch` can start is
 /// used.
 fn settle(
+    ctx: &Ctx,
     agents: &Path,
     (id, label): (&str, &str),
     result: Result<Launch, String>,
@@ -919,8 +920,16 @@ fn settle(
         .filter(|path| path.is_dir());
     match result {
         Ok(done) => {
+            let chats = chats::all(ctx);
             for path in others {
-                let _ = fs::remove_dir_all(path);
+                let used = chats.iter().any(|chat| {
+                    let state = chat.lock();
+                    let launch = state.launch.as_ref();
+                    launch.is_some_and(|launch| Path::new(&launch.program).starts_with(&path))
+                });
+                if !used {
+                    let _ = fs::remove_dir_all(path);
+                }
             }
             Ok(done)
         }
