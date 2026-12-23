@@ -1374,6 +1374,9 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
                         .collect();
                     for (path, old, new) in diffs {
                         if state.record_tool_diff(at, &path, old.as_deref(), &new) {
+                            if let Some(file) = state.tracked(&path, old.is_none()) {
+                                ctx.chats().reported(&file, state.chat);
+                            }
                             dirty.push(Dirty::Review);
                         }
                     }

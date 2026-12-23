@@ -5,7 +5,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use winc_plugin::Cancel;
 
@@ -55,6 +55,7 @@ struct Edit {
     new: Arc<str>,
     /// Whether the texts are surely the whole file, as those of a write of the plugin are.
     whole: bool,
+    at: Instant,
 }
 
 #[derive(Clone)]
@@ -164,11 +165,15 @@ impl Report {
         })
     }
 
-    /// Puts the edits of `first` before these.
-    fn follow(&mut self, first: Self) {
-        self.before = first.before;
-        self.original = first.original;
-        self.edits.splice(0..0, first.edits);
+    /// Adds the edits of another chat in the order they were made.
+    fn merge(&mut self, other: Self) {
+        if other.edits[0].at < self.edits[0].at {
+            self.before = other.before;
+            self.original = other.original;
+        }
+        self.edits.extend(other.edits);
+        self.edits.sort_by_key(|edit| edit.at);
+        self.last = Arc::clone(&self.edits[self.edits.len() - 1].new);
     }
 
     /// The old and the new texts of the edits, each joined by line breaks.
@@ -259,7 +264,7 @@ impl State {
 
     /// The path under which the changes of the file at `path` are listed. `new` tells that the
     /// agent reported no old text.
-    fn tracked(&self, path: &str, new: bool) -> Option<String> {
+    pub fn tracked(&self, path: &str, new: bool) -> Option<String> {
         let workspace = self.workspace.as_ref()?;
         let local = workspace.host.is_none();
         if local && new && Path::new(path).is_symlink() {
@@ -289,6 +294,7 @@ impl State {
             old: old.map(Arc::from),
             new: new.into(),
             whole,
+            at: Instant::now(),
         };
         match &mut change.report {
             Some(report) if report.covers(old, new) => {}
@@ -415,7 +421,7 @@ impl State {
 }
 
 /// Takes over the reported changes of a chat that was closed. In a file that this chat lists
-/// itself the edits go before its own, unless the text that Winc kept is older than all of them.
+/// itself the edits join its own.
 pub fn adopt(ctx: &Ctx, changes: Vec<Change>) {
     {
         let mut state = ctx.lock();
@@ -423,13 +429,9 @@ pub fn adopt(ctx: &Ctx, changes: Vec<Change>) {
             let Some(report) = change.report.take() else {
                 continue;
             };
-            let covered = {
-                let chats = ctx.chats();
-                chats.wrote_last(&change.path, state.chat) && !chats.is_shared(&change.path)
-            };
             if let Some(known) = state.changes.iter_mut().find(|c| c.path == change.path) {
-                if let Some(own) = known.report.as_mut().filter(|_| !covered) {
-                    own.follow(report);
+                if let Some(own) = &mut known.report {
+                    own.merge(report);
                 }
             } else {
                 state.next_id += 1;
@@ -524,9 +526,15 @@ pub fn accept_outside_edit(ctx: &Ctx, place: &Workspace, path: &str) -> bool {
             .ok()
             .flatten()
     };
-    winc::baseline(&ctx.host, &cancel, place, path).is_ok()
-        && read(false).is_some_and(|saved| read(true) == Some(saved))
-        && winc::keep_changes(&ctx.host, &cancel, Some(&[path.to_owned()])).is_ok()
+    let saved = read(false);
+    let dropped = winc::baseline(&ctx.host, &cancel, place, path).is_ok()
+        && (saved.is_some() || missing(place, path))
+        && read(true) == saved
+        && winc::keep_changes(&ctx.host, &cancel, Some(&[path.to_owned()])).is_ok();
+    if dropped {
+        ctx.chats().dropped(path);
+    }
+    dropped
 }
 
 /// Reads the list of changes again and updates the open comparison tabs.
@@ -863,25 +871,17 @@ fn apply(ctx: &Ctx, change: &Change, reject: bool) -> Result<(), Failure> {
     let path = &change.path;
     let paths = Some(std::slice::from_ref(path));
     let gone = change.created() && missing(&place, path);
-    let (last, shared) = {
-        let id = ctx.lock().chat;
-        let chats = ctx.chats();
-        (chats.wrote_last(path, id), chats.is_shared(path))
-    };
     if !reject || gone {
-        if change.winc_created.is_some() || last {
-            winc::keep_changes(&ctx.host, &cancel, paths)?;
-            ctx.chats().settled(path);
-        }
-        return Ok(());
+        return release(ctx, path, false);
     }
+    let id = ctx.lock().chat;
     let Some(report) = change
         .report
         .as_ref()
         .filter(|_| change.winc_created.is_none())
     else {
-        // The text that Winc kept is older than the edits of another chat.
-        if shared {
+        // The text that Winc kept would undo the changes of other chats as well.
+        if ctx.chats().lacks_others(path, id) {
             return Err(refused(ctx, change));
         }
         // Winc restores no deleted file, so its text goes back to the disk first.
@@ -889,23 +889,46 @@ fn apply(ctx: &Ctx, change: &Change, reject: bool) -> Result<(), Failure> {
             && let Some(old) = winc::baseline(&ctx.host, &cancel, &place, path)?
         {
             fs::write(path, old).map_err(|e| Failure::new(format!("{}: {e}", change.shown)))?;
-            return winc::keep_changes(&ctx.host, &cancel, paths);
+        } else {
+            winc::reject_changes(&ctx.host, &cancel, paths)
+                .map_err(|error| Failure::new(format!("{}: {}", change.shown, error.message)))?;
         }
-        return winc::reject_changes(&ctx.host, &cancel, paths)
-            .map_err(|error| Failure::new(format!("{}: {}", change.shown, error.message)));
+        return release(ctx, path, true);
     };
     match reconstruct(ctx, change, report, &place)? {
         (Some(old), _) => {
-            winc::write_file(&ctx.host, &cancel, &place, path, &old)?;
-            winc::keep_changes(&ctx.host, &cancel, paths)
+            let write = || winc::write_file(&ctx.host, &cancel, &place, path, &old);
+            write().or_else(|error| {
+                // Another chat may have changed the file without Winc.
+                let allowed = {
+                    let chats = ctx.chats();
+                    chats.is_shared(path) && !chats.is_needed(path, id)
+                };
+                if error.code == winc::CHANGED && allowed && accept_outside_edit(ctx, &place, path)
+                {
+                    write()
+                } else {
+                    Err(error)
+                }
+            })?;
         }
         (None, now) => {
             if !unchanged(&place.path, path, Some(&now), &now) {
                 return Err(refused(ctx, change));
             }
-            trash(path).map_err(|e| Failure::new(format!("{}: {e}", change.shown)))
+            trash(path).map_err(|e| Failure::new(format!("{}: {e}", change.shown)))?;
         }
     }
+    release(ctx, path, true)
+}
+
+/// Lets Winc drop the text that it kept of a file, unless another chat still needs it.
+fn release(ctx: &Ctx, path: &str, rejected: bool) -> Result<(), Failure> {
+    let id = ctx.lock().chat;
+    if ctx.chats().settled(path, id, rejected) {
+        winc::keep_changes(&ctx.host, &Cancel::default(), Some(&[path.to_owned()]))?;
+    }
+    Ok(())
 }
 
 fn settle(ctx: &Ctx, id: Option<u64>, reject: bool) {
@@ -1031,6 +1054,7 @@ mod tests {
                 old: old.map(Arc::from),
                 new: Arc::from(*new),
                 whole: false,
+                at: Instant::now(),
             })
             .collect();
         Report {

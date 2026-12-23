@@ -34,6 +34,36 @@ struct Chat {
     label: Label,
 }
 
+/// A chat that has no changes to review in the file any more.
+const NOBODY: u64 = 0;
+
+/// The chats that changed a file and have changes in it to review.
+#[derive(Default)]
+struct Authors {
+    /// Whether an agent reported an edit before any write through Winc.
+    disk: bool,
+    /// Whether only the reported edits tell all changes of a chat. This stays until no author is
+    /// left.
+    shared: bool,
+    /// Those with edits that their agent reported.
+    reported: Vec<u64>,
+    /// Those that wrote the file through Winc, the last writer last.
+    writers: Vec<u64>,
+    /// Whose changes the text that Winc kept does not hold, with [`NOBODY`] for changes that were
+    /// kept since.
+    newer: Vec<u64>,
+}
+
+impl Authors {
+    fn add(&mut self, id: u64) {
+        let mut authors = self.reported.iter().chain(&self.writers);
+        self.shared |= authors.any(|author| *author != id);
+        if !self.writers.is_empty() && !self.newer.contains(&id) {
+            self.newer.push(id);
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Chats {
     list: Vec<Chat>,
@@ -42,9 +72,8 @@ pub struct Chats {
     last_id: u64,
     /// Whether the page is open.
     pub opened: bool,
-    /// The chats that wrote each file through Winc since its changes were kept or rejected, the
-    /// last writer last.
-    writers: HashMap<String, Vec<u64>>,
+    /// Who changed the files whose changes were neither kept nor rejected.
+    authors: HashMap<String, Authors>,
     /// The text of the item in the status bar.
     status: Option<String>,
 }
@@ -84,40 +113,94 @@ impl Chats {
         (labels, self.active)
     }
 
-    pub fn wrote(&mut self, path: &str, id: u64) {
-        let writers = self.writers.entry(path.to_owned()).or_default();
-        writers.retain(|writer| *writer != id);
-        writers.push(id);
+    /// Notes that the agent of the chat reported an edit of the file.
+    pub fn reported(&mut self, path: &str, id: u64) {
+        let authors = self.authors.entry(path.to_owned()).or_default();
+        authors.disk |= authors.writers.is_empty();
+        authors.add(id);
+        if !authors.reported.contains(&id) {
+            authors.reported.push(id);
+        }
     }
 
-    fn last_writer(&self, path: &str) -> Option<u64> {
-        self.writers.get(path)?.last().copied()
+    /// Notes that the agent of the chat wrote the file through Winc.
+    pub fn wrote(&mut self, path: &str, id: u64) {
+        let authors = self.authors.entry(path.to_owned()).or_default();
+        authors.shared |= authors.disk && authors.writers.is_empty();
+        authors.writers.retain(|writer| *writer != id);
+        authors.writers.push(id);
+        authors.add(id);
     }
 
     /// Whether another chat that is open wrote the file last.
     pub fn is_of_other(&self, path: &str, id: u64) -> bool {
-        self.last_writer(path)
-            .is_some_and(|writer| writer != id && self.position(writer).is_some())
+        self.authors
+            .get(path)
+            .and_then(|authors| authors.writers.last())
+            .is_some_and(|writer| *writer != id && self.position(*writer).is_some())
     }
 
-    /// Whether the chat wrote the file last.
-    pub fn wrote_last(&self, path: &str, id: u64) -> bool {
-        self.last_writer(path) == Some(id)
-    }
-
-    /// Whether the text that Winc kept of the file is older than the edits of several chats.
+    /// Whether only the reported edits of the file tell all changes of a chat, because several
+    /// chats changed it or the text that Winc kept is not older than all edits.
     pub fn is_shared(&self, path: &str) -> bool {
-        self.writers.get(path).is_some_and(|ids| ids.len() > 1)
+        self.authors.get(path).is_some_and(|authors| authors.shared)
     }
 
-    /// Forgets who wrote the file once Winc has dropped the text it kept of it.
-    pub fn settled(&mut self, path: &str) {
-        self.writers.remove(path);
+    /// Whether the text that Winc kept of the file lacks changes of others than the chat.
+    pub fn lacks_others(&self, path: &str, id: u64) -> bool {
+        let authors = self.authors.get(path);
+        authors.is_some_and(|authors| authors.newer.iter().any(|author| *author != id))
     }
 
-    /// Makes the chat `to` the writer of the files that the chat `from` wrote.
+    /// Whether another chat has changes in the file that only the text that Winc kept tells.
+    pub fn is_needed(&self, path: &str, id: u64) -> bool {
+        self.authors.get(path).is_some_and(|authors| {
+            let mut others = authors.writers.iter().filter(|writer| **writer != id);
+            others.any(|writer| !authors.reported.contains(writer))
+        })
+    }
+
+    /// Notes that Winc dropped the text that it kept of the file.
+    pub fn dropped(&mut self, path: &str) {
+        if let Some(authors) = self.authors.get_mut(path) {
+            authors.writers.clear();
+            authors.newer.clear();
+        }
+    }
+
+    /// Takes the chat out of the authors of the file once its changes are kept or rejected. The
+    /// value tells whether the text that Winc kept is of no more use.
+    pub fn settled(&mut self, path: &str, id: u64, rejected: bool) -> bool {
+        let Some(authors) = self.authors.get_mut(path) else {
+            return true;
+        };
+        authors.reported.retain(|author| *author != id);
+        authors.writers.retain(|author| *author != id);
+        if rejected {
+            authors.newer.retain(|author| *author != id);
+        } else if let Some(author) = authors.newer.iter_mut().find(|author| **author == id) {
+            *author = NOBODY;
+        }
+        let unused = authors.writers.is_empty();
+        if unused {
+            authors.newer.clear();
+        }
+        if unused && authors.reported.is_empty() {
+            self.authors.remove(path);
+        }
+        unused
+    }
+
+    /// Makes the chat `to` the author of what the chat `from` changed.
     fn hand_over(&mut self, from: u64, to: u64) {
-        for ids in self.writers.values_mut() {
+        let lists = self.authors.values_mut().flat_map(|authors| {
+            [
+                &mut authors.reported,
+                &mut authors.writers,
+                &mut authors.newer,
+            ]
+        });
+        for ids in lists {
             if let Some(at) = ids.iter().position(|id| *id == from) {
                 if ids.contains(&to) {
                     ids.remove(at);
@@ -367,7 +450,7 @@ pub fn close_others(ctx: &Ctx) {
             .partition(|chat| chat.id == id);
         chats.list = kept;
         chats.active = 0;
-        chats.writers.clear();
+        chats.authors.clear();
         gone
     };
     for chat in gone {
