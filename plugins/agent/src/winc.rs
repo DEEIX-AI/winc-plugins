@@ -158,6 +158,13 @@ pub fn read_base64(
     Ok(reply["base64"].as_str().map(str::to_owned))
 }
 
+/// `winc/openFile` of a file in the folder `place`, in the text editor when `line` is given.
+/// Lines start at 1.
+pub fn open_file(host: &Host, place: &Workspace, path: &str, line: Option<u32>) {
+    let extra = line.map_or(json!({}), |line| json!({"line": line, "view": "text"}));
+    host.notify("winc/openFile", file_params(place, path, extra));
+}
+
 /// `winc/writeFile`: the text goes into the editor buffer and the file is saved.
 pub fn write_file(
     host: &Host,

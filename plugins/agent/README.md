@@ -73,6 +73,8 @@ each with a **Send now** link. A reply that ends with an error pauses them too. 
 when you send another message, until you choose **Send now**. Queued messages are dropped when you start a new chat or switch
 agents.
 
+A link to a file of the folder in a message opens the file, at its line when the link names one.
+
 Tool calls that have details show a right or down arrow before their icon. Choose the title or
 an icon to open or close the details. They show the full path of each changed file with its
 **Diff** button, the full command and the end of its output, which says **Last 4 lines** when the

@@ -70,6 +70,18 @@ impl Workspace {
         }
     }
 
+    /// The absolute path that `path` names in the folder.
+    pub fn join(&self, path: &str) -> String {
+        if self.host.is_none() {
+            let joined = Path::new(&self.path).join(path);
+            joined.to_string_lossy().into_owned()
+        } else if path.starts_with('/') {
+            path.to_owned()
+        } else {
+            format!("{}/{path}", self.path.trim_end_matches('/'))
+        }
+    }
+
     /// `path` under the name Winc uses for it, `None` when it is not an absolute path inside the
     /// folder.
     pub fn resolve(&self, path: &str) -> Option<String> {

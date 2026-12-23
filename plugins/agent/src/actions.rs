@@ -4,10 +4,42 @@ use crate::acp::Content;
 use crate::page;
 use crate::review;
 use crate::state::{Ctx, Dirty};
+use crate::winc;
 
 /// The last part of a path.
 pub fn name_of(path: &str) -> String {
     path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()
+}
+
+/// The path and the line that the address of a link names, as in `src/main.rs:12`,
+/// `src/main.rs:12:5` or `src/main.rs#L12`.
+fn link_target(url: &str) -> (&str, Option<u32>) {
+    if let Some((path, lines)) = url.rsplit_once("#L") {
+        let digits = lines.split(|c: char| !c.is_ascii_digit()).next();
+        return (path, digits.and_then(|line| line.parse().ok()));
+    }
+    let split = |text| -> Option<(&str, u32)> {
+        let (path, number) = str::rsplit_once(text, ':')?;
+        Some((path, number.parse().ok()?))
+    };
+    match split(url) {
+        Some((rest, last)) => match split(rest) {
+            Some((path, line)) => (path, Some(line)),
+            None => (rest, Some(last)),
+        },
+        None => (url, None),
+    }
+}
+
+/// Opens the file of the folder that a link in a message names.
+pub fn open_link(ctx: &Ctx, url: &str) {
+    let Some(place) = ctx.lock().workspace.clone() else {
+        return;
+    };
+    let (path, line) = link_target(url);
+    if let Some(file) = place.resolve(&place.join(path)) {
+        winc::open_file(&ctx.host, &place, &file, line.filter(|line| *line > 0));
+    }
 }
 
 /// Opens the diff that a tool call reports for its `at`th file.

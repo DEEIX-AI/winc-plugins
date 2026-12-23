@@ -222,6 +222,9 @@ impl Handler for Agent {
                 run(&ctx, context::add_selection);
             }
             "winc/change" => self.change(&ctx, &params),
+            "winc/click" if params["url"].is_string() => {
+                actions::open_link(&ctx, params["url"].as_str().unwrap_or_default());
+            }
             "winc/click" | "winc/activate" => {
                 self.click(&ctx, params["id"].as_str().unwrap_or_default());
             }
