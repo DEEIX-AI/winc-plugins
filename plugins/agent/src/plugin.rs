@@ -207,7 +207,9 @@ impl Handler for Agent {
                 run(&ctx, context::add_selection);
             }
             "winc/change" => self.change(&ctx, &params),
-            "winc/click" => self.click(&ctx, params["id"].as_str().unwrap_or_default()),
+            "winc/click" | "winc/activate" => {
+                self.click(&ctx, params["id"].as_str().unwrap_or_default());
+            }
             _ => {}
         }
     }
@@ -232,6 +234,8 @@ impl Agent {
             }
         } else if id == "plan" && params["property"] == "selected" {
             ctx.lock().plan_open = !params["value"].is_null();
+        } else if id == "cb" && params["property"] == "selected" {
+            ctx.lock().changes_open = !params["value"].is_null();
         } else if id == page::ERROR_DETAILS && params["property"] == "selected" {
             ctx.lock().details_open = !params["value"].is_null();
         } else if let Some(thought) = id.strip_prefix('t').and_then(|n| n.parse::<u64>().ok())
@@ -270,13 +274,6 @@ impl Agent {
             "customsave" => run(ctx, session::save_custom),
             "customedit" => run(ctx, session::edit_custom),
             "customcancel" => run(ctx, session::cancel_custom),
-            "cb" => {
-                {
-                    let mut state = ctx.lock();
-                    state.changes_open = !state.changes_open;
-                }
-                page::touch(ctx, &[Dirty::Review]);
-            }
             "keepall" => run(ctx, |ctx| review::keep(ctx, None)),
             "rejectall" => run(ctx, confirm::reject_all),
             _ => self.card_click(ctx, id),
