@@ -52,10 +52,17 @@ pub fn pick_agent(ctx: &Ctx, id: &str) {
 }
 
 /// Opens the past chat at `index`, after a confirmation when that drops queued messages. An
-/// agent that cannot open chats shows the first message and drops nothing.
+/// agent that cannot open chats shows the first message and drops nothing. The open chat is shown
+/// as it is.
 pub fn open_history(ctx: &Ctx, index: usize) {
     let ask = {
         let mut state = ctx.lock();
+        let id = state.history.get(index).map(|entry| entry.id.as_str());
+        if id.is_some() && id == state.session.as_deref() {
+            drop(state);
+            session::close_view(ctx);
+            return;
+        }
         let ask = (state.caps.load || state.caps.resume) && state.needs_leave_confirm();
         if ask {
             state.confirm = Some(Confirm::Leave(Leave::History(index)));
