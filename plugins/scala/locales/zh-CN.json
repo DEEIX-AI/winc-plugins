@@ -1,6 +1,6 @@
 {
   "plugin.name": "Scala",
-  "plugin.description": "使用 Scala CLI 运行 Scala 文件，以及编译、运行和测试 sbt 项目。",
+  "plugin.description": "使用 Scala CLI 运行 Scala 文件，使用 Scalafmt 格式化，以及编译、运行和测试 sbt 项目。",
 
   "command.runFile": "Scala：运行文件",
   "command.sbtCompile": "Scala：sbt 编译",

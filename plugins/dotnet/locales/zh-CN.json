@@ -1,9 +1,13 @@
 {
   "plugin.name": ".NET",
-  "plugin.description": "使用 dotnet 命令运行、构建、测试与监视 C#、F# 和 Visual Basic 项目，并运行单个 C# 文件与 F# 脚本。",
+  "plugin.description": "使用 dotnet 命令运行、构建、测试、发布与监视 C#、F# 和 Visual Basic 项目，并运行单个 C# 文件与 F# 脚本。",
 
-  "input.project.title": "要运行的项目",
-  "input.project.description": "「运行」与「监视运行」启动的项目文件。默认依次在项目目录、src/*/ 以及其他子目录中查找，取第一个 .csproj、.fsproj 或 .vbproj 文件。",
+  "input.project.title": "项目文件",
+  "input.project.description": "「运行」「监视运行」与「发布」相关命令使用的项目文件。默认依次在项目目录、src/*/ 以及一级与二级子目录中查找，取第一个 .csproj、.fsproj 或 .vbproj 文件。",
+  "input.publishDir.title": "发布输出目录",
+  "input.publishDir.description": "「发布到目录」写入发布产物的目标目录。",
+  "input.publishProfile.title": "发布配置文件",
+  "input.publishProfile.description": "已有的 .pubxml 发布配置文件。默认依次在 Properties/PublishProfiles/、src/*/Properties/PublishProfiles/ 以及 */Properties/PublishProfiles/ 中查找，取第一个 .pubxml 文件。在多项目仓库中，请确认所选配置文件对应目标项目。",
 
   "command.runFile": ".NET：运行 C# 文件",
   "command.runScript": ".NET：运行 F# 脚本",
@@ -13,6 +17,9 @@
   "command.test": ".NET：测试",
   "command.clean": ".NET：清理",
   "command.restore": ".NET：还原依赖",
+  "command.publish": ".NET：发布",
+  "command.publishToFolder": ".NET：发布到目录",
+  "command.publishProfile": ".NET：使用发布配置发布",
 
   "button.runFile": "运行文件",
   "button.runScript": "运行 F# 脚本",
@@ -26,5 +33,6 @@
   "menu.build": "构建",
   "menu.test": "测试",
   "menu.clean": "清理",
-  "menu.restore": "还原依赖"
+  "menu.restore": "还原依赖",
+  "menu.publish": "发布"
 }

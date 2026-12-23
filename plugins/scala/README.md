@@ -2,9 +2,8 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Run Scala files with Scala CLI, and compile, run and test sbt projects. Scala CLI is the official
-Scala runner, and from Scala 3.5 the `scala` command is Scala CLI. Winc already chooses a language
-server and a formatter for Scala, so this plugin declares neither.
+Run Scala files with Scala CLI, format them with Scalafmt, and compile, run and test sbt projects.
+Scala CLI is the official Scala runner, and from Scala 3.5 the `scala` command is Scala CLI.
 
 ## Requirements
 
@@ -12,6 +11,7 @@ server and a formatter for Scala, so this plugin declares neither.
 | --------- | ----------------- | --------------- |
 | scala-cli | Run File          | `scala-cli.exe` |
 | sbt       | the sbt commands  | `sbt.bat`       |
+| scalafmt  | Format Document   | `scalafmt.exe`  |
 
 Install only what you use. sbt needs a JDK, and Scala CLI downloads one when none is found.
 
@@ -21,6 +21,12 @@ Install only what you use. sbt needs a JDK, and Scala CLI downloads one when non
   or Coursier as above.
 - **Windows:** the Scala CLI installer from scala-cli.virtuslab.org and the sbt installer from
   scala-sbt.org. Both add their folders to `PATH`.
+
+For Scalafmt, download the native program for your system from
+github.com/scalameta/scalafmt/releases and put it on `PATH` as `scalafmt` (`scalafmt.exe` on
+Windows). The version that Coursier installs starts a JVM for every run, which can take longer than
+the 3 seconds Winc allows when it formats on save. On Windows, Winc looks only for `scalafmt.exe`,
+so the `scalafmt.bat` launcher that Coursier installs is not used.
 
 ## Commands
 
@@ -45,8 +51,14 @@ as do Scala CLI positions such as `[error] ./Hello.scala:3:3`, stack trace lines
 MUnit failures in sbt Test. Hold ⌘ (Ctrl on Windows and Linux) and click to open the file at that
 line.
 
+**Formatting.** Format Document and format on save run `scalafmt` on `.scala` and `.sc` files. The
+project needs a `.scalafmt.conf` with a `version`, in the folder of the file or at the root of the
+Git repository. A formatting command of your own in the Winc settings takes precedence.
+
 ## Known limits
 
+- The native Scalafmt formats only when its version equals the `version` in `.scalafmt.conf`.
+- Format Document uses Scalafmt even when a language server such as Metals can format the file.
 - Run File compiles only the current file and the files it names with `//> using file`. A file that
   uses classes from other files of an sbt project fails to compile. Use sbt Run for such files.
 - Scala CLI keeps its build files in a `.scala-build` folder next to the file.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3
+
+- The Compose service snippets offer a list for the restart policy.
+
 ## 1.1.2
 
 - Adopt the versioned plugin manifest and repository layout.

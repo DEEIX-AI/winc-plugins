@@ -13,7 +13,7 @@ The plugin starts these programs:
 
 | Program      | Platform        | Used for |
 | ------------ | --------------- | -------- |
-| `node`       | All             | Run File, tests, Type Check, ESLint and Prettier commands |
+| `node`       | All             | Run File, tests, Type Check, ESLint and Prettier commands, and choosing the Node version |
 | `npm`        | macOS and Linux | Package commands in projects without another lockfile |
 | `npm.cmd`    | Windows         | Package commands in projects without another lockfile |
 | `pnpm`       | All             | Package commands in projects with `pnpm-lock.yaml` |
@@ -74,7 +74,8 @@ If a package is missing, the command stops with a message such as
 | JavaScript: Test | Folder menu | Runs the `test` script: `npm test`, `pnpm test`, `yarn test` or `bun run test` |
 | JavaScript: Start | Folder menu | Runs the `start` script: `npm start`, `pnpm start`, `yarn start` or `bun run start` |
 | JavaScript: Build | Folder menu | Runs `npm run build`, `pnpm run build`, `yarn run build` or `bun run build` |
-| JavaScript: Run Script | Folder menu | Asks for a script name, `dev` by default, and runs `<package manager> run <script>` |
+| JavaScript: Run Script | Folder menu | Asks for a script name and runs `<package manager> run <script>` |
+| JavaScript: Use Node Version | Node icon in the status bar | Uses the chosen Node version in this project |
 
 All commands are also in the command palette. The plugin toolbar shows Run File, Test Current File
 and, when the project has an ESLint configuration, Lint File with ESLint in JavaScript, TypeScript
@@ -99,6 +100,21 @@ are separated by spaces, and quotes are not interpreted.
 | TypeScript runner | `node` | `node` runs `.ts`, `.mts` and `.cts` files with `node --experimental-strip-types`. `tsx` and `ts-node` run them with that package, which also runs `.tsx` files |
 | Test runner | Automatic | Automatic uses Vitest when `vitest` is in the project's `node_modules`, else Jest when `jest` is, else `node --test`. Choose one to always use it |
 | Lint on save | Off | Runs Lint File with ESLint after each JavaScript or TypeScript file is saved |
+
+## Node version
+
+Open a JavaScript or TypeScript file in a project with `package.json` and click the Node icon in
+the status bar. The list shows nvm, nvm-windows, fnm and Volta versions and `node` on `PATH`.
+
+The commands of this plugin use the first match:
+
+1. The version chosen for the project.
+2. The installed version named in the nearest `.nvmrc` or `.node-version`, such as `16` or `v16.20.2`.
+3. `node` on `PATH`.
+
+Choose Automatic to remove the choice. It is stored in
+`~/.local/state/winc-plugins/node-versions.json`
+(`%LOCALAPPDATA%\winc-plugins\node-versions.json` on Windows), not in the project.
 
 ## Tests
 
@@ -187,6 +203,10 @@ has 38 snippets, TypeScript 40, and TSX documents get the TypeScript and React s
 
 ## Known limits
 
+- `node` must be on `PATH` to start the chosen version.
+- The choice does not affect terminals, run configurations or other plugins.
+- Names such as `lts/*` in `.nvmrc` are not resolved.
+- The plugin does not download Node.js.
 - Package scripts cannot be listed in a menu. Use Run Script for scripts other than test, start
   and build.
 - Only the project folder is searched for a lockfile. If the open folder is one package of a

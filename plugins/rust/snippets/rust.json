@@ -325,7 +325,7 @@
       "iter"
     ],
     "body": [
-      "${1:items}.iter().${2:map}(|${3:x}| ${4:x}).collect::<${5:Vec<_>}>()$0"
+      "${1:items}.iter().${2|map,filter,filter_map,flat_map|}(|${3:x}| ${4:x}).collect::<${5:Vec<_>}>()$0"
     ],
     "description": "An iterator adapter collected into a collection"
   },

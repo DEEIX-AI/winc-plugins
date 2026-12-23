@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.3
+
+- The method snippet offers a list for the visibility and the exception class snippet for the
+  superclass.
+
 ## 1.1.2
 
 - Adopt the versioned plugin manifest and repository layout.

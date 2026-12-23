@@ -57,7 +57,8 @@ uv、Poetry、conda 与 Jupyter 均为可选项，仅在使用时安装：
 | Python：使用 Ruff 格式化项目 | 保存全部文件，在后台对项目目录执行 `ruff format`。 |
 | Python：使用 mypy 检查项目类型 | 保存全部文件，在后台于项目目录执行 `mypy .`。 |
 | Python：运行笔记本 | 保存当前笔记本，经确认后对其执行 `jupyter nbconvert --to notebook --execute --inplace`。 |
-| Python：创建虚拟环境 | 在项目目录中执行 `python3 -m venv .venv`（Windows 上为 `py -m venv .venv`，或使用「Python 解释器」设置）。 |
+| Python：使用环境 | 在此项目中使用所选的 Python。 |
+| Python：创建虚拟环境 | 在项目目录中执行 `python3 -m venv .venv`（Windows 上为 `py -m venv .venv`，或使用所选的环境或「Python 解释器」设置）。 |
 | Python：安装依赖 | 执行 `pip install -r requirements.txt`。 |
 | Python：以可编辑模式安装项目 | 执行 `pip install -e .`。 |
 | Python：使用 uv 同步环境 | 保存全部文件，在项目目录中执行 `uv sync`。 |
@@ -79,14 +80,24 @@ Ruff 与 mypy 命令在后台运行，其他命令均在终端中运行，脚本
 （项目目录，「运行文件」为文件所在目录）开始逐级向上查找，使用最近的含有 `uv.lock`、`poetry.lock` 或 `.venv`
 的目录：
 
-1. 「Python 解释器」设置不为空：使用该程序。
-2. 最近的目录含有 `uv.lock`：使用 `uv run python`。
-3. 最近的目录含有 `poetry.lock`：使用 `poetry run python`。
-4. 最近的目录含有 `.venv/bin/python`（Windows 上为 `.venv\Scripts\python.exe`）：使用该解释器。
-5. 「Conda 环境」设置不为空：使用 `conda run -n <环境> --no-capture-output python`。
-6. 其他情况：使用 `python3`（Windows 上为 `py`）。
+1. 已为该项目选择环境：使用其中的 Python。
+2. 「Python 解释器」设置不为空：使用该程序。
+3. 最近的目录含有 `uv.lock`：使用 `uv run python`。
+4. 最近的目录含有 `poetry.lock`：使用 `poetry run python`。
+5. 最近的目录含有 `.venv/bin/python`（Windows 上为 `.venv\Scripts\python.exe`）：使用该解释器。
+6. 「Conda 环境」设置不为空：使用 `conda run -n <环境> --no-capture-output python`。
+7. 其他情况：使用 `python3`（Windows 上为 `py`）。
 
 在 uv 项目中，安装命令改为执行 `uv pip install`，因为 uv 创建的环境中不含 pip。安装命令会输出所用的工具。
+
+**导入。** 「运行文件」与「带参数运行文件」将项目根目录加入 `PYTHONPATH`，因此子目录中的文件可以导入项目中的
+其他包。项目根目录是从文件所在目录开始逐级向上查找时，最近的含有 `pyproject.toml`、`setup.py`、`.venv` 或
+`.git` 的目录。没有这样的目录时，`PYTHONPATH` 保持不变。
+
+**Python 环境。** 打开 Python 文件，点击状态栏的 Python 图标。列表包含 `.venv` 与 `venv` 目录，conda、pyenv、uv 与
+virtualenvwrapper 的环境，以及 `PATH` 中的 Python。选择「自动」可取消选择。选择保存在
+`~/.local/state/winc-plugins/python-environments`（Windows 上为
+`%LOCALAPPDATA%\winc-plugins\python-environments`），不写入项目。
 
 **uv 与 Poetry。** 「使用 uv 同步环境」依据 `uv.lock` 创建或更新 `.venv`。「使用 uv 添加软件包」询问一个或多个
 以空格分隔的软件包要求，例如 `requests httpx>=0.27`，并将每一项作为单独的参数交给 `uv add`。可以包含
@@ -105,9 +116,9 @@ Ruff 与 mypy 命令在后台运行，其他命令均在终端中运行，脚本
 pytest 时运行形如 `tests/test_app.py::TestLogin::test_password` 的节点，使用 unittest 时以 `-k TestLogin.test_password`
 运行该文件。光标位于类定义行时运行整个类。
 
-**代码与类型检查。** Ruff 命令在最近的环境中存在 `.venv/bin/ruff`（Windows 上为 `.venv\Scripts\ruff.exe`）时使用它，
-否则使用 `PATH` 中的 `ruff`。mypy 命令对 `mypy` 采用相同的规则。使用 `PATH` 中的 `mypy` 时，通过
-`--python-executable` 按项目 `.venv` 中的软件包检查。两个工具都从 `pyproject.toml`、`ruff.toml` 或 `mypy.ini`
+**代码与类型检查。** 已为项目选择环境且其中含有 `ruff` 时，Ruff 命令使用它。否则在最近的环境中
+存在 `.venv/bin/ruff`（Windows 上为 `.venv\Scripts\ruff.exe`）时使用它，其他情况使用 `PATH` 中的 `ruff`。mypy 命令对
+`mypy` 采用相同的规则。使用 `PATH` 中的 `mypy` 时，通过 `--python-executable` 按所选环境或项目 `.venv` 中的软件包检查。两个工具都从 `pyproject.toml`、`ruff.toml` 或 `mypy.ini`
 读取配置。「使用 Ruff 检查项目」与「使用 mypy 检查项目类型」把问题连同 `F401`、`arg-type` 等规则代码显示在编辑器
 中，再次运行时替换上一次的结果。
 
@@ -143,8 +154,10 @@ pytest 时运行形如 `tests/test_app.py::TestLogin::test_password` 的节点�
 
 ## 已知限制
 
-- 只识别 `uv.lock`、`poetry.lock` 与名为 `.venv` 的目录。其他名称的环境以及由其他工具管理的环境只能通过
-  「Python 解释器」设置使用。没有 `poetry.lock` 的 Poetry 项目在执行 `poetry lock` 之前按普通项目处理。
+- 选择不影响「运行笔记本」、uv 与 Poetry 命令、终端以及 Winc 的运行按钮。
+- uv 创建的环境不含 pip，选择这类环境时安装命令会失败。
+- 只识别 `uv.lock`、`poetry.lock` 与名为 `.venv` 的目录。其他名称的环境以及由其他工具管理的环境须自行选择
+  后使用。没有 `poetry.lock` 的 Poetry 项目在执行 `poetry lock` 之前按普通项目处理。
 - 命令会查找项目上方的目录，因此项目本身没有 `.venv`、`uv.lock` 或 `poetry.lock` 时，会使用上级目录中的这些文件。
 - 无法激活 conda 环境。`conda run` 在环境中启动 Python，可以满足大多数用途。
 - `uv run` 与 `poetry run` 可能在运行前创建环境或安装缺少的软件包。

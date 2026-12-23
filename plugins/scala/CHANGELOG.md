@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.1
+
+- Explain that Winc uses only `scalafmt.exe` on Windows.
+
+## 1.2.0
+
+- Format Scala files with Scalafmt.
+- Requires Winc 0.3.539 or later.
+
 ## 1.1.1
 
 - Adopt the versioned plugin manifest and repository layout.

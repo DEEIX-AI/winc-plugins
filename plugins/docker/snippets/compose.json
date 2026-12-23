@@ -11,7 +11,7 @@
       "      - \"${3:8080}:${4:8080}\"",
       "    environment:",
       "      ${5:KEY}: ${6:value}",
-      "    restart: unless-stopped",
+      "    restart: ${7|unless-stopped,always,on-failure,\"no\"|}",
       "$0"
     ],
     "description": "Compose file with one service built from the project folder"
@@ -28,7 +28,7 @@
       "    dockerfile: ${3:Dockerfile}",
       "  ports:",
       "    - \"${4:8080}:${5:8080}\"",
-      "  restart: unless-stopped",
+      "  restart: ${6|unless-stopped,always,on-failure,\"no\"|}",
       "$0"
     ],
     "description": "Service built from a Dockerfile. Insert under services"
@@ -42,7 +42,7 @@
       "  image: ${2:nginx:alpine}",
       "  ports:",
       "    - \"${3:8080}:${4:80}\"",
-      "  restart: unless-stopped",
+      "  restart: ${5|unless-stopped,always,on-failure,\"no\"|}",
       "$0"
     ],
     "description": "Service running an existing image. Insert under services"

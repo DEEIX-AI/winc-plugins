@@ -74,7 +74,7 @@
       "exc"
     ],
     "body": [
-      "public class ${1:$TM_FILENAME_BASE} extends ${2:RuntimeException} {",
+      "public class ${1:$TM_FILENAME_BASE} extends ${2|RuntimeException,Exception|} {",
       "\tpublic $1(String message) {",
       "\t\tsuper(message);",
       "\t}",
@@ -103,7 +103,7 @@
       "pm"
     ],
     "body": [
-      "${1:public} ${2:void} ${3:name}(${4}) {",
+      "${1|public,private,protected|} ${2:void} ${3:name}(${4}) {",
       "\t$0",
       "}"
     ],

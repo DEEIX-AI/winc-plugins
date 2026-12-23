@@ -15,8 +15,8 @@ The plugin starts these programs:
 | `sh`         | macOS and Linux | All commands |
 | `powershell` | Windows         | All commands |
 
-The script runs `./mvnw` (`mvnw.cmd` on Windows) when the project folder contains it and the Use
-Maven Wrapper setting is on, and `mvn` otherwise. Maven needs a JDK, see the Java plugin for how to
+The script runs `./mvnw` (`mvnw.cmd` on Windows) when the Maven project folder contains it and the
+Use Maven Wrapper setting is on, and `mvn` otherwise. Maven needs a JDK, see the Java plugin for how to
 install one. A project with a Maven Wrapper needs no Maven installation, but the wrapper downloads
 Maven on its first run. Install Maven for projects without a wrapper:
 
@@ -40,10 +40,14 @@ Maven on its first run. Install Maven for projects without a wrapper:
 | Maven: Test Current Class | `mvn test -Dtest=<class> -Dsurefire.failIfNoSpecifiedTests=false` | Terminal |
 | Maven: Dependency Tree | `mvn dependency:tree` | Terminal |
 
-All commands save all files first and run in the project folder. The options from the settings
-come before the goals, for example `./mvnw -B -ntp compile`.
+All commands save all files first and run in the Maven project folder of the current file or of
+the folder chosen in the file tree. That is the nearest folder above it with a `pom.xml`. When the
+folder above that also has a `pom.xml`, as in a project with modules, the command runs in the
+topmost one, but never above the opened folder. The options from the settings come before the
+goals, for example `./mvnw -B -ntp compile`.
 
-**Where they appear.** The commands are available when the project folder contains `pom.xml`. All
+**Where they appear.** The commands are available when the opened folder, or a folder one or two
+levels below it, contains `pom.xml`. All
 except Test Current Class are in the folder menu of the file tree. Test Current Class is in the
 file, tab and editor menus of `.java` files. It accepts only files under a `src/test` folder and
 names the class by the file name. In a Maven project, `pom.xml` and the other XML, Java, Kotlin,
@@ -66,16 +70,17 @@ click to open the file at that line.
 
 | Setting | Default | Effect |
 | ------- | ------- | ------ |
-| Use Maven Wrapper | On | Run `mvnw` from the project folder when it exists. When off, always run `mvn`. |
+| Use Maven Wrapper | On | Run `mvnw` from the Maven project folder when it exists. When off, always run `mvn`. |
 | Offline | Off | Pass `-o`, so Maven uses only the local repository and downloads nothing. |
 | Batch mode | On | Pass `-B` and `-ntp`, which turn off colors, prompts and download progress. |
 
 ## Known limits
 
-- Only the project folder is checked for `pom.xml` and `mvnw`. A Maven project in a subfolder is not
-  detected.
-- Test Current Class runs from the project folder, so in a project with modules every module runs
-  its test phase. Classes with the same name in different packages all run.
+- Commands show only when `pom.xml` is at most two folders below the opened folder. They need an
+  open file or a folder chosen in the file tree, so the command palette cannot run them without an
+  open file.
+- Test Current Class runs from the topmost project folder, so in a project with modules every module
+  runs its test phase. Classes with the same name in different packages all run.
 - Kotlin compiler messages are not turned into diagnostics.
 - Maven prints compiler errors twice, so each error can appear twice in the editor.
 - In a remote project the commands run on the remote host, which needs a JDK and Maven or a wrapper.

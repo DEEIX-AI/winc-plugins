@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3
+
+- The iterator chain snippet offers a list of adapters.
+
 ## 1.1.2
 
 - Adopt the versioned plugin manifest and repository layout.

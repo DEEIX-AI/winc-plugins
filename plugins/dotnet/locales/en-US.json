@@ -1,9 +1,13 @@
 {
   "plugin.name": ".NET",
-  "plugin.description": "Run, build, test and watch C#, F# and Visual Basic projects with the dotnet command, and run single C# files and F# scripts.",
+  "plugin.description": "Run, build, test, publish and watch C#, F# and Visual Basic projects with the dotnet command, and run single C# files and F# scripts.",
 
-  "input.project.title": "Project to run",
-  "input.project.description": "The project file that Run and Watch Run start. Defaults to the first .csproj, .fsproj or .vbproj file found in the project folder, then in src/*/, then in the other subfolders.",
+  "input.project.title": "Project file",
+  "input.project.description": "The project file used by Run, Watch Run and Publish commands. Defaults to the first .csproj, .fsproj or .vbproj file found in the project folder, then in src/*/, then in direct and nested subfolders.",
+  "input.publishDir.title": "Publish output folder",
+  "input.publishDir.description": "The folder where Publish to Folder writes the published output.",
+  "input.publishProfile.title": "Publish profile",
+  "input.publishProfile.description": "An existing .pubxml publish profile file. Defaults to the first .pubxml file found in Properties/PublishProfiles/, then in src/*/Properties/PublishProfiles/, then in */Properties/PublishProfiles/. In multi-project repositories, verify that the selected profile matches the target project.",
 
   "command.runFile": ".NET: Run C# File",
   "command.runScript": ".NET: Run F# Script",
@@ -13,6 +17,9 @@
   "command.test": ".NET: Test",
   "command.clean": ".NET: Clean",
   "command.restore": ".NET: Restore",
+  "command.publish": ".NET: Publish",
+  "command.publishToFolder": ".NET: Publish to Folder",
+  "command.publishProfile": ".NET: Publish with Profile",
 
   "button.runFile": "Run File",
   "button.runScript": "Run F# Script",
@@ -26,5 +33,6 @@
   "menu.build": "Build",
   "menu.test": "Test",
   "menu.clean": "Clean",
-  "menu.restore": "Restore"
+  "menu.restore": "Restore",
+  "menu.publish": "Publish"
 }

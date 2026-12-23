@@ -5,7 +5,7 @@
   "license": "MIT",
   "id": "winc.kubernetes",
   "name": "%plugin.name%",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "winc": ">=0.2.713",
   "description": "%plugin.description%",
   "permissions": [

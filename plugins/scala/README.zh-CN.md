@@ -2,8 +2,8 @@
 
 [English](README.md) · 简体中文
 
-使用 Scala CLI 运行 Scala 文件，以及编译、运行和测试 sbt 项目。Scala CLI 是官方的 Scala 运行工具，自 Scala
-3.5 起，`scala` 命令即为 Scala CLI。Winc 已经为 Scala 自动选择语言服务器与格式化工具，因此本插件不声明这两项。
+使用 Scala CLI 运行 Scala 文件，使用 Scalafmt 格式化，以及编译、运行和测试 sbt 项目。Scala CLI 是官方的 Scala
+运行工具，自 Scala 3.5 起，`scala` 命令即为 Scala CLI。
 
 ## 所需程序
 
@@ -11,6 +11,7 @@
 | --------- | ------------- | ---------------- |
 | scala-cli | 「运行文件」  | `scala-cli.exe`  |
 | sbt       | sbt 相关命令  | `sbt.bat`        |
+| scalafmt  | 「格式化文档」 | `scalafmt.exe`  |
 
 只需安装实际使用的程序。sbt 需要 JDK，Scala CLI 在找不到 JDK 时会自动下载。
 
@@ -20,6 +21,10 @@
   使用 Coursier。
 - **Windows：** 使用 scala-cli.virtuslab.org 提供的 Scala CLI 安装程序与 scala-sbt.org 提供的 sbt 安装程序。
   两者都会将各自的目录加入 `PATH`。
+
+Scalafmt 请从 github.com/scalameta/scalafmt/releases 下载适用于当前系统的原生程序，命名为 `scalafmt`（Windows 上为
+`scalafmt.exe`）并放入 `PATH` 中的目录。通过 Coursier 安装的版本每次运行都要启动 JVM，用时可能超过 Winc 在保存时
+格式化的 3 秒上限。Windows 上 Winc 只查找 `scalafmt.exe`，不会使用 Coursier 安装的 `scalafmt.bat`。
 
 ## 命令
 
@@ -41,8 +46,13 @@
 的调用栈行，以及「sbt 测试」中的 MUnit 失败行会成为链接。按住 ⌘（Windows 与 Linux 上为 Ctrl）点击即可打开文件
 并跳转到该行。
 
+**格式化。** 「格式化文档」与保存时格式化对 `.scala` 与 `.sc` 文件执行 `scalafmt`。项目须有写明 `version` 的
+`.scalafmt.conf`，位于文件所在目录或 Git 仓库的根目录。在 Winc 设置中自行指定的格式化命令优先。
+
 ## 已知限制
 
+- 原生版 Scalafmt 的版本须与 `.scalafmt.conf` 中的 `version` 一致，否则无法格式化。
+- 即使 Metals 等语言服务器可以格式化，「格式化文档」也使用 Scalafmt。
 - 「运行文件」只编译当前文件及其以 `//> using file` 指定的文件。使用了 sbt 项目中其他文件的类的文件无法编译，
   此时请使用「sbt 运行」。
 - Scala CLI 将构建文件保存在文件旁的 `.scala-build` 目录中。

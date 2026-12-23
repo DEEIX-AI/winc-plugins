@@ -5,13 +5,14 @@
   "license": "MIT",
   "id": "winc.scala",
   "name": "%plugin.name%",
-  "version": "1.1.1",
-  "winc": ">=0.2.713",
+  "version": "1.2.1",
+  "winc": ">=0.3.539",
   "description": "%plugin.description%",
   "permissions": [
     { "kind": "process", "command": "scala-cli" },
     { "kind": "process", "command": "sbt" },
-    { "kind": "process", "command": "sbt.bat" }
+    { "kind": "process", "command": "sbt.bat" },
+    { "kind": "process", "command": "scalafmt" }
   ],
   "problemPatterns": {
     "sbt": [
@@ -140,6 +141,9 @@
           }
         ]
       }
+    ],
+    "formatters": [
+      { "language": "scala", "command": "scalafmt --stdin --assume-filename {file}" }
     ],
     "keybindings": [{ "key": "ctrl+alt+n", "command": "winc.scala.run-file", "language": "scala" }],
     "buttons": [

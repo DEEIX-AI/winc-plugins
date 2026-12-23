@@ -62,7 +62,8 @@ uv, Poetry, conda and Jupyter are optional. Install them only if you use them:
 | Python: Format Project with Ruff | Saves all files and runs `ruff format` on the project folder in the background. |
 | Python: Type Check Project with mypy | Saves all files and runs `mypy .` in the project folder in the background. |
 | Python: Run Notebook | Saves the current notebook, asks for confirmation, then runs `jupyter nbconvert --to notebook --execute --inplace` on it. |
-| Python: Create Virtual Environment | Runs `python3 -m venv .venv` (`py -m venv .venv` on Windows, or the Python interpreter setting) in the project folder. |
+| Python: Create Virtual Environment | Runs `python3 -m venv .venv` (`py -m venv .venv` on Windows, or the chosen environment or the Python interpreter setting) in the project folder. |
+| Python: Use Environment | Uses the chosen Python in this project. |
 | Python: Install Requirements | Runs `pip install -r requirements.txt`. |
 | Python: Install Project in Editable Mode | Runs `pip install -e .`. |
 | Python: Sync Environment with uv | Saves all files and runs `uv sync` in the project folder. |
@@ -89,15 +90,27 @@ applies. The commands look in the folder they run in (the project folder, or the
 Run File) and then in each folder above it, and use the nearest folder that contains `uv.lock`,
 `poetry.lock` or `.venv`:
 
-1. The Python interpreter setting is not empty: that program.
-2. The nearest folder has `uv.lock`: `uv run python`.
-3. The nearest folder has `poetry.lock`: `poetry run python`.
-4. The nearest folder has `.venv/bin/python` (`.venv\Scripts\python.exe` on Windows): that interpreter.
-5. The Conda environment setting is not empty: `conda run -n <environment> --no-capture-output python`.
-6. Otherwise `python3` (`py` on Windows).
+1. An environment is chosen for the project: its Python.
+2. The Python interpreter setting is not empty: that program.
+3. The nearest folder has `uv.lock`: `uv run python`.
+4. The nearest folder has `poetry.lock`: `poetry run python`.
+5. The nearest folder has `.venv/bin/python` (`.venv\Scripts\python.exe` on Windows): that interpreter.
+6. The Conda environment setting is not empty: `conda run -n <environment> --no-capture-output python`.
+7. Otherwise `python3` (`py` on Windows).
 
 In a uv project the install commands run `uv pip install` instead, because environments created by
 uv contain no pip. The install commands print which tool they use.
+
+**Imports.** Run File and Run File with Arguments add the project root to `PYTHONPATH`, so a file in
+a subfolder can import the project's other packages. The project root is the nearest folder, from the
+file's folder upwards, that contains `pyproject.toml`, `setup.py`, `.venv` or `.git`. Without such a
+folder `PYTHONPATH` stays unchanged.
+
+**Python environment.** Open a Python file and click the Python icon in the status bar. The list
+shows `.venv` and `venv` folders, conda, pyenv, uv and virtualenvwrapper environments, and Python on
+`PATH`. Choose Automatic to remove the choice. It is stored in
+`~/.local/state/winc-plugins/python-environments`
+(`%LOCALAPPDATA%\winc-plugins\python-environments` on Windows), not in the project.
 
 **uv and Poetry.** Sync Environment with uv creates or updates `.venv` from `uv.lock`. Add Packages
 with uv asks for one or more requirements separated by spaces, for example
@@ -122,10 +135,11 @@ the nearest `test` function or method, and its class, at or above the cursor. Wi
 the node such as `tests/test_app.py::TestLogin::test_password`. With unittest it runs the file with
 `-k TestLogin.test_password`. On a class line it runs the whole class.
 
-**Lint and type check.** The Ruff commands use `.venv/bin/ruff` (`.venv\Scripts\ruff.exe` on
-Windows) of the nearest environment when it exists, and `ruff` on `PATH` otherwise. The mypy command
-does the same with `mypy`. A `mypy` from `PATH` checks against the packages of the project's `.venv`
-through `--python-executable`. Both tools read their configuration from `pyproject.toml`,
+**Lint and type check.** The Ruff commands use the `ruff` next to the chosen Python when an
+environment is chosen for the project and contains it. Otherwise they use `.venv/bin/ruff`
+(`.venv\Scripts\ruff.exe` on Windows) of the nearest environment when it exists, and `ruff` on
+`PATH` otherwise. The mypy command does the same with `mypy`. A `mypy` from `PATH` checks against
+the packages of the chosen environment or the project's `.venv` through `--python-executable`. Both tools read their configuration from `pyproject.toml`,
 `ruff.toml` or `mypy.ini`. Lint Project with Ruff and Type Check Project with mypy show the
 problems in the editor, with the rule code such as `F401` or `arg-type`. A new run replaces the
 previous results.
@@ -177,9 +191,10 @@ such as `app.py:12:5: error: ...  [arg-type]` appear in the editor.
 
 ## Known limits
 
+- The choice does not affect Run Notebook, the uv and Poetry commands, terminals or Winc's run button.
+- Environments created by uv contain no pip, so the install commands fail when one is chosen.
 - Only `uv.lock`, `poetry.lock` and a folder named `.venv` are detected. Environments with other
-  names, and environments managed by other tools, are used only through the Python interpreter
-  setting. Poetry projects without `poetry.lock` are treated like plain projects until
+  names, and environments managed by other tools, are used only when you choose them. Poetry projects without `poetry.lock` are treated like plain projects until
   `poetry lock` has run.
 - Because the commands look in the folders above the project, a `.venv`, `uv.lock` or
   `poetry.lock` in a parent folder is used when the project has none.

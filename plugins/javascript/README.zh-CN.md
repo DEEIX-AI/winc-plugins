@@ -12,7 +12,7 @@
 
 | 程序         | 系统           | 用途 |
 | ------------ | -------------- | ---- |
-| `node`       | 全部           | 运行文件、测试、类型检查以及 ESLint 与 Prettier 命令 |
+| `node`       | 全部           | 运行文件、测试、类型检查以及 ESLint 与 Prettier 命令，选择 Node 版本 |
 | `npm`        | macOS 与 Linux | 没有其他锁文件的项目中的包管理命令 |
 | `npm.cmd`    | Windows        | 没有其他锁文件的项目中的包管理命令 |
 | `pnpm`       | 全部           | 含有 `pnpm-lock.yaml` 的项目中的包管理命令 |
@@ -67,7 +67,8 @@ npm install --save-dev typescript eslint prettier vitest
 | JavaScript：测试 | 目录菜单 | 运行 `test` 脚本：`npm test`、`pnpm test`、`yarn test` 或 `bun run test` |
 | JavaScript：启动 | 目录菜单 | 运行 `start` 脚本：`npm start`、`pnpm start`、`yarn start` 或 `bun run start` |
 | JavaScript：构建 | 目录菜单 | 执行 `npm run build`、`pnpm run build`、`yarn run build` 或 `bun run build` |
-| JavaScript：运行脚本 | 目录菜单 | 询问脚本名称（默认为 `dev`），然后执行 `<包管理器> run <脚本>` |
+| JavaScript：运行脚本 | 目录菜单 | 询问脚本名称，然后执行 `<包管理器> run <脚本>` |
+| JavaScript：使用 Node 版本 | 状态栏的 Node 图标 | 在此项目中使用所选的 Node 版本 |
 
 所有命令也都在命令面板中。在 JavaScript、TypeScript 与 TSX 文档中，插件栏显示「运行文件」「测试当前文件」，项目含有
 ESLint 配置时还显示「以 ESLint 检查文件」。在 JavaScript 与
@@ -89,6 +90,20 @@ ts-node 时也适用于 `.tsx` 文件。测试与代码检查命令适用于上�
 | TypeScript 运行程序 | `node` | `node` 以 `node --experimental-strip-types` 运行 `.ts`、`.mts` 与 `.cts` 文件。`tsx` 与 `ts-node` 以相应的包运行，还可以运行 `.tsx` 文件 |
 | 测试运行器 | 自动 | 选择自动时，项目的 `node_modules` 中有 `vitest` 则使用 Vitest，否则有 `jest` 则使用 Jest，否则使用 `node --test`。也可以固定选用其中一种 |
 | 保存时检查 | 关闭 | 每次保存 JavaScript 或 TypeScript 文件后运行「以 ESLint 检查文件」 |
+
+## Node 版本
+
+在含有 `package.json` 的项目中打开 JavaScript 或 TypeScript 文件，点击状态栏的 Node 图标。列表包含 nvm、nvm-windows、fnm
+与 Volta 的版本，以及 `PATH` 中的 `node`。
+
+本插件的命令按顺序使用：
+
+1. 为项目选择的版本。
+2. 最近的 `.nvmrc` 或 `.node-version` 写明的已安装版本，例如 `16` 或 `v16.20.2`。
+3. `PATH` 中的 `node`。
+
+选择「自动」可取消选择。选择保存在 `~/.local/state/winc-plugins/node-versions.json`（Windows 上为
+`%LOCALAPPDATA%\winc-plugins\node-versions.json`），不写入项目。
 
 ## 测试
 
@@ -167,6 +182,10 @@ Node.js，由其去除类型注解后运行。Node.js 22.6 起可用。自 23.6 
 
 ## 已知限制
 
+- `PATH` 中须有 `node`，由它启动所选的版本。
+- 选择不影响终端、运行配置与其他插件。
+- 不解析 `.nvmrc` 中 `lts/*` 这类名称。
+- 本插件不下载 Node.js。
 - 无法在菜单中列出项目脚本。test、start 与 build 以外的脚本请使用「运行脚本」。
 - 只在项目目录中查找锁文件。打开的目录是某个工作区中的一个包、锁文件位于上级目录时，包管理命令使用 npm。
 - 不读取 `package.json` 中的 `packageManager` 字段，由锁文件决定。

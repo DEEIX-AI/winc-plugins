@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.3
+
+- The Ingress, Job and CronJob snippets offer a list for the path type and the restart policy.
+
 ## 1.2.2
 
 - Adopt the versioned plugin manifest and repository layout.

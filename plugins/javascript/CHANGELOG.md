@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- Choose a Node version per project from the status bar.
+- Use the installed version named in `.nvmrc` or `.node-version`.
+- Run File with Arguments requires arguments, and Run Script no longer defaults to `dev`.
+- Requires Winc 0.3.539 or later.
+
 ## 1.1.2
 
 - Adopt the versioned plugin manifest and repository layout.

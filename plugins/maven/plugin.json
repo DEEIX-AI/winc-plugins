@@ -5,8 +5,8 @@
   "license": "MIT",
   "id": "winc.maven",
   "name": "%plugin.name%",
-  "version": "1.1.2",
-  "winc": ">=0.2.713",
+  "version": "1.2.0",
+  "winc": ">=0.3.539",
   "description": "%plugin.description%",
   "permissions": [
     { "kind": "process", "command": "sh" },
@@ -69,18 +69,19 @@
         "args": {
           "default": [
             "-c",
-            "w=$1 o=$2 b=$3\nset -f\nset -- $4\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
+            "w=$1 o=$2 b=$3\nr=$(cd \"$4\" && pwd -P) || exit 1\nwhile [ \"$(pwd -P)\" != \"$r\" ] && [ -f ../pom.xml ]; do cd -P .. || exit 1; done\nset -f\nset -- $5\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
             "sh",
             "${setting:useWrapper}",
             "${setting:offline}",
             "${setting:batchMode}",
+            "${project:root}",
             "compile"
           ],
           "windows": [
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "$LASTEXITCODE = 1; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
+            "$LASTEXITCODE = 1; $r = (Get-Item -LiteralPath $env:PLUGIN_ROOT).FullName.TrimEnd('\\'); while ((Get-Location).ProviderPath.TrimEnd('\\') -ne $r -and (Test-Path -LiteralPath '..\\pom.xml' -PathType Leaf)) { Set-Location -LiteralPath .. }; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
           ]
         },
         "env": {
@@ -89,13 +90,14 @@
             "PLUGIN_WRAPPER": "${setting:useWrapper}",
             "PLUGIN_OFFLINE": "${setting:offline}",
             "PLUGIN_BATCH": "${setting:batchMode}",
+            "PLUGIN_ROOT": "${project:root}",
             "PLUGIN_GOALS": "compile"
           }
         },
-        "cwd": "${project:root}",
+        "cwd": "${file:nearest:pom.xml}",
         "in": "background",
         "save": "all",
-        "when": { "projectFiles": ["pom.xml"] },
+        "when": { "projectFiles": ["pom.xml", "*/pom.xml", "*/*/pom.xml"] },
         "problemPattern": "maven"
       },
       {
@@ -105,18 +107,19 @@
         "args": {
           "default": [
             "-c",
-            "w=$1 o=$2 b=$3\nset -f\nset -- $4\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
+            "w=$1 o=$2 b=$3\nr=$(cd \"$4\" && pwd -P) || exit 1\nwhile [ \"$(pwd -P)\" != \"$r\" ] && [ -f ../pom.xml ]; do cd -P .. || exit 1; done\nset -f\nset -- $5\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
             "sh",
             "${setting:useWrapper}",
             "${setting:offline}",
             "${setting:batchMode}",
+            "${project:root}",
             "test"
           ],
           "windows": [
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "$LASTEXITCODE = 1; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
+            "$LASTEXITCODE = 1; $r = (Get-Item -LiteralPath $env:PLUGIN_ROOT).FullName.TrimEnd('\\'); while ((Get-Location).ProviderPath.TrimEnd('\\') -ne $r -and (Test-Path -LiteralPath '..\\pom.xml' -PathType Leaf)) { Set-Location -LiteralPath .. }; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
           ]
         },
         "env": {
@@ -125,13 +128,14 @@
             "PLUGIN_WRAPPER": "${setting:useWrapper}",
             "PLUGIN_OFFLINE": "${setting:offline}",
             "PLUGIN_BATCH": "${setting:batchMode}",
+            "PLUGIN_ROOT": "${project:root}",
             "PLUGIN_GOALS": "test"
           }
         },
-        "cwd": "${project:root}",
+        "cwd": "${file:nearest:pom.xml}",
         "in": "terminal",
         "save": "all",
-        "when": { "projectFiles": ["pom.xml"] },
+        "when": { "projectFiles": ["pom.xml", "*/pom.xml", "*/*/pom.xml"] },
         "problemPattern": "maven"
       },
       {
@@ -141,18 +145,19 @@
         "args": {
           "default": [
             "-c",
-            "w=$1 o=$2 b=$3\nset -f\nset -- $4\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
+            "w=$1 o=$2 b=$3\nr=$(cd \"$4\" && pwd -P) || exit 1\nwhile [ \"$(pwd -P)\" != \"$r\" ] && [ -f ../pom.xml ]; do cd -P .. || exit 1; done\nset -f\nset -- $5\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
             "sh",
             "${setting:useWrapper}",
             "${setting:offline}",
             "${setting:batchMode}",
+            "${project:root}",
             "package"
           ],
           "windows": [
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "$LASTEXITCODE = 1; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
+            "$LASTEXITCODE = 1; $r = (Get-Item -LiteralPath $env:PLUGIN_ROOT).FullName.TrimEnd('\\'); while ((Get-Location).ProviderPath.TrimEnd('\\') -ne $r -and (Test-Path -LiteralPath '..\\pom.xml' -PathType Leaf)) { Set-Location -LiteralPath .. }; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
           ]
         },
         "env": {
@@ -161,13 +166,14 @@
             "PLUGIN_WRAPPER": "${setting:useWrapper}",
             "PLUGIN_OFFLINE": "${setting:offline}",
             "PLUGIN_BATCH": "${setting:batchMode}",
+            "PLUGIN_ROOT": "${project:root}",
             "PLUGIN_GOALS": "package"
           }
         },
-        "cwd": "${project:root}",
+        "cwd": "${file:nearest:pom.xml}",
         "in": "background",
         "save": "all",
-        "when": { "projectFiles": ["pom.xml"] },
+        "when": { "projectFiles": ["pom.xml", "*/pom.xml", "*/*/pom.xml"] },
         "problemPattern": "maven"
       },
       {
@@ -177,18 +183,19 @@
         "args": {
           "default": [
             "-c",
-            "w=$1 o=$2 b=$3\nset -f\nset -- $4\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
+            "w=$1 o=$2 b=$3\nr=$(cd \"$4\" && pwd -P) || exit 1\nwhile [ \"$(pwd -P)\" != \"$r\" ] && [ -f ../pom.xml ]; do cd -P .. || exit 1; done\nset -f\nset -- $5\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
             "sh",
             "${setting:useWrapper}",
             "${setting:offline}",
             "${setting:batchMode}",
+            "${project:root}",
             "install"
           ],
           "windows": [
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "$LASTEXITCODE = 1; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
+            "$LASTEXITCODE = 1; $r = (Get-Item -LiteralPath $env:PLUGIN_ROOT).FullName.TrimEnd('\\'); while ((Get-Location).ProviderPath.TrimEnd('\\') -ne $r -and (Test-Path -LiteralPath '..\\pom.xml' -PathType Leaf)) { Set-Location -LiteralPath .. }; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
           ]
         },
         "env": {
@@ -197,13 +204,14 @@
             "PLUGIN_WRAPPER": "${setting:useWrapper}",
             "PLUGIN_OFFLINE": "${setting:offline}",
             "PLUGIN_BATCH": "${setting:batchMode}",
+            "PLUGIN_ROOT": "${project:root}",
             "PLUGIN_GOALS": "install"
           }
         },
-        "cwd": "${project:root}",
+        "cwd": "${file:nearest:pom.xml}",
         "in": "terminal",
         "save": "all",
-        "when": { "projectFiles": ["pom.xml"] },
+        "when": { "projectFiles": ["pom.xml", "*/pom.xml", "*/*/pom.xml"] },
         "problemPattern": "maven"
       },
       {
@@ -213,18 +221,19 @@
         "args": {
           "default": [
             "-c",
-            "w=$1 o=$2 b=$3\nset -f\nset -- $4\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
+            "w=$1 o=$2 b=$3\nr=$(cd \"$4\" && pwd -P) || exit 1\nwhile [ \"$(pwd -P)\" != \"$r\" ] && [ -f ../pom.xml ]; do cd -P .. || exit 1; done\nset -f\nset -- $5\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
             "sh",
             "${setting:useWrapper}",
             "${setting:offline}",
             "${setting:batchMode}",
+            "${project:root}",
             "clean"
           ],
           "windows": [
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "$LASTEXITCODE = 1; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
+            "$LASTEXITCODE = 1; $r = (Get-Item -LiteralPath $env:PLUGIN_ROOT).FullName.TrimEnd('\\'); while ((Get-Location).ProviderPath.TrimEnd('\\') -ne $r -and (Test-Path -LiteralPath '..\\pom.xml' -PathType Leaf)) { Set-Location -LiteralPath .. }; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
           ]
         },
         "env": {
@@ -233,13 +242,14 @@
             "PLUGIN_WRAPPER": "${setting:useWrapper}",
             "PLUGIN_OFFLINE": "${setting:offline}",
             "PLUGIN_BATCH": "${setting:batchMode}",
+            "PLUGIN_ROOT": "${project:root}",
             "PLUGIN_GOALS": "clean"
           }
         },
-        "cwd": "${project:root}",
+        "cwd": "${file:nearest:pom.xml}",
         "in": "terminal",
         "save": "all",
-        "when": { "projectFiles": ["pom.xml"] }
+        "when": { "projectFiles": ["pom.xml", "*/pom.xml", "*/*/pom.xml"] }
       },
       {
         "id": "verify",
@@ -248,18 +258,19 @@
         "args": {
           "default": [
             "-c",
-            "w=$1 o=$2 b=$3\nset -f\nset -- $4\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
+            "w=$1 o=$2 b=$3\nr=$(cd \"$4\" && pwd -P) || exit 1\nwhile [ \"$(pwd -P)\" != \"$r\" ] && [ -f ../pom.xml ]; do cd -P .. || exit 1; done\nset -f\nset -- $5\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
             "sh",
             "${setting:useWrapper}",
             "${setting:offline}",
             "${setting:batchMode}",
+            "${project:root}",
             "verify"
           ],
           "windows": [
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "$LASTEXITCODE = 1; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
+            "$LASTEXITCODE = 1; $r = (Get-Item -LiteralPath $env:PLUGIN_ROOT).FullName.TrimEnd('\\'); while ((Get-Location).ProviderPath.TrimEnd('\\') -ne $r -and (Test-Path -LiteralPath '..\\pom.xml' -PathType Leaf)) { Set-Location -LiteralPath .. }; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
           ]
         },
         "env": {
@@ -268,13 +279,14 @@
             "PLUGIN_WRAPPER": "${setting:useWrapper}",
             "PLUGIN_OFFLINE": "${setting:offline}",
             "PLUGIN_BATCH": "${setting:batchMode}",
+            "PLUGIN_ROOT": "${project:root}",
             "PLUGIN_GOALS": "verify"
           }
         },
-        "cwd": "${project:root}",
+        "cwd": "${file:nearest:pom.xml}",
         "in": "background",
         "save": "all",
-        "when": { "projectFiles": ["pom.xml"] },
+        "when": { "projectFiles": ["pom.xml", "*/pom.xml", "*/*/pom.xml"] },
         "problemPattern": "maven"
       },
       {
@@ -284,18 +296,19 @@
         "args": {
           "default": [
             "-c",
-            "w=$1 o=$2 b=$3\nset -f\nset -- $4\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
+            "w=$1 o=$2 b=$3\nr=$(cd \"$4\" && pwd -P) || exit 1\nwhile [ \"$(pwd -P)\" != \"$r\" ] && [ -f ../pom.xml ]; do cd -P .. || exit 1; done\nset -f\nset -- $5\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
             "sh",
             "${setting:useWrapper}",
             "${setting:offline}",
             "${setting:batchMode}",
+            "${project:root}",
             "${input:goals}"
           ],
           "windows": [
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "$LASTEXITCODE = 1; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
+            "$LASTEXITCODE = 1; $r = (Get-Item -LiteralPath $env:PLUGIN_ROOT).FullName.TrimEnd('\\'); while ((Get-Location).ProviderPath.TrimEnd('\\') -ne $r -and (Test-Path -LiteralPath '..\\pom.xml' -PathType Leaf)) { Set-Location -LiteralPath .. }; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
           ]
         },
         "env": {
@@ -304,13 +317,14 @@
             "PLUGIN_WRAPPER": "${setting:useWrapper}",
             "PLUGIN_OFFLINE": "${setting:offline}",
             "PLUGIN_BATCH": "${setting:batchMode}",
+            "PLUGIN_ROOT": "${project:root}",
             "PLUGIN_GOALS": "${input:goals}"
           }
         },
-        "cwd": "${project:root}",
+        "cwd": "${file:nearest:pom.xml}",
         "in": "terminal",
         "save": "all",
-        "when": { "projectFiles": ["pom.xml"] },
+        "when": { "projectFiles": ["pom.xml", "*/pom.xml", "*/*/pom.xml"] },
         "problemPattern": "maven"
       },
       {
@@ -320,7 +334,7 @@
         "args": {
           "default": [
             "-c",
-            "w=$1 o=$2 b=$3\nr=${4%/}\nrel=${5#\"$r\"/}\ncase $rel in\n  src/test/*|*/src/test/*) ;;\n  *) echo \"Not a test source under src/test: $5\" >&2; exit 2 ;;\nesac\nset -- test \"-Dtest=$6\" -Dsurefire.failIfNoSpecifiedTests=false\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
+            "w=$1 o=$2 b=$3\nr=$(cd \"$4\" && pwd -P) || exit 1\nwhile [ \"$(pwd -P)\" != \"$r\" ] && [ -f ../pom.xml ]; do cd -P .. || exit 1; done\nf=$(cd \"$(dirname \"$5\")\" && pwd -P)/${5##*/} || exit 1\nrel=${f#\"$(pwd -P)\"/}\ncase $rel in\n  src/test/*|*/src/test/*) ;;\n  *) echo \"Not a test source under src/test: $5\" >&2; exit 2 ;;\nesac\nset -- test \"-Dtest=$6\" -Dsurefire.failIfNoSpecifiedTests=false\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
             "sh",
             "${setting:useWrapper}",
             "${setting:offline}",
@@ -333,7 +347,7 @@
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "$LASTEXITCODE = 1; $r = ($env:PLUGIN_ROOT -replace '\\\\', '/').TrimEnd('/'); $f = $env:PLUGIN_FILE -replace '\\\\', '/'; $rel = ''; if ($f.StartsWith($r + '/', [StringComparison]::OrdinalIgnoreCase)) { $rel = $f.Substring($r.Length + 1) }; if (-not ($rel -like 'src/test/*' -or $rel -like '*/src/test/*')) { [Console]::Error.WriteLine('Not a test source under src/test: ' + $env:PLUGIN_FILE); exit 2 }; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += 'test', ('-Dtest=' + $env:PLUGIN_STEM), '-Dsurefire.failIfNoSpecifiedTests=false'; if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
+            "$LASTEXITCODE = 1; $r = (Get-Item -LiteralPath $env:PLUGIN_ROOT).FullName.TrimEnd('\\'); while ((Get-Location).ProviderPath.TrimEnd('\\') -ne $r -and (Test-Path -LiteralPath '..\\pom.xml' -PathType Leaf)) { Set-Location -LiteralPath .. }; $r = ((Get-Location).ProviderPath -replace '\\\\', '/').TrimEnd('/'); $f = $env:PLUGIN_FILE -replace '\\\\', '/'; $rel = ''; if ($f.StartsWith($r + '/', [StringComparison]::OrdinalIgnoreCase)) { $rel = $f.Substring($r.Length + 1) }; if (-not ($rel -like 'src/test/*' -or $rel -like '*/src/test/*')) { [Console]::Error.WriteLine('Not a test source under src/test: ' + $env:PLUGIN_FILE); exit 2 }; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += 'test', ('-Dtest=' + $env:PLUGIN_STEM), '-Dsurefire.failIfNoSpecifiedTests=false'; if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
           ]
         },
         "env": {
@@ -347,10 +361,10 @@
             "PLUGIN_STEM": "${file:stem}"
           }
         },
-        "cwd": "${project:root}",
+        "cwd": "${file:nearest:pom.xml}",
         "in": "terminal",
         "save": "all",
-        "when": { "extensions": ["java"], "projectFiles": ["pom.xml"] },
+        "when": { "extensions": ["java"], "projectFiles": ["pom.xml", "*/pom.xml", "*/*/pom.xml"] },
         "problemPattern": "maven"
       },
       {
@@ -360,18 +374,19 @@
         "args": {
           "default": [
             "-c",
-            "w=$1 o=$2 b=$3\nset -f\nset -- $4\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
+            "w=$1 o=$2 b=$3\nr=$(cd \"$4\" && pwd -P) || exit 1\nwhile [ \"$(pwd -P)\" != \"$r\" ] && [ -f ../pom.xml ]; do cd -P .. || exit 1; done\nset -f\nset -- $5\nif [ \"$b\" = true ]; then set -- -B -ntp \"$@\"; fi\nif [ \"$o\" = true ]; then set -- -o \"$@\"; fi\nif [ \"$w\" = true ] && [ -f mvnw ]; then\n  if [ -x mvnw ]; then exec ./mvnw \"$@\"; fi\n  exec sh ./mvnw \"$@\"\nfi\nexec mvn \"$@\"",
             "sh",
             "${setting:useWrapper}",
             "${setting:offline}",
             "${setting:batchMode}",
+            "${project:root}",
             "dependency:tree"
           ],
           "windows": [
             "-NoProfile",
             "-NonInteractive",
             "-Command",
-            "$LASTEXITCODE = 1; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
+            "$LASTEXITCODE = 1; $r = (Get-Item -LiteralPath $env:PLUGIN_ROOT).FullName.TrimEnd('\\'); while ((Get-Location).ProviderPath.TrimEnd('\\') -ne $r -and (Test-Path -LiteralPath '..\\pom.xml' -PathType Leaf)) { Set-Location -LiteralPath .. }; $a = @(); if ($env:PLUGIN_OFFLINE -eq 'true') { $a += '-o' }; if ($env:PLUGIN_BATCH -eq 'true') { $a += '-B', '-ntp' }; $a += @($env:PLUGIN_GOALS -split '\\s+' | Where-Object { $_ -ne '' }); if ($env:PLUGIN_WRAPPER -eq 'true' -and (Test-Path -LiteralPath 'mvnw.cmd' -PathType Leaf)) { & .\\mvnw.cmd @a } else { & mvn @a }; exit $LASTEXITCODE"
           ]
         },
         "env": {
@@ -380,13 +395,14 @@
             "PLUGIN_WRAPPER": "${setting:useWrapper}",
             "PLUGIN_OFFLINE": "${setting:offline}",
             "PLUGIN_BATCH": "${setting:batchMode}",
+            "PLUGIN_ROOT": "${project:root}",
             "PLUGIN_GOALS": "dependency:tree"
           }
         },
-        "cwd": "${project:root}",
+        "cwd": "${file:nearest:pom.xml}",
         "in": "terminal",
         "save": "all",
-        "when": { "projectFiles": ["pom.xml"] }
+        "when": { "projectFiles": ["pom.xml", "*/pom.xml", "*/*/pom.xml"] }
       }
     ],
     "buttons": [
@@ -397,7 +413,7 @@
         "icon": "icons/build.svg",
         "when": {
           "extensions": ["xml", "java", "kt", "scala", "groovy"],
-          "projectFiles": ["pom.xml"]
+          "projectFiles": ["pom.xml", "*/pom.xml", "*/*/pom.xml"]
         }
       },
       {
@@ -407,7 +423,7 @@
         "icon": "winc:test",
         "when": {
           "extensions": ["xml", "java", "kt", "scala", "groovy"],
-          "projectFiles": ["pom.xml"]
+          "projectFiles": ["pom.xml", "*/pom.xml", "*/*/pom.xml"]
         }
       },
       {
@@ -417,7 +433,7 @@
         "icon": "icons/play-circle.svg",
         "when": {
           "extensions": ["xml", "java", "kt", "scala", "groovy"],
-          "projectFiles": ["pom.xml"]
+          "projectFiles": ["pom.xml", "*/pom.xml", "*/*/pom.xml"]
         }
       }
     ],

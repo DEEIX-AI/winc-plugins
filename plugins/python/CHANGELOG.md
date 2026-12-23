@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.3.0
+
+- Run File and Run File with Arguments can import modules from the project root when the file is in a
+  subfolder.
+
+## 1.2.0
+
+- Choose a Python environment per project from the status bar.
+- Run File with Arguments requires arguments.
+- Requires Winc 0.3.539 or later.
+
 ## 1.1.2
 
 - Adopt the versioned plugin manifest and repository layout.

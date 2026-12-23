@@ -5,10 +5,14 @@
   "license": "MIT",
   "id": "winc.dotnet",
   "name": "%plugin.name%",
-  "version": "1.1.1",
-  "winc": ">=0.2.713",
+  "version": "1.3.0",
+  "winc": ">=0.3.539",
   "description": "%plugin.description%",
-  "permissions": [{ "kind": "process", "command": "dotnet" }],
+  "permissions": [
+    { "kind": "process", "command": "sh" },
+    { "kind": "process", "command": "powershell" },
+    { "kind": "process", "command": "dotnet" }
+  ],
   "problemPatterns": {
     "run": [
       {
@@ -47,7 +51,28 @@
           "src/*/*.vbproj",
           "*/*.csproj",
           "*/*.fsproj",
-          "*/*.vbproj"
+          "*/*.vbproj",
+          "*/*/*.csproj",
+          "*/*/*.fsproj",
+          "*/*/*.vbproj"
+        ]
+      },
+      {
+        "key": "publishDir",
+        "title": "%input.publishDir.title%",
+        "description": "%input.publishDir.description%",
+        "type": "folder"
+      },
+      {
+        "key": "publishProfile",
+        "title": "%input.publishProfile.title%",
+        "description": "%input.publishProfile.description%",
+        "type": "file",
+        "extensions": ["pubxml"],
+        "default": [
+          "Properties/PublishProfiles/*.pubxml",
+          "src/*/Properties/PublishProfiles/*.pubxml",
+          "*/Properties/PublishProfiles/*.pubxml"
         ]
       }
     ],
@@ -85,7 +110,25 @@
         "cwd": "${project:root}",
         "in": "terminal",
         "save": "all",
-        "when": { "projectFiles": ["*.csproj", "*.fsproj", "*.vbproj", "*.sln", "*.slnx"] },
+        "when": {
+          "projectFiles": [
+            "*.csproj",
+            "*.fsproj",
+            "*.vbproj",
+            "*.sln",
+            "*.slnx",
+            "*/*.csproj",
+            "*/*.fsproj",
+            "*/*.vbproj",
+            "*/*.sln",
+            "*/*.slnx",
+            "*/*/*.csproj",
+            "*/*/*.fsproj",
+            "*/*/*.vbproj",
+            "*/*/*.sln",
+            "*/*/*.slnx"
+          ]
+        },
         "problemPattern": "run"
       },
       {
@@ -97,19 +140,72 @@
         "cwd": "${project:root}",
         "in": "terminal",
         "save": "all",
-        "when": { "projectFiles": ["*.csproj", "*.fsproj", "*.vbproj", "*.sln", "*.slnx"] },
+        "when": {
+          "projectFiles": [
+            "*.csproj",
+            "*.fsproj",
+            "*.vbproj",
+            "*.sln",
+            "*.slnx",
+            "*/*.csproj",
+            "*/*.fsproj",
+            "*/*.vbproj",
+            "*/*.sln",
+            "*/*.slnx",
+            "*/*/*.csproj",
+            "*/*/*.fsproj",
+            "*/*/*.vbproj",
+            "*/*/*.sln",
+            "*/*/*.slnx"
+          ]
+        },
         "problemPattern": "run"
       },
       {
         "id": "build",
         "title": "%command.build%",
         "shell": false,
-        "command": "dotnet",
-        "args": ["build", "--nologo", "-clp:NoSummary"],
-        "cwd": "${project:root}",
+        "command": { "default": "sh", "windows": "powershell" },
+        "args": {
+          "default": [
+            "-c",
+            "sub=$1 root=$2; shift 2\nhas() { for f in \"$@\"; do if [ -f \"$f\" ]; then return 0; fi; done; return 1; }\nrun() {\n  cd \"$1\" || exit 1\n  shift\n  n=0\n  for f in *.sln *.slnx; do if [ -f \"$f\" ]; then n=$((n + 1)) s=$f; fi; done\n  if [ \"$n\" -eq 1 ] && has *.csproj *.fsproj *.vbproj; then exec dotnet \"$sub\" \"./$s\" \"$@\"; fi\n  exec dotnet \"$sub\" \"$@\"\n}\nr=$(cd \"$root\" && pwd -P) || exit 1\nhere=$(pwd -P)\ncase $here/ in \"$r\"/*) ;; *) here=$r ;; esac\nd=$here\nwhile :; do\n  if has \"$d\"/*.sln \"$d\"/*.slnx; then run \"$d\" \"$@\"; fi\n  if [ \"$d\" = \"$r\" ]; then break; fi\n  d=${d%/*}\ndone\nd=$here\nwhile :; do\n  if has \"$d\"/*.csproj \"$d\"/*.fsproj \"$d\"/*.vbproj; then run \"$d\" \"$@\"; fi\n  if [ \"$d\" = \"$r\" ]; then break; fi\n  d=${d%/*}\ndone\nseveral() { echo \"Several solution or project files found in subfolders. Open a file of the one to use, or run dotnet $sub <file> in the terminal.\" >&2; exit 1; }\nn=0\nfor f in \"$r\"/*/*.sln \"$r\"/*/*.slnx; do if [ -f \"$f\" ]; then n=$((n + 1)) t=$f; fi; done\nif [ \"$n\" -gt 1 ]; then several; fi\nif [ \"$n\" -eq 0 ]; then\n  for f in \"$r\"/*/*.csproj \"$r\"/*/*.fsproj \"$r\"/*/*.vbproj; do if [ -f \"$f\" ]; then n=$((n + 1)) t=$f; fi; done\n  if [ \"$n\" -gt 1 ]; then several; fi\nfi\nif [ \"$n\" -eq 1 ]; then run \"${t%/*}\" \"$@\"; fi\necho \"No solution or project file found. Open a file of the project first.\" >&2\nexit 1",
+            "sh",
+            "build",
+            "${project:root}",
+            "--nologo",
+            "-clp:NoSummary"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$LASTEXITCODE = 1; $sub = 'build'; $extra = @('--nologo', '-clp:NoSummary'); $sln = '.sln', '.slnx'; $proj = '.csproj', '.fsproj', '.vbproj'; function Get-Matching($dir, $ext) { Get-ChildItem -LiteralPath $dir -File | Where-Object { $ext -contains $_.Extension } }; function Invoke-In($dir) { Set-Location -LiteralPath $dir; $s = @(Get-Matching $dir $sln); if ($s.Count -eq 1 -and @(Get-Matching $dir $proj).Count -gt 0) { & dotnet $sub ('.\\' + $s[0].Name) @extra } else { & dotnet $sub @extra }; exit $LASTEXITCODE }; $r = (Get-Item -LiteralPath $env:PLUGIN_ROOT).FullName; $up = @(); $d = (Get-Location).ProviderPath; while ($d) { $up += $d; if ($d.TrimEnd('\\') -eq $r.TrimEnd('\\')) { break }; $d = Split-Path -Parent $d }; if (-not $d) { $up = @($r) }; foreach ($ext in $sln, $proj) { foreach ($d in $up) { if (@(Get-Matching $d $ext).Count -gt 0) { Invoke-In $d } } }; $dirs = @(Get-ChildItem -LiteralPath $r -Directory | Where-Object { -not $_.Name.StartsWith('.') }); foreach ($ext in $sln, $proj) { $m = @($dirs | ForEach-Object { Get-Matching $_.FullName $ext }); if ($m.Count -eq 1) { Invoke-In $m[0].DirectoryName }; if ($m.Count -gt 1) { [Console]::Error.WriteLine('Several solution or project files found in subfolders. Open a file of the one to use, or run dotnet ' + $sub + ' <file> in the terminal.'); exit 1 } }; [Console]::Error.WriteLine('No solution or project file found. Open a file of the project first.'); exit 1"
+          ]
+        },
+        "env": { "default": {}, "windows": { "PLUGIN_ROOT": "${project:root}" } },
+        "cwd": "${file:dir}",
         "in": "background",
         "save": "all",
-        "when": { "projectFiles": ["*.csproj", "*.fsproj", "*.vbproj", "*.sln", "*.slnx"] },
+        "when": {
+          "projectFiles": [
+            "*.csproj",
+            "*.fsproj",
+            "*.vbproj",
+            "*.sln",
+            "*.slnx",
+            "*/*.csproj",
+            "*/*.fsproj",
+            "*/*.vbproj",
+            "*/*.sln",
+            "*/*.slnx",
+            "*/*/*.csproj",
+            "*/*/*.fsproj",
+            "*/*/*.vbproj",
+            "*/*/*.sln",
+            "*/*/*.slnx"
+          ]
+        },
         "problemPattern": {
           "regexp": "^\\s*(.+?)\\((\\d+)(?:,(\\d+)(?:,(\\d+),(\\d+))?)?\\): (error|warning)(?: ([A-Za-z]+\\d+))?: (.*?)(?: \\[[^\\]]+\\])?$",
           "file": 1,
@@ -126,34 +222,230 @@
         "id": "test",
         "title": "%command.test%",
         "shell": false,
-        "command": "dotnet",
-        "args": ["test"],
-        "cwd": "${project:root}",
+        "command": { "default": "sh", "windows": "powershell" },
+        "args": {
+          "default": [
+            "-c",
+            "sub=$1 root=$2; shift 2\nhas() { for f in \"$@\"; do if [ -f \"$f\" ]; then return 0; fi; done; return 1; }\nrun() {\n  cd \"$1\" || exit 1\n  shift\n  n=0\n  for f in *.sln *.slnx; do if [ -f \"$f\" ]; then n=$((n + 1)) s=$f; fi; done\n  if [ \"$n\" -eq 1 ] && has *.csproj *.fsproj *.vbproj; then exec dotnet \"$sub\" \"./$s\" \"$@\"; fi\n  exec dotnet \"$sub\" \"$@\"\n}\nr=$(cd \"$root\" && pwd -P) || exit 1\nhere=$(pwd -P)\ncase $here/ in \"$r\"/*) ;; *) here=$r ;; esac\nd=$here\nwhile :; do\n  if has \"$d\"/*.sln \"$d\"/*.slnx; then run \"$d\" \"$@\"; fi\n  if [ \"$d\" = \"$r\" ]; then break; fi\n  d=${d%/*}\ndone\nd=$here\nwhile :; do\n  if has \"$d\"/*.csproj \"$d\"/*.fsproj \"$d\"/*.vbproj; then run \"$d\" \"$@\"; fi\n  if [ \"$d\" = \"$r\" ]; then break; fi\n  d=${d%/*}\ndone\nseveral() { echo \"Several solution or project files found in subfolders. Open a file of the one to use, or run dotnet $sub <file> in the terminal.\" >&2; exit 1; }\nn=0\nfor f in \"$r\"/*/*.sln \"$r\"/*/*.slnx; do if [ -f \"$f\" ]; then n=$((n + 1)) t=$f; fi; done\nif [ \"$n\" -gt 1 ]; then several; fi\nif [ \"$n\" -eq 0 ]; then\n  for f in \"$r\"/*/*.csproj \"$r\"/*/*.fsproj \"$r\"/*/*.vbproj; do if [ -f \"$f\" ]; then n=$((n + 1)) t=$f; fi; done\n  if [ \"$n\" -gt 1 ]; then several; fi\nfi\nif [ \"$n\" -eq 1 ]; then run \"${t%/*}\" \"$@\"; fi\necho \"No solution or project file found. Open a file of the project first.\" >&2\nexit 1",
+            "sh",
+            "test",
+            "${project:root}"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$LASTEXITCODE = 1; $sub = 'test'; $extra = @(); $sln = '.sln', '.slnx'; $proj = '.csproj', '.fsproj', '.vbproj'; function Get-Matching($dir, $ext) { Get-ChildItem -LiteralPath $dir -File | Where-Object { $ext -contains $_.Extension } }; function Invoke-In($dir) { Set-Location -LiteralPath $dir; $s = @(Get-Matching $dir $sln); if ($s.Count -eq 1 -and @(Get-Matching $dir $proj).Count -gt 0) { & dotnet $sub ('.\\' + $s[0].Name) @extra } else { & dotnet $sub @extra }; exit $LASTEXITCODE }; $r = (Get-Item -LiteralPath $env:PLUGIN_ROOT).FullName; $up = @(); $d = (Get-Location).ProviderPath; while ($d) { $up += $d; if ($d.TrimEnd('\\') -eq $r.TrimEnd('\\')) { break }; $d = Split-Path -Parent $d }; if (-not $d) { $up = @($r) }; foreach ($ext in $sln, $proj) { foreach ($d in $up) { if (@(Get-Matching $d $ext).Count -gt 0) { Invoke-In $d } } }; $dirs = @(Get-ChildItem -LiteralPath $r -Directory | Where-Object { -not $_.Name.StartsWith('.') }); foreach ($ext in $sln, $proj) { $m = @($dirs | ForEach-Object { Get-Matching $_.FullName $ext }); if ($m.Count -eq 1) { Invoke-In $m[0].DirectoryName }; if ($m.Count -gt 1) { [Console]::Error.WriteLine('Several solution or project files found in subfolders. Open a file of the one to use, or run dotnet ' + $sub + ' <file> in the terminal.'); exit 1 } }; [Console]::Error.WriteLine('No solution or project file found. Open a file of the project first.'); exit 1"
+          ]
+        },
+        "env": { "default": {}, "windows": { "PLUGIN_ROOT": "${project:root}" } },
+        "cwd": "${file:dir}",
         "in": "terminal",
         "save": "all",
-        "when": { "projectFiles": ["*.csproj", "*.fsproj", "*.vbproj", "*.sln", "*.slnx"] },
+        "when": {
+          "projectFiles": [
+            "*.csproj",
+            "*.fsproj",
+            "*.vbproj",
+            "*.sln",
+            "*.slnx",
+            "*/*.csproj",
+            "*/*.fsproj",
+            "*/*.vbproj",
+            "*/*.sln",
+            "*/*.slnx",
+            "*/*/*.csproj",
+            "*/*/*.fsproj",
+            "*/*/*.vbproj",
+            "*/*/*.sln",
+            "*/*/*.slnx"
+          ]
+        },
         "problemPattern": "run"
       },
       {
         "id": "clean",
         "title": "%command.clean%",
         "shell": false,
-        "command": "dotnet",
-        "args": ["clean", "--nologo"],
-        "cwd": "${project:root}",
+        "command": { "default": "sh", "windows": "powershell" },
+        "args": {
+          "default": [
+            "-c",
+            "sub=$1 root=$2; shift 2\nhas() { for f in \"$@\"; do if [ -f \"$f\" ]; then return 0; fi; done; return 1; }\nrun() {\n  cd \"$1\" || exit 1\n  shift\n  n=0\n  for f in *.sln *.slnx; do if [ -f \"$f\" ]; then n=$((n + 1)) s=$f; fi; done\n  if [ \"$n\" -eq 1 ] && has *.csproj *.fsproj *.vbproj; then exec dotnet \"$sub\" \"./$s\" \"$@\"; fi\n  exec dotnet \"$sub\" \"$@\"\n}\nr=$(cd \"$root\" && pwd -P) || exit 1\nhere=$(pwd -P)\ncase $here/ in \"$r\"/*) ;; *) here=$r ;; esac\nd=$here\nwhile :; do\n  if has \"$d\"/*.sln \"$d\"/*.slnx; then run \"$d\" \"$@\"; fi\n  if [ \"$d\" = \"$r\" ]; then break; fi\n  d=${d%/*}\ndone\nd=$here\nwhile :; do\n  if has \"$d\"/*.csproj \"$d\"/*.fsproj \"$d\"/*.vbproj; then run \"$d\" \"$@\"; fi\n  if [ \"$d\" = \"$r\" ]; then break; fi\n  d=${d%/*}\ndone\nseveral() { echo \"Several solution or project files found in subfolders. Open a file of the one to use, or run dotnet $sub <file> in the terminal.\" >&2; exit 1; }\nn=0\nfor f in \"$r\"/*/*.sln \"$r\"/*/*.slnx; do if [ -f \"$f\" ]; then n=$((n + 1)) t=$f; fi; done\nif [ \"$n\" -gt 1 ]; then several; fi\nif [ \"$n\" -eq 0 ]; then\n  for f in \"$r\"/*/*.csproj \"$r\"/*/*.fsproj \"$r\"/*/*.vbproj; do if [ -f \"$f\" ]; then n=$((n + 1)) t=$f; fi; done\n  if [ \"$n\" -gt 1 ]; then several; fi\nfi\nif [ \"$n\" -eq 1 ]; then run \"${t%/*}\" \"$@\"; fi\necho \"No solution or project file found. Open a file of the project first.\" >&2\nexit 1",
+            "sh",
+            "clean",
+            "${project:root}",
+            "--nologo"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$LASTEXITCODE = 1; $sub = 'clean'; $extra = @('--nologo'); $sln = '.sln', '.slnx'; $proj = '.csproj', '.fsproj', '.vbproj'; function Get-Matching($dir, $ext) { Get-ChildItem -LiteralPath $dir -File | Where-Object { $ext -contains $_.Extension } }; function Invoke-In($dir) { Set-Location -LiteralPath $dir; $s = @(Get-Matching $dir $sln); if ($s.Count -eq 1 -and @(Get-Matching $dir $proj).Count -gt 0) { & dotnet $sub ('.\\' + $s[0].Name) @extra } else { & dotnet $sub @extra }; exit $LASTEXITCODE }; $r = (Get-Item -LiteralPath $env:PLUGIN_ROOT).FullName; $up = @(); $d = (Get-Location).ProviderPath; while ($d) { $up += $d; if ($d.TrimEnd('\\') -eq $r.TrimEnd('\\')) { break }; $d = Split-Path -Parent $d }; if (-not $d) { $up = @($r) }; foreach ($ext in $sln, $proj) { foreach ($d in $up) { if (@(Get-Matching $d $ext).Count -gt 0) { Invoke-In $d } } }; $dirs = @(Get-ChildItem -LiteralPath $r -Directory | Where-Object { -not $_.Name.StartsWith('.') }); foreach ($ext in $sln, $proj) { $m = @($dirs | ForEach-Object { Get-Matching $_.FullName $ext }); if ($m.Count -eq 1) { Invoke-In $m[0].DirectoryName }; if ($m.Count -gt 1) { [Console]::Error.WriteLine('Several solution or project files found in subfolders. Open a file of the one to use, or run dotnet ' + $sub + ' <file> in the terminal.'); exit 1 } }; [Console]::Error.WriteLine('No solution or project file found. Open a file of the project first.'); exit 1"
+          ]
+        },
+        "env": { "default": {}, "windows": { "PLUGIN_ROOT": "${project:root}" } },
+        "cwd": "${file:dir}",
         "in": "background",
-        "when": { "projectFiles": ["*.csproj", "*.fsproj", "*.vbproj", "*.sln", "*.slnx"] }
+        "when": {
+          "projectFiles": [
+            "*.csproj",
+            "*.fsproj",
+            "*.vbproj",
+            "*.sln",
+            "*.slnx",
+            "*/*.csproj",
+            "*/*.fsproj",
+            "*/*.vbproj",
+            "*/*.sln",
+            "*/*.slnx",
+            "*/*/*.csproj",
+            "*/*/*.fsproj",
+            "*/*/*.vbproj",
+            "*/*/*.sln",
+            "*/*/*.slnx"
+          ]
+        }
       },
       {
         "id": "restore",
         "title": "%command.restore%",
         "shell": false,
+        "command": { "default": "sh", "windows": "powershell" },
+        "args": {
+          "default": [
+            "-c",
+            "sub=$1 root=$2; shift 2\nhas() { for f in \"$@\"; do if [ -f \"$f\" ]; then return 0; fi; done; return 1; }\nrun() {\n  cd \"$1\" || exit 1\n  shift\n  n=0\n  for f in *.sln *.slnx; do if [ -f \"$f\" ]; then n=$((n + 1)) s=$f; fi; done\n  if [ \"$n\" -eq 1 ] && has *.csproj *.fsproj *.vbproj; then exec dotnet \"$sub\" \"./$s\" \"$@\"; fi\n  exec dotnet \"$sub\" \"$@\"\n}\nr=$(cd \"$root\" && pwd -P) || exit 1\nhere=$(pwd -P)\ncase $here/ in \"$r\"/*) ;; *) here=$r ;; esac\nd=$here\nwhile :; do\n  if has \"$d\"/*.sln \"$d\"/*.slnx; then run \"$d\" \"$@\"; fi\n  if [ \"$d\" = \"$r\" ]; then break; fi\n  d=${d%/*}\ndone\nd=$here\nwhile :; do\n  if has \"$d\"/*.csproj \"$d\"/*.fsproj \"$d\"/*.vbproj; then run \"$d\" \"$@\"; fi\n  if [ \"$d\" = \"$r\" ]; then break; fi\n  d=${d%/*}\ndone\nseveral() { echo \"Several solution or project files found in subfolders. Open a file of the one to use, or run dotnet $sub <file> in the terminal.\" >&2; exit 1; }\nn=0\nfor f in \"$r\"/*/*.sln \"$r\"/*/*.slnx; do if [ -f \"$f\" ]; then n=$((n + 1)) t=$f; fi; done\nif [ \"$n\" -gt 1 ]; then several; fi\nif [ \"$n\" -eq 0 ]; then\n  for f in \"$r\"/*/*.csproj \"$r\"/*/*.fsproj \"$r\"/*/*.vbproj; do if [ -f \"$f\" ]; then n=$((n + 1)) t=$f; fi; done\n  if [ \"$n\" -gt 1 ]; then several; fi\nfi\nif [ \"$n\" -eq 1 ]; then run \"${t%/*}\" \"$@\"; fi\necho \"No solution or project file found. Open a file of the project first.\" >&2\nexit 1",
+            "sh",
+            "restore",
+            "${project:root}"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$LASTEXITCODE = 1; $sub = 'restore'; $extra = @(); $sln = '.sln', '.slnx'; $proj = '.csproj', '.fsproj', '.vbproj'; function Get-Matching($dir, $ext) { Get-ChildItem -LiteralPath $dir -File | Where-Object { $ext -contains $_.Extension } }; function Invoke-In($dir) { Set-Location -LiteralPath $dir; $s = @(Get-Matching $dir $sln); if ($s.Count -eq 1 -and @(Get-Matching $dir $proj).Count -gt 0) { & dotnet $sub ('.\\' + $s[0].Name) @extra } else { & dotnet $sub @extra }; exit $LASTEXITCODE }; $r = (Get-Item -LiteralPath $env:PLUGIN_ROOT).FullName; $up = @(); $d = (Get-Location).ProviderPath; while ($d) { $up += $d; if ($d.TrimEnd('\\') -eq $r.TrimEnd('\\')) { break }; $d = Split-Path -Parent $d }; if (-not $d) { $up = @($r) }; foreach ($ext in $sln, $proj) { foreach ($d in $up) { if (@(Get-Matching $d $ext).Count -gt 0) { Invoke-In $d } } }; $dirs = @(Get-ChildItem -LiteralPath $r -Directory | Where-Object { -not $_.Name.StartsWith('.') }); foreach ($ext in $sln, $proj) { $m = @($dirs | ForEach-Object { Get-Matching $_.FullName $ext }); if ($m.Count -eq 1) { Invoke-In $m[0].DirectoryName }; if ($m.Count -gt 1) { [Console]::Error.WriteLine('Several solution or project files found in subfolders. Open a file of the one to use, or run dotnet ' + $sub + ' <file> in the terminal.'); exit 1 } }; [Console]::Error.WriteLine('No solution or project file found. Open a file of the project first.'); exit 1"
+          ]
+        },
+        "env": { "default": {}, "windows": { "PLUGIN_ROOT": "${project:root}" } },
+        "cwd": "${file:dir}",
+        "in": "terminal",
+        "save": "all",
+        "when": {
+          "projectFiles": [
+            "*.csproj",
+            "*.fsproj",
+            "*.vbproj",
+            "*.sln",
+            "*.slnx",
+            "*/*.csproj",
+            "*/*.fsproj",
+            "*/*.vbproj",
+            "*/*.sln",
+            "*/*.slnx",
+            "*/*/*.csproj",
+            "*/*/*.fsproj",
+            "*/*/*.vbproj",
+            "*/*/*.sln",
+            "*/*/*.slnx"
+          ]
+        }
+      },
+      {
+        "id": "publish",
+        "title": "%command.publish%",
+        "shell": false,
         "command": "dotnet",
-        "args": ["restore"],
+        "args": ["publish", "${input:project}", "-c", "Release"],
         "cwd": "${project:root}",
         "in": "terminal",
         "save": "all",
-        "when": { "projectFiles": ["*.csproj", "*.fsproj", "*.vbproj", "*.sln", "*.slnx"] }
+        "when": {
+          "projectFiles": [
+            "*.csproj",
+            "*.fsproj",
+            "*.vbproj",
+            "*.sln",
+            "*.slnx",
+            "*/*.csproj",
+            "*/*.fsproj",
+            "*/*.vbproj",
+            "*/*.sln",
+            "*/*.slnx",
+            "*/*/*.csproj",
+            "*/*/*.fsproj",
+            "*/*/*.vbproj",
+            "*/*/*.sln",
+            "*/*/*.slnx"
+          ]
+        },
+        "problemPattern": "run"
+      },
+      {
+        "id": "publish-to-folder",
+        "title": "%command.publishToFolder%",
+        "shell": false,
+        "command": "dotnet",
+        "args": ["publish", "${input:project}", "-c", "Release", "-o", "${input:publishDir}"],
+        "cwd": "${project:root}",
+        "in": "terminal",
+        "save": "all",
+        "when": {
+          "projectFiles": [
+            "*.csproj",
+            "*.fsproj",
+            "*.vbproj",
+            "*.sln",
+            "*.slnx",
+            "*/*.csproj",
+            "*/*.fsproj",
+            "*/*.vbproj",
+            "*/*.sln",
+            "*/*.slnx",
+            "*/*/*.csproj",
+            "*/*/*.fsproj",
+            "*/*/*.vbproj",
+            "*/*/*.sln",
+            "*/*/*.slnx"
+          ]
+        },
+        "problemPattern": "run"
+      },
+      {
+        "id": "publish-profile",
+        "title": "%command.publishProfile%",
+        "shell": false,
+        "command": "dotnet",
+        "args": [
+          "publish",
+          "${input:project}",
+          "-c",
+          "Release",
+          "-p:PublishProfileFullPath=${input:publishProfile}"
+        ],
+        "cwd": "${project:root}",
+        "in": "terminal",
+        "save": "all",
+        "when": {
+          "projectFiles": [
+            "*.csproj",
+            "*.fsproj",
+            "*.vbproj",
+            "*.sln",
+            "*.slnx",
+            "*/*.csproj",
+            "*/*.fsproj",
+            "*/*.vbproj",
+            "*/*.sln",
+            "*/*.slnx",
+            "*/*/*.csproj",
+            "*/*/*.fsproj",
+            "*/*/*.vbproj",
+            "*/*/*.sln",
+            "*/*/*.slnx"
+          ]
+        },
+        "problemPattern": "run"
       }
     ],
     "keybindings": [
@@ -182,7 +474,23 @@
         "icon": "icons/build.svg",
         "when": {
           "extensions": ["cs", "fs", "fsi", "vb", "razor", "csproj", "fsproj", "vbproj", "sln", "slnx"],
-          "projectFiles": ["*.csproj", "*.fsproj", "*.vbproj", "*.sln", "*.slnx"]
+          "projectFiles": [
+            "*.csproj",
+            "*.fsproj",
+            "*.vbproj",
+            "*.sln",
+            "*.slnx",
+            "*/*.csproj",
+            "*/*.fsproj",
+            "*/*.vbproj",
+            "*/*.sln",
+            "*/*.slnx",
+            "*/*/*.csproj",
+            "*/*/*.fsproj",
+            "*/*/*.vbproj",
+            "*/*/*.sln",
+            "*/*/*.slnx"
+          ]
         }
       },
       {
@@ -192,7 +500,23 @@
         "icon": "winc:test",
         "when": {
           "extensions": ["cs", "fs", "fsi", "vb", "razor", "csproj", "fsproj", "vbproj", "sln", "slnx"],
-          "projectFiles": ["*.csproj", "*.fsproj", "*.vbproj", "*.sln", "*.slnx"]
+          "projectFiles": [
+            "*.csproj",
+            "*.fsproj",
+            "*.vbproj",
+            "*.sln",
+            "*.slnx",
+            "*/*.csproj",
+            "*/*.fsproj",
+            "*/*.vbproj",
+            "*/*.sln",
+            "*/*.slnx",
+            "*/*/*.csproj",
+            "*/*/*.fsproj",
+            "*/*/*.vbproj",
+            "*/*/*.sln",
+            "*/*/*.slnx"
+          ]
         }
       }
     ],
@@ -214,7 +538,8 @@
       { "command": "winc.dotnet.test", "where": ["folder"], "title": "%menu.test%" },
       { "command": "winc.dotnet.clean", "where": ["folder"], "title": "%menu.clean%" },
       { "command": "winc.dotnet.restore", "where": ["folder"], "title": "%menu.restore%" },
-      { "command": "winc.dotnet.watch", "where": ["folder"], "title": "%menu.watch%" }
+      { "command": "winc.dotnet.watch", "where": ["folder"], "title": "%menu.watch%" },
+      { "command": "winc.dotnet.publish", "where": ["folder"], "title": "%menu.publish%" }
     ]
   }
 }

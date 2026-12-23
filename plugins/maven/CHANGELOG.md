@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- Find Maven projects in folders one or two levels below the opened folder, and run each command in
+  the Maven project of the current file.
+- Requires Winc 0.3.539 or later.
+
 ## 1.1.2
 
 - Adopt the versioned plugin manifest and repository layout.

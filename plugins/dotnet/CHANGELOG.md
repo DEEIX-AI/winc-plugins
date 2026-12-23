@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.0
+
+- Support `.NET` solutions and projects one or two levels below the opened folder.
+- Build, Test, Clean and Restore run in the folder of the solution or project nearest to the current
+  file. Without one above the file, they use the only solution or project in the direct subfolders.
+- Build, Test, Clean and Restore use the solution when a folder holds one solution and project files.
+- Requires Winc 0.3.539 or later.
+
+## 1.2.0
+
+- Add Publish, Publish to Folder, and Publish with Profile commands using `dotnet publish` with the
+  `Release` configuration by default.
+- Add a folder context menu entry for Publish and inputs for selecting a publish output directory
+  or an existing `.pubxml` publish profile.
+
 ## 1.1.1
 
 - Adopt the versioned plugin manifest and repository layout.
