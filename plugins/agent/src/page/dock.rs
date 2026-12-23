@@ -75,7 +75,11 @@ fn close_card(ctx: &Ctx, state: &State) -> Value {
     .filter(|(shown, _)| *shown)
     .map(|(_, key)| ctx.tr(key))
     .collect();
-    let lines = vec![json!({"type": "text", "text": lost.join(" · ")})];
+    // The reply may have ended since the question was asked.
+    let lines = (!lost.is_empty())
+        .then(|| json!({"type": "text", "text": lost.join(" · ")}))
+        .into_iter()
+        .collect();
     question(lines, (ctx.tr(UI_CLOSE_CHAT), true), ctx.tr(UI_CANCEL))
 }
 

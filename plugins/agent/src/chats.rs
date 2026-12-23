@@ -148,7 +148,7 @@ pub fn publish(ctx: &Ctx) {
                 .clone()
                 .or_else(|| page::chat_title(&state).map(str::to_owned)),
             working: state.working() || matches!(state.phase, Phase::Working(_)),
-            look: waiting || stuck || state.unseen,
+            look: waiting || stuck || (state.unseen && !state.prompting),
             waiting: waiting.then(|| {
                 let agent = crate::agents::find(&state.agents, &state.provider);
                 ctx.format(STATUS_APPROVAL_ITEM, &[("agent", &agent.name)])
@@ -184,15 +184,25 @@ fn show_status(ctx: &Ctx) {
     }
 }
 
-/// Draws the chat that is shown now, with the text that was being written in it.
+/// Draws the chat that is shown now, with the texts that were being written in it.
 fn draw(ctx: &Ctx) {
-    let input = {
+    let inputs = {
         let mut state = ctx.lock();
         state.unseen = false;
-        state.input.clone()
+        let mut inputs = vec![(page::INPUT, state.input.clone())];
+        if state.picking {
+            inputs.push((page::FILTER, state.filter.clone()));
+        }
+        if page::custom_setup_shown(&state) {
+            let (command, args) = state.custom_draft.clone();
+            inputs.extend([(page::CUSTOM_COMMAND, command), (page::CUSTOM_ARGS, args)]);
+        }
+        inputs
     };
     page::render(ctx);
-    winc::set_input(&ctx.host, page::INPUT, &input);
+    for (id, text) in inputs {
+        winc::set_input(&ctx.host, id, &text);
+    }
     page::focus_input(ctx);
     publish(ctx);
     // The other chats may have changed files that this one lists.

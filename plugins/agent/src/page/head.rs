@@ -129,7 +129,7 @@ fn auth_nodes(ctx: &Ctx, state: &State, agent: &AgentInfo) -> Vec<Value> {
 }
 
 /// Whether the custom agent asks for its command in a setup view.
-pub(super) fn custom_setup_shown(state: &State) -> bool {
+pub fn custom_setup_shown(state: &State) -> bool {
     state.provider == agents::CUSTOM
         && (state.editing_custom || state.memory.custom_command.trim().is_empty())
 }

@@ -470,6 +470,7 @@ pub fn edit_custom(ctx: &Ctx) {
         );
         state.editing_custom = true;
         state.picking = false;
+        state.viewing = None;
     }
     page::render(ctx);
 }

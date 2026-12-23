@@ -118,7 +118,7 @@ impl Handler for Agent {
                         page::render(&ctx);
                         session::connect(&ctx);
                     }
-                    page::touch(&ctx, &[Dirty::Review, Dirty::Attachments]);
+                    page::touch(&ctx, &[Dirty::Status, Dirty::Review, Dirty::Attachments]);
                     run(&ctx, review::refresh);
                 }
             }
@@ -269,12 +269,14 @@ impl Agent {
             }
         } else if id == "plan" && params["property"] == "selected" {
             ctx.lock().plan_open = !params["value"].is_null();
+            page::touch(ctx, &[Dirty::Plan]);
         } else if id == "cb" && params["property"] == "selected" {
             ctx.lock().changes_open = !params["value"].is_null();
             page::touch(ctx, &[Dirty::Review]);
             run(ctx, review::refresh);
         } else if id == page::ERROR_DETAILS && params["property"] == "selected" {
             ctx.lock().details_open = !params["value"].is_null();
+            page::touch(ctx, &[Dirty::Status]);
         } else if let Some(thought) = id.strip_prefix('t').and_then(|n| n.parse::<u64>().ok())
             && params["property"] == "selected"
         {
@@ -291,6 +293,7 @@ impl Agent {
                     *shown = open;
                 }
             }
+            page::touch(ctx, &[Dirty::Text(thought)]);
         }
     }
 

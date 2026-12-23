@@ -30,9 +30,9 @@ do not apply.
 their titles show as tabs below the top bar. Each chat has its own agent, session, draft and list of
 changes, and keeps working while you look at another. A tab shows **○** while its chat works and
 **●** when it waits for you, after a reply, a permission request or a failure. The close button at
-the right end of the tabs closes the chat that is shown and ends its agent. When a reply is running
-or messages are queued it first asks in the chat, with what will be stopped or dropped above the
-buttons **Close chat** and **Cancel**. The tabs last until Winc closes or the folder changes, and
+the right end of the tabs closes the chat that is shown and ends its agent. When a reply or a
+subagent is running or messages are queued it first asks in the chat, with what will be stopped or
+dropped above the buttons **Close chat** and **Cancel**. The tabs last until Winc closes or the folder changes, and
 closed chats stay in the history.
 
 The first time you open the panel it shows the picker, and nothing is downloaded or started until
