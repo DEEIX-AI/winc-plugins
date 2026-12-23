@@ -549,7 +549,7 @@ impl View {
                 self.data.root = Some(root);
                 if first {
                     self.open_first();
-                    self.selected = Some(Path::new());
+                    self.selected = (!self.searching()).then(Path::new);
                 }
                 self.search();
             }
