@@ -24,6 +24,7 @@ env:
     pdfium winc-pdfium
     ipynb winc-ipynb
     database winc-database
+    json-tools winc-json-tools
     agent winc-agent
 
 jobs:
@@ -182,7 +183,7 @@ jobs:
             case "$folder" in
               typst) set -- --selftest samples/report.typ ;;
               image-annotator) set -- --selftest samples/sample.png ;;
-              ipynb | database | agent) continue ;;
+              ipynb | database | json-tools | agent) continue ;;
               *) set -- --selftest ;;
             esac
             echo "::group::$folder"

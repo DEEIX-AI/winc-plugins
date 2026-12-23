@@ -7,6 +7,7 @@ members = [
     "plugins/image-annotator",
     "plugins/ipynb",
     "plugins/ipynb/charts",
+    "plugins/json-tools",
     "plugins/pdfium",
     "plugins/typst",
 ]
