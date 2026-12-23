@@ -6,8 +6,10 @@ use crate::diffstat::line_stats;
 
 /// The changed files of a tool call that are listed.
 const MAX_DIFFS: usize = 5;
-/// The distance from the left edge of a tool row to its icon, where the details start.
-const DETAIL_INDENT: u32 = 24;
+/// The distance from the left edge of a tool row to its title, where the details start.
+const DETAIL_INDENT: u32 = 28;
+/// The colour of a command line. It comes from the theme and is legible on light and dark ones.
+const COMMAND_COLOUR: &str = "ansi:magenta";
 
 /// The last `count` lines of `text`, without the blank lines at its end.
 fn last_lines(text: &str, count: usize) -> &str {
@@ -19,14 +21,16 @@ fn last_lines(text: &str, count: usize) -> &str {
     &text[start..]
 }
 
-/// The end of the output as a code node. A first line of three dots stands for the lines left out.
+/// The end of the output as muted monospaced text. A first line of three dots stands for the lines left out.
 fn output_node(state: &State, text: &str) -> Value {
     let whole = text.trim_end();
     let tail = relative(state, last_lines(text, TAIL_LINES));
     let start = tail.ceil_char_boundary(tail.len().saturating_sub(MAX_TOOL_TEXT));
     let more = relative(state, whole).len() > tail.len() - start;
     let dots = if more { "…\n" } else { "" };
-    json!({"type": "code", "text": format!("{dots}{}", &tail[start..])})
+    let mut node = mono(&format!("{dots}{}", &tail[start..]));
+    node["muted"] = json!(true);
+    node
 }
 
 /// The text without the code fence around it.
@@ -67,6 +71,17 @@ fn commands<'a>(state: &'a State, tool: &'a Tool, title: &str) -> Vec<&'a str> {
         }
     }
     lines
+}
+
+/// Whether the title of a tool call is a command line.
+fn says_command(state: &State, tool: &Tool) -> bool {
+    tool.kind == "execute" && commands(state, tool, &tool.title).is_empty()
+}
+
+/// A command line as monospaced text in its own colour.
+fn command_node(line: &str) -> Value {
+    let spans = [span(cut(line, MAX_TEXT), Some(COMMAND_COLOUR))];
+    json!({"type": "text", "mono": true, "spans": spans})
 }
 
 /// Whether `title` names the only file that a tool call changes.
@@ -118,10 +133,14 @@ fn tool_details(
 ) -> Vec<Value> {
     let mut children = Vec::new();
     if short != title {
-        children.push(mono(title));
+        children.push(if says_command(state, tool) {
+            command_node(title)
+        } else {
+            mono(title)
+        });
     }
     for command in commands(state, tool, &tool.title) {
-        children.push(mono(&relative(state, command)));
+        children.push(command_node(&relative(state, command)));
     }
     let text = tool_text(tool, unfenced);
     if !text.trim().is_empty() {
@@ -215,13 +234,16 @@ fn permission_card(
         && title.split_whitespace().count() <= 2
         && names_the_file(state, tool, &relative(state, title));
     if !named && !title.is_empty() && !only_names_file {
-        children.push(if tool.kind == "execute" {
-            mono(title)
+        children.push(if says_command(state, tool) {
+            command_node(title)
         } else {
             json!({"type": "text", "text": cut(title, MAX_TEXT)})
         });
     }
-    let mut details: Vec<Value> = commands(state, tool, title).into_iter().map(mono).collect();
+    let mut details: Vec<Value> = commands(state, tool, title)
+        .into_iter()
+        .map(command_node)
+        .collect();
     let scrolling = |node: Value| {
         json!({
             "type": "box",
@@ -307,24 +329,34 @@ pub(super) fn tool_node(ctx: &Ctx, state: &State, at: usize, tool: &Tool) -> Val
         .iter()
         .map(|span| span["text"].as_str().or(span.as_str()).map_or(0, str::len))
         .sum();
-    let short = short_name(&title, TOOL_WIDTH.saturating_sub(taken));
+    // A title that says the command line looks like one and is cut at its end.
+    let is_command = says_command(state, tool);
+    let short = if is_command {
+        cut_line(&title, COMMAND_WIDTH)
+    } else {
+        short_name(&title, TOOL_WIDTH.saturating_sub(taken))
+    };
     let details = tool_details(ctx, state, (at, tool), (&title, &short));
     let toggle = format!("tt:{at}");
     let click = (!details.is_empty()).then_some(toggle.as_str());
     let tip: String = title.chars().take(500).collect();
-    let failed = tool.status == "failed";
-    let mut spans = vec![span(short, failed.then_some("ansi:red"))];
+    let colour = match tool.status.as_str() {
+        "failed" => Some("ansi:red"),
+        _ => is_command.then_some(COMMAND_COLOUR),
+    };
+    let mut spans = vec![span(short, colour)];
     spans.extend(counts);
+    let mut text = json!({"type": "text", "spans": spans});
+    if is_command {
+        text["mono"] = json!(true);
+        // Monospaced lines are lower than the icons beside them.
+        text = json!({"type": "box", "gap": 0, "children": [icons::spacer(1, 2), text]});
+    }
     let row = tool_row(
         click,
         vec![
-            if click.is_some() {
-                icons::chevron(tool.open, &tip, click)
-            } else {
-                icons::spacer(icons::CHEVRON, 20)
-            },
             icons::kind(&tool.kind, &tip, click),
-            json!({"type": "text", "spans": spans}),
+            text,
             icons::status(&tool.status, &status_name(ctx, &tool.status), click),
         ],
     );

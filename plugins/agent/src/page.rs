@@ -92,6 +92,8 @@ const TAIL_LINES: usize = 4;
 /// name of a changed file.
 const TOOL_WIDTH: usize = 44;
 const FILE_WIDTH: usize = 34;
+/// Characters of a command line in the row of a tool call.
+const COMMAND_WIDTH: usize = 42;
 /// How long changes are collected before the page is updated.
 const FLUSH_DELAY: Duration = Duration::from_millis(50);
 /// The categories of session options that get a control.
@@ -427,6 +429,15 @@ fn relative(state: &State, text: &str) -> String {
     }
     shown.push_str(&text[from..]);
     shown
+}
+
+/// The first line of `text`, cut at `width` characters.
+fn cut_line(text: &str, width: usize) -> String {
+    let line = text.lines().next().unwrap_or_default();
+    if line.chars().count() <= width && line.len() == text.len() {
+        return line.to_owned();
+    }
+    line.chars().take(width - 1).collect::<String>() + "…"
 }
 
 /// Keep the file extension and the start of the name visible in a narrow column.

@@ -9,8 +9,6 @@ use crate::agents::{AgentInfo, CUSTOM, FALLBACK_ICON};
 
 /// The size of a small icon in the thread. The extra height centres it on a line of text.
 const SMALL: (u32, u32) = (16, 20);
-/// The width of the disclosure chevron.
-pub const CHEVRON: u32 = 12;
 /// The size of the faded icon in the empty chat and its opacity.
 const BACKGROUND: u32 = 96;
 const FADE: &str = "0.2";
@@ -158,17 +156,6 @@ pub fn spacer(width: u32, height: u32) -> Value {
         "height": height,
         "alt": "",
     })
-}
-
-/// The disclosure chevron of a tool call: pointing down when its details are open.
-pub fn chevron(open: bool, tip: &str, click: Option<&str>) -> Value {
-    let body = if open {
-        r#"<path d="M4 6.5l4 4 4-4"/>"#
-    } else {
-        r#"<path d="M6 4l4 4-4 4"/>"#
-    };
-    let source = wrap(&calm(body)).replace("0 -2 16 20", "2 -2 12 20");
-    icon(source, CHEVRON, tip, click)
 }
 
 /// A fixed-width indicator with the full connection status on hover.

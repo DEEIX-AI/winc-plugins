@@ -71,8 +71,8 @@ agents.
 
 A link to a file of the folder in a message opens the file, at its line when the link names one.
 
-Each tool call is one row with its icon, title, line counts and status. Rows that have details show
-a right or down arrow first. Choose the row to open or close them. The details show what the row
+Each tool call is one row with its icon, title, line counts and status. A command is shown in
+coloured monospaced text, and its output in muted monospaced text. Choose a row to show or hide its details. The details show what the row
 does not say: a title that was cut, the full command, the last 4 lines of the output, with **…** above them when
 the output is longer, and a **Diff** button, with the path and the line counts of
 each file when there are several. They say how many more diffs are not shown when there are more
