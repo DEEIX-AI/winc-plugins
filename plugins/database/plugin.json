@@ -11,7 +11,7 @@
   "permissions": [
     { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-database" },
     { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-database.exe" },
-    "file"
+    { "kind": "file", "scope": "all" }
   ],
   "main": {
     "command": {
@@ -26,11 +26,12 @@
       {
         "id": "database",
         "title": "%page.database%",
-        "opens": ["*.db", "*.sqlite", "*.sqlite3"]
+        "opens": ["*.db", "*.db3", "*.sqlite", "*.sqlite3", "*.s3db", "*.sl3"]
       },
       {
         "id": "server",
-        "title": "%page.server%"
+        "title": "%page.server%",
+        "icon": "winc:database"
       }
     ],
     "fileIcons": [
@@ -55,6 +56,13 @@
         "title": "%page.server%",
         "icon": "winc:database",
         "when": { "extensions": ["sql"] }
+      },
+      {
+        "command": "page:winc.database.server",
+        "where": "toolbar",
+        "title": "%page.server%",
+        "icon": "winc:database",
+        "when": { "fileNames": [".env", ".env.local"] }
       }
     ]
   }

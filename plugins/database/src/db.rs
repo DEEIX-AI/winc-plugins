@@ -32,11 +32,21 @@ pub struct Column {
 }
 
 impl Column {
-    /// Whether the column holds text or has no declared type, the columns a filter searches.
-    pub fn textual(&self) -> bool {
-        let kind = self.kind.to_ascii_uppercase();
-        !kind.contains("INT")
-            && (kind.trim().is_empty() || ["CHAR", "CLOB", "TEXT"].iter().any(|t| kind.contains(t)))
+    /// Whether the type holds bytes or shapes, which a filter does not search.
+    pub fn binary(&self) -> bool {
+        let kind = self.kind.to_ascii_lowercase();
+        // The values of an enum follow its name in parentheses.
+        let kind = kind.split('(').next().unwrap_or_default();
+        let parts = [
+            "blob",
+            "binary",
+            "bytea",
+            "geom",
+            "geography",
+            "linestring",
+            "polygon",
+        ];
+        ["point", "multipoint", "vector"].contains(&kind) || parts.iter().any(|t| kind.contains(t))
     }
 }
 
@@ -65,8 +75,10 @@ pub struct Query<'a> {
     pub searched: &'a [&'a Column],
     /// Text searched for as a substring. Empty means no filter.
     pub filter: &'a str,
-    /// Column name and whether the order is descending.
-    pub sort: Option<(&'a str, bool)>,
+    /// The column that orders the rows and whether the order is descending.
+    pub sort: Option<(&'a Column, bool)>,
+    /// The columns of the primary key, which order rows with equal values.
+    pub keys: &'a [&'a Column],
 }
 
 impl Query<'_> {
@@ -100,6 +112,16 @@ pub trait Database: Send {
     /// running it when it does not read data.
     fn run(&mut self, sql: &str, limit: usize) -> Result<Option<Output>>;
     fn stop(&self) -> Stop;
+    /// `object` as it is written in a statement.
+    fn name(&self, object: &Object) -> String;
+    /// Whether the connection still works.
+    fn alive(&mut self) -> bool {
+        true
+    }
+    /// The databases of a server that shows the tables of only one of them.
+    fn databases(&mut self) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
 }
 
 /// How a kind of database writes the parts of a query.
@@ -110,6 +132,16 @@ pub struct Dialect {
     pub value: fn(&Column, &str) -> String,
     /// The condition that the quoted column matches the bound pattern.
     pub matches: fn(&str) -> String,
+    /// The order by the quoted column, descending if the last argument is set.
+    pub order: fn(&Column, &str, bool) -> String,
+    /// The order of rows without a key that have equal values, from the returned values of all
+    /// columns. `None` where such rows keep their order.
+    pub ties: fn(&[String]) -> Option<String>,
+}
+
+/// The order of most columns in every kind of database.
+pub fn order(_: &Column, name: &str, descending: bool) -> String {
+    format!("{name} {}", if descending { "DESC" } else { "ASC" })
 }
 
 impl Dialect {
@@ -127,12 +159,17 @@ impl Dialect {
         }
     }
 
+    /// The name of `column` that does not also mean a column of the result.
+    fn column(&self, column: &Column) -> String {
+        format!("t.{}", self.name(&column.name))
+    }
+
     /// The SQL after `FROM` without order and limit.
     fn source(&self, query: &Query) -> String {
-        let mut sql = self.object(query.object);
+        let mut sql = self.object(query.object) + " AS t";
         if query.pattern().is_some() {
             let terms: Vec<String> = (query.searched.iter())
-                .map(|c| (self.matches)(&self.name(&c.name)))
+                .map(|c| (self.matches)(&self.column(c)))
                 .collect();
             sql.push_str(&format!(" WHERE {}", terms.join(" OR ")));
         }
@@ -141,12 +178,25 @@ impl Dialect {
 
     pub fn rows(&self, query: &Query, offset: u64, limit: u64) -> String {
         let columns: Vec<String> = (query.columns.iter())
-            .map(|c| (self.value)(c, &self.name(&c.name)))
+            .map(|c| (self.value)(c, &self.column(c)))
             .collect();
-        let mut sql = format!("SELECT {} FROM {}", columns.join(", "), self.source(query));
+        // The columns of a broken view are unknown. Selecting all of them returns the reason.
+        let list = if columns.is_empty() {
+            "*".to_owned()
+        } else {
+            columns.join(", ")
+        };
+        let mut sql = format!("SELECT {list} FROM {}", self.source(query));
         if let Some((column, descending)) = query.sort {
-            let order = if descending { "DESC" } else { "ASC" };
-            sql.push_str(&format!(" ORDER BY {} {order}", self.name(column)));
+            let keys = query.keys.iter().filter(|c| c.name != column.name);
+            let mut terms: Vec<String> = std::iter::once(&column)
+                .chain(keys)
+                .map(|c| (self.order)(c, &self.column(c), descending))
+                .collect();
+            if query.keys.is_empty() {
+                terms.extend((self.ties)(&columns));
+            }
+            sql.push_str(&format!(" ORDER BY {}", terms.join(", ")));
         }
         let max = i64::MAX as u64;
         sql.push_str(&format!(

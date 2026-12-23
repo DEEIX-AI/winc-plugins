@@ -8,9 +8,13 @@ use rusqlite::{Connection, MAIN_DB, OpenFlags, params_from_iter};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
+use std::time::Duration;
 
 /// The first 16 bytes of every SQLite 3 database file.
 const HEADER: &[u8; 16] = b"SQLite format 3\0";
+/// How long a statement waits for a program that has locked the file.
+const LOCK_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// Why a database could not be opened.
 #[derive(Debug)]
 pub enum OpenError {
@@ -52,12 +56,19 @@ fn immutable_uri(path: &Path) -> String {
     uri
 }
 
+/// Whether the file starting with `head` is in WAL mode.
+pub fn wal(head: &[u8]) -> bool {
+    head.get(18..20).is_some_and(|modes| modes.contains(&2))
+}
+
 impl Db {
-    /// Opens the file at `path` read-only.
+    /// Opens the file at `path` read-only. An empty file is a database without tables.
     pub fn open(path: &Path) -> std::result::Result<Self, OpenError> {
         let mut head = [0; 20];
         let mut file = File::open(path).map_err(OpenError::Io)?;
-        if file.read_exact(&mut head).is_err() || !head.starts_with(HEADER) {
+        if file.metadata().map_err(OpenError::Io)?.len() > 0
+            && (file.read_exact(&mut head).is_err() || !head.starts_with(HEADER))
+        {
             return Err(OpenError::NotSqlite);
         }
         drop(file);
@@ -65,13 +76,13 @@ impl Db {
         let sibling = |suffix: &str| {
             let mut name = path.as_os_str().to_owned();
             name.push(suffix);
-            Path::new(&name).exists()
+            std::fs::metadata(Path::new(&name)).map(|m| m.len()).ok()
         };
         // A read-only connection to a database in WAL mode creates the -wal and -shm files
-        // when they are missing and leaves them behind. Without both, no program has the
-        // database open, and reading the main file without locks sees all of it.
-        let wal = head[18] == 2 || head[19] == 2;
-        let conn = if wal && !(sibling("-wal") && sibling("-shm")) {
+        // when they are missing and leaves them behind. Without a -wal file that holds changes
+        // or belongs to a running program, the main file is complete and is read without locks.
+        let live = sibling("-wal").is_some_and(|len| len > 0 || sibling("-shm").is_some());
+        let conn = if wal(&head) && !live {
             Connection::open_with_flags(immutable_uri(path), flags | OpenFlags::SQLITE_OPEN_URI)?
         } else {
             Connection::open_with_flags(path, flags)?
@@ -85,7 +96,7 @@ impl Db {
             return Err(OpenError::NotSqlite);
         }
         // An in-memory database cannot use a write-ahead log. Bytes 18 and 19 select the
-        // rollback journal, and the copy holds only the main file, so nothing is lost.
+        // rollback journal.
         if bytes.len() > 19 {
             bytes[18] = 1;
             bytes[19] = 1;
@@ -99,10 +110,17 @@ impl Db {
     /// Forbids writes on `conn` and reads the schema once, so a damaged or encrypted file
     /// fails here.
     fn guard(conn: Connection) -> std::result::Result<Self, OpenError> {
+        conn.busy_timeout(LOCK_TIMEOUT)?;
+        replace_collations(&conn)?;
         conn.execute_batch("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF;")?;
         conn.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
         Ok(Self { conn })
     }
+}
+
+/// Lets a collation defined by the program that owns the database compare bytes.
+fn replace_collations(conn: &Connection) -> rusqlite::Result<()> {
+    conn.collation_needed(|conn, name| conn.create_collation(name, |a, b| a.cmp(b)))
 }
 
 /// Reads the rows of `sql` with `params` through `read`.
@@ -120,7 +138,10 @@ fn read<T>(
 }
 
 fn failure(error: rusqlite::Error) -> String {
-    error.to_string()
+    match error {
+        rusqlite::Error::SqlInputError { msg, .. } => msg,
+        error => error.to_string(),
+    }
 }
 
 fn cells(row: &rusqlite::Row, count: usize) -> rusqlite::Result<Vec<Cell>> {
@@ -135,9 +156,11 @@ fn first<T>(mut list: Vec<T>, max: usize) -> (Vec<T>, usize) {
 }
 
 impl Database for Db {
+    /// The internal tables of SQLite and of virtual tables are left out.
     fn objects(&mut self, max: usize) -> Result<(Vec<Object>, usize)> {
-        let sql = "SELECT name, type = 'view' FROM sqlite_schema \
-                   WHERE type IN ('table', 'view') ORDER BY name";
+        let sql = "SELECT name, type = 'view' FROM pragma_table_list \
+                   WHERE schema = 'main' AND type <> 'shadow' \
+                   AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name";
         let list = read(&self.conn, sql, [], |row| {
             Ok(Object {
                 schema: String::new(),
@@ -176,7 +199,8 @@ impl Database for Db {
         for index in &mut list {
             let sql = "SELECT name FROM pragma_index_info(?1) ORDER BY seqno";
             index.columns = read(&self.conn, sql, [&index.name], |row| {
-                Ok(row.get::<_, Option<String>>(0)?.unwrap_or_default())
+                let name: Option<String> = row.get(0)?;
+                Ok(name.unwrap_or_else(|| "(expression)".to_owned()))
             })?;
         }
         Ok((list, total))
@@ -218,12 +242,25 @@ impl Database for Db {
                 .collect::<rusqlite::Result<_>>()?;
             Ok(Some(Output { columns, rows }))
         };
-        run().map_err(failure)
+        // With a replaced collation, a search in an index can miss rows.
+        let sql = "SELECT name FROM pragma_collation_list \
+                   WHERE name NOT IN ('BINARY', 'NOCASE', 'RTRIM')";
+        for name in read(&self.conn, sql, [], |row| row.get::<_, String>(0))? {
+            self.conn.remove_collation(name.as_str()).map_err(failure)?;
+        }
+        (self.conn.collation_needed(|_, _| Ok(()))).map_err(failure)?;
+        let output = run().map_err(failure);
+        replace_collations(&self.conn).map_err(failure)?;
+        output
     }
 
     fn stop(&self) -> Stop {
         let handle = self.conn.get_interrupt_handle();
         std::sync::Arc::new(move || handle.interrupt())
+    }
+
+    fn name(&self, object: &Object) -> String {
+        DIALECT.object(object)
     }
 }
 
@@ -231,6 +268,8 @@ const DIALECT: Dialect = Dialect {
     quote: '"',
     value: |_, name| name.to_owned(),
     matches: |name| format!("{name} LIKE ?1 ESCAPE '!'"),
+    order: db::order,
+    ties: |_| None,
 };
 
 fn cell(value: ValueRef) -> Cell {
@@ -269,6 +308,7 @@ mod tests {
             searched: &[&columns[0]],
             filter: "a",
             sort: None,
+            keys: &[],
         };
         assert_eq!(db.count(&query).unwrap(), 1);
         assert!(db.conn.execute("INSERT INTO t VALUES ('b')", []).is_err());

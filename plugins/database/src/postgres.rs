@@ -6,15 +6,14 @@ use crate::db::{
 use crate::server::{Server, TIMEOUT, Tls};
 use crate::tls;
 use postgres::config::SslMode;
-use postgres::types::ToSql;
+use postgres::types::{ToSql, Type};
 use postgres::{Client, Config, Row, SimpleQueryMessage};
 use tokio_postgres_rustls::MakeRustlsConnect;
 
 /// The parameters of a URL passed on to the driver.
-const PARAMS: [&str; 5] = [
+const PARAMS: [&str; 4] = [
     "application_name",
     "channel_binding",
-    "host",
     "options",
     "target_session_attrs",
 ];
@@ -27,7 +26,11 @@ pub struct Db {
 fn failure(error: postgres::Error) -> String {
     match error.as_db_error() {
         Some(e) => e.message().to_owned(),
-        None => db::causes(&error),
+        None => {
+            let text = db::causes(&error);
+            let cause = text.strip_prefix("error connecting to server: ");
+            cause.unwrap_or(&text).to_owned()
+        }
     }
 }
 
@@ -42,16 +45,27 @@ impl Db {
                 Tls::Require | Tls::Verify => SslMode::Require,
             });
         let tls = MakeRustlsConnect::new(tls::config(server.tls()? == Tls::Verify));
-        let mut client = config.connect(tls.clone()).map_err(failure)?;
-        // Without synchronized scans, pages of a table without an order do not overlap.
-        client
-            .batch_execute("SET default_transaction_read_only = on; SET synchronize_seqscans = off")
-            .map_err(failure)?;
+        let client = config.connect(tls.clone()).map_err(failure)?;
         Ok(Self { client, tls })
     }
 
-    fn query(&mut self, sql: &str, params: &[&(dyn ToSql + Sync)]) -> Result<Vec<Row>> {
-        self.client.query(sql, params).map_err(failure)
+    /// Runs `sql` in a read-only transaction. A setting of the session would reach other
+    /// programs through a connection pooler.
+    fn query(&mut self, sql: &str, params: &[&str]) -> Result<Vec<Row>> {
+        self.query_with("", sql, params)
+    }
+
+    /// Runs `sql` like [`Self::query`] after the statements in `settings`.
+    fn query_with(&mut self, settings: &str, sql: &str, params: &[&str]) -> Result<Vec<Row>> {
+        self.client
+            .batch_execute(&format!("BEGIN READ ONLY; {settings}"))
+            .map_err(failure)?;
+        let params: Vec<(&(dyn ToSql + Sync), Type)> =
+            params.iter().map(|p| (p as _, Type::TEXT)).collect();
+        let rows = self.client.query_typed(sql, &params).map_err(failure);
+        let ended = self.client.batch_execute("ROLLBACK").map_err(failure);
+        let rows = rows?;
+        ended.map(|()| rows)
     }
 }
 
@@ -64,21 +78,45 @@ const DIALECT: Dialect = Dialect {
             format!("left({name}::text, {})", MAX_CELL + 1)
         }
     },
-    matches: |name| format!("{name}::text ILIKE $1 ESCAPE '!'"),
+    matches: |name| format!("{name}::text COLLATE \"default\" ILIKE $1 ESCAPE '!'"),
+    order: |column, name, descending| {
+        let unordered = [
+            "json", "xml", "point", "line", "lseg", "box", "path", "polygon", "circle",
+        ];
+        let cast = if unordered.contains(&column.kind.trim_end_matches("[]")) {
+            "::text"
+        } else {
+            ""
+        };
+        // NULL counts as the largest value, so a descending order would start with it.
+        let last = if descending && !column.not_null {
+            " NULLS LAST"
+        } else {
+            ""
+        };
+        db::order(column, &format!("{name}{cast}"), descending) + last
+    },
+    ties: |columns| (!columns.is_empty()).then(|| columns.join(", ")),
 };
+
+/// Settings that keep the pages of rows without an order from overlapping.
+const STEADY: &str =
+    "SET LOCAL synchronize_seqscans = off; SET LOCAL max_parallel_workers_per_gather = 0";
 
 /// The object with schema `$1` and name `$2` as `c`.
 const CLASS: &str = "pg_catalog.pg_class c \
     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace AND n.nspname = $1 AND c.relname = $2";
 
 impl Database for Db {
+    /// The current schema comes first. Partitions are left out, their table has all rows.
     fn objects(&mut self, max: usize) -> Result<(Vec<Object>, usize)> {
         let sql = format!(
             "SELECT n.nspname::text, c.relname::text, c.relkind IN ('v', 'm'), count(*) OVER () \
              FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-             WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') \
+             WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND NOT c.relispartition \
              AND n.nspname <> 'information_schema' AND n.nspname !~ '^pg_' \
-             ORDER BY n.nspname, c.relname LIMIT {max}"
+             ORDER BY n.nspname IS DISTINCT FROM current_schema(), n.nspname, c.relname \
+             LIMIT {max}"
         );
         let rows = self.query(&sql, &[])?;
         let total = rows.first().map_or(0, |row| row.get::<_, i64>(3) as usize);
@@ -159,7 +197,7 @@ impl Database for Db {
     fn rows(&mut self, query: &Query, offset: u64, limit: u64) -> Result<Vec<Vec<Cell>>> {
         let sql = DIALECT.rows(query, offset, limit);
         let pattern = query.pattern();
-        let params: Vec<&(dyn ToSql + Sync)> = pattern.iter().map(|p| p as _).collect();
+        let params: Vec<&str> = pattern.iter().map(String::as_str).collect();
         let cell = |row: &Row, i: usize| match row.get::<_, Option<&str>>(i) {
             None => Cell::Null,
             Some(size) if query.columns[i].kind == "bytea" => {
@@ -167,7 +205,8 @@ impl Database for Db {
             }
             Some(text) => db::text(text.as_bytes()),
         };
-        let rows = self.query(&sql, &params)?;
+        let settings = if query.sort.is_none() { STEADY } else { "" };
+        let rows = self.query_with(settings, &sql, &params)?;
         Ok(rows
             .iter()
             .map(|row| (0..query.columns.len()).map(|i| cell(row, i)).collect())
@@ -176,7 +215,7 @@ impl Database for Db {
 
     fn count(&mut self, query: &Query) -> Result<u64> {
         let pattern = query.pattern();
-        let params: Vec<&(dyn ToSql + Sync)> = pattern.iter().map(|p| p as _).collect();
+        let params: Vec<&str> = pattern.iter().map(String::as_str).collect();
         let rows = self.query(&DIALECT.count(query), &params)?;
         Ok(rows[0].get::<_, i64>(0) as u64)
     }
@@ -187,9 +226,10 @@ impl Database for Db {
             .start()
             .map_err(failure)?;
         // Only a single statement can be prepared, so `sql` cannot end the transaction and go on.
-        let columns: Vec<String> = (transaction.prepare(sql).map_err(failure)?.columns().iter())
-            .map(|c| c.name().to_owned())
-            .collect();
+        let (columns, kinds): (Vec<String>, Vec<Type>) =
+            (transaction.prepare(sql).map_err(failure)?.columns().iter())
+                .map(|c| (c.name().to_owned(), c.type_().clone()))
+                .unzip();
         if columns.is_empty() {
             return Ok(None);
         }
@@ -217,7 +257,13 @@ impl Database for Db {
             .take(limit)
             .map(|row| {
                 (0..row.len())
-                    .map(|i| row.get(i).map_or(Cell::Null, |t| db::text(t.as_bytes())))
+                    .map(|i| match (row.get(i), &kinds[i]) {
+                        (None, _) => Cell::Null,
+                        (Some(text), &Type::BYTEA) => Cell::Blob(bytes(text)),
+                        (Some("t"), &Type::BOOL) => db::text(b"true"),
+                        (Some("f"), &Type::BOOL) => db::text(b"false"),
+                        (Some(text), _) => db::text(text.as_bytes()),
+                    })
                     .collect()
             })
             .collect();
@@ -230,5 +276,27 @@ impl Database for Db {
         std::sync::Arc::new(move || {
             let _ = token.cancel_query(tls.clone());
         })
+    }
+
+    fn name(&self, object: &Object) -> String {
+        DIALECT.object(object)
+    }
+
+    fn alive(&mut self) -> bool {
+        self.client.is_valid(TIMEOUT).is_ok()
+    }
+
+    fn databases(&mut self) -> Result<Vec<String>> {
+        let sql = "SELECT datname::text FROM pg_catalog.pg_database \
+                   WHERE datallowconn AND NOT datistemplate ORDER BY 1";
+        Ok(self.query(sql, &[])?.iter().map(|r| r.get(0)).collect())
+    }
+}
+
+/// The number of bytes that `text`, a `bytea` value as the server writes it, stands for.
+fn bytes(text: &str) -> usize {
+    match text.strip_prefix("\\x") {
+        Some(hex) => hex.len() / 2,
+        None => text.len(),
     }
 }

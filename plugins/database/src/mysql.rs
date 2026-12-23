@@ -3,16 +3,20 @@
 use crate::db::{
     self, Cell, Column, Database, Dialect, Index, MAX_CELL, Object, Output, Query, Result, Stop,
 };
-use crate::server::{Server, TIMEOUT, Tls};
+use crate::server::{self, Server, TIMEOUT, Tls};
 use mysql::consts::ColumnType;
 use mysql::prelude::{FromRow, Queryable};
 use mysql::{Conn, DriverError, Error, Opts, OptsBuilder, Params, SslOpts, TxOpts, Value};
+use std::sync::mpsc;
+use std::thread;
 
 /// The character set number of binary data.
 const BINARY: u16 = 63;
 
 pub struct Db {
-    conn: Conn,
+    /// `None` after the server did not answer.
+    conn: Option<Conn>,
+    id: u32,
     opts: Opts,
 }
 
@@ -37,7 +41,11 @@ impl Db {
             .with_danger_skip_domain_validation(loose);
         let open = |opts: OptsBuilder| {
             let opts = Opts::from(opts);
-            Conn::new(opts.clone()).map(|conn| Self { conn, opts })
+            Conn::new(opts.clone()).map(|conn| Self {
+                id: conn.connection_id(),
+                conn: Some(conn),
+                opts,
+            })
         };
         if tls == Tls::Off {
             return open(opts).map_err(failure);
@@ -52,30 +60,18 @@ impl Db {
     }
 
     fn query<T: FromRow>(&mut self, sql: &str, params: impl Into<Params>) -> Result<Vec<T>> {
-        self.conn.exec(sql, params).map_err(failure)
+        self.conn()?.exec(sql, params).map_err(failure)
     }
-}
 
-fn blob(kind: &str) -> bool {
-    [
-        "blob",
-        "binary",
-        "geometry",
-        "point",
-        "linestring",
-        "polygon",
-        "vector",
-    ]
-    .iter()
-    .any(|t| kind.contains(t))
-        || kind.starts_with("multi")
-        || kind.starts_with("geom")
+    fn conn(&mut self) -> Result<&mut Conn> {
+        self.conn.as_mut().ok_or_else(|| server::SILENT.to_owned())
+    }
 }
 
 const DIALECT: Dialect = Dialect {
     quote: '`',
     value: |column, name| {
-        if blob(&column.kind) {
+        if column.binary() {
             format!("OCTET_LENGTH({name})")
         } else if column.kind.starts_with("bit") {
             format!("CAST({name} + 0 AS CHAR)")
@@ -83,7 +79,13 @@ const DIALECT: Dialect = Dialect {
             format!("LEFT(CAST({name} AS CHAR), {})", MAX_CELL + 1)
         }
     },
-    matches: |name| format!("{name} LIKE ? ESCAPE '!'"),
+    matches: |name| format!("CONVERT({name} USING utf8mb4) LIKE ? ESCAPE '!'"),
+    order: db::order,
+    // A single short term, because long ones can exceed the memory for sorting.
+    ties: |columns| {
+        let quoted: Vec<String> = columns.iter().map(|c| format!("QUOTE({c})")).collect();
+        (!columns.is_empty()).then(|| format!("SHA2(CONCAT({}), 256)", quoted.join(", ")))
+    },
 };
 
 /// One pattern for each condition of `query`.
@@ -136,7 +138,7 @@ impl Database for Db {
             self.query(sql, (&object.schema, &object.name))?;
         let mut list: Vec<Index> = Vec::new();
         for (name, unique, column) in rows {
-            let column = column.unwrap_or_default();
+            let column = column.unwrap_or_else(|| "(expression)".to_owned());
             match list.last_mut() {
                 Some(index) if index.name == name => index.columns.push(column),
                 _ => list.push(Index {
@@ -163,7 +165,7 @@ impl Database for Db {
         let rows: Vec<mysql::Row> = self.query(&sql, params(query))?;
         let cell = |(value, column): (Value, &&Column)| match value {
             Value::Bytes(bytes) => db::text(&bytes),
-            Value::Int(n) if blob(&column.kind) => Cell::Blob(n as usize),
+            Value::Int(n) if column.binary() => Cell::Blob(n as usize),
             _ => Cell::Null,
         };
         Ok((rows.into_iter())
@@ -191,11 +193,14 @@ impl Database for Db {
             _ => return Ok(None),
         };
         let options = TxOpts::default().set_access_mode(Some(mysql::AccessMode::ReadOnly));
-        self.conn
-            .query_drop(format!("SET SESSION sql_select_limit = {limit}"))
-            .map_err(failure)?;
+        let conn = self.conn()?;
+        // The limit would change the plan that EXPLAIN shows.
+        if described {
+            conn.query_drop(format!("SET SESSION sql_select_limit = {limit}"))
+                .map_err(failure)?;
+        }
         let mut run = || {
-            let mut transaction = self.conn.start_transaction(options)?;
+            let mut transaction = conn.start_transaction(options)?;
             // Only a single statement can be prepared, so `sql` cannot end the transaction and
             // go on.
             let statement = transaction.prep(sql)?;
@@ -207,17 +212,20 @@ impl Database for Db {
                 return Ok(None);
             }
             let mut result = transaction.query_iter(sql)?;
-            let kinds: Vec<(String, bool)> = (result.columns().as_ref().iter())
-                .map(|c| {
-                    (
-                        c.name_str().into_owned(),
-                        c.character_set() == BINARY && raw(c.column_type()),
-                    )
-                })
-                .collect();
+            let (columns, kinds): (Vec<String>, Vec<(bool, ColumnType)>) =
+                (result.columns().as_ref().iter())
+                    .map(|c| {
+                        let raw = c.character_set() == BINARY && raw(c.column_type());
+                        (c.name_str().into_owned(), (raw, c.column_type()))
+                    })
+                    .unzip();
             let mut rows = Vec::new();
             for row in result.by_ref().take(limit) {
-                let cell = |(value, (_, raw)): (Value, &(String, bool))| match value {
+                let cell = |(value, (raw, kind)): (Value, &(bool, ColumnType))| match value {
+                    Value::Bytes(bytes) if *kind == ColumnType::MYSQL_TYPE_BIT => {
+                        let number = bytes.iter().fold(0, |n: u64, b| n << 8 | u64::from(*b));
+                        Cell::Text(number.to_string())
+                    }
                     Value::Bytes(bytes) if *raw => Cell::Blob(bytes.len()),
                     Value::Bytes(bytes) => db::text(&bytes),
                     _ => Cell::Null,
@@ -226,23 +234,39 @@ impl Database for Db {
             }
             drop(result);
             transaction.rollback()?;
-            let columns = kinds.into_iter().map(|(name, _)| name).collect();
             Ok(Some(Output { columns, rows }))
         };
         let output = run().map_err(failure);
-        self.conn
-            .query_drop("SET SESSION sql_select_limit = DEFAULT")
+        conn.query_drop("SET SESSION sql_select_limit = DEFAULT")
             .map_err(failure)?;
         output
     }
 
     fn stop(&self) -> Stop {
-        let (opts, id) = (self.opts.clone(), self.conn.connection_id());
+        let (opts, id) = (self.opts.clone(), self.id);
         std::sync::Arc::new(move || {
             if let Ok(mut conn) = Conn::new(opts.clone()) {
                 let _ = conn.query_drop(format!("KILL QUERY {id}"));
             }
         })
+    }
+
+    fn name(&self, object: &Object) -> String {
+        DIALECT.object(object)
+    }
+
+    fn alive(&mut self) -> bool {
+        let (reply, answer) = mpsc::channel();
+        if let Some(mut conn) = self.conn.take() {
+            // The ping itself has no time limit.
+            thread::spawn(move || {
+                if conn.ping().is_ok() {
+                    let _ = reply.send(conn);
+                }
+            });
+        }
+        self.conn = answer.recv_timeout(TIMEOUT).ok();
+        self.conn.is_some()
     }
 }
 
@@ -282,6 +306,5 @@ fn raw(kind: ColumnType) -> bool {
             | ColumnType::MYSQL_TYPE_STRING
             | ColumnType::MYSQL_TYPE_VARCHAR
             | ColumnType::MYSQL_TYPE_GEOMETRY
-            | ColumnType::MYSQL_TYPE_BIT
     )
 }
