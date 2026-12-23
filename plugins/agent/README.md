@@ -297,7 +297,8 @@ Shell edits such as `sed -i` stay untracked when the agent reports no diff.
   text safely, or a created file differs in the saved or unsaved text, the plugin leaves the file
   in place and tells you. When you or a formatter change a file between two writes of the agent
   through Winc, the earlier write counts as kept, so **Reject** goes back to the text before the
-  last write.
+  last write. When several chats changed a file, **Reject** undoes only the edits that the agent of
+  this chat reported, and leaves the file in place when it reported none.
 - **Keep all** and **Reject all** sit below the rows of several files and do the same for every
   file in the list. **Reject all** first asks, in the list, whether to reject the changes to that
   many files. Rejecting never restores a file over later edits: when the text of a file that

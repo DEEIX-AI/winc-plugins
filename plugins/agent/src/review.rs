@@ -164,6 +164,13 @@ impl Report {
         })
     }
 
+    /// Puts the edits of `first` before these.
+    fn follow(&mut self, first: Self) {
+        self.before = first.before;
+        self.original = first.original;
+        self.edits.splice(0..0, first.edits);
+    }
+
     /// The old and the new texts of the edits, each joined by line breaks.
     fn reported(&self) -> (String, String) {
         let olds: Vec<&str> = self.edits.iter().filter_map(|e| e.old.as_deref()).collect();
@@ -407,20 +414,32 @@ impl State {
     }
 }
 
-/// Takes over the reported changes of a chat that was closed. A file that this chat lists itself
-/// keeps its own entry.
+/// Takes over the reported changes of a chat that was closed. In a file that this chat lists
+/// itself the edits go before its own, unless the text that Winc kept is older than all of them.
 pub fn adopt(ctx: &Ctx, changes: Vec<Change>) {
     {
         let mut state = ctx.lock();
         for mut change in changes {
-            let known = state.changes.iter().any(|known| known.path == change.path);
-            if change.report.is_some() && !known {
+            let Some(report) = change.report.take() else {
+                continue;
+            };
+            let covered = {
+                let chats = ctx.chats();
+                chats.wrote_last(&change.path, state.chat) && !chats.is_shared(&change.path)
+            };
+            if let Some(known) = state.changes.iter_mut().find(|c| c.path == change.path) {
+                if let Some(own) = known.report.as_mut().filter(|_| !covered) {
+                    own.follow(report);
+                }
+            } else {
                 state.next_id += 1;
                 change.id = state.next_id;
+                change.report = Some(report);
                 state.changes.push(change);
             }
         }
     }
+    page::touch(ctx, &[Dirty::Review]);
     refresh(ctx);
 }
 
@@ -546,10 +565,16 @@ fn reload(ctx: &Ctx) {
         if state.review_seq != seq {
             return;
         }
-        // A file is reviewed in the chat that wrote it last.
+        // A file is reviewed in the chat that wrote it last. The edits that a chat reports tell
+        // its own changes apart when several chats wrote the file.
         let mut list = list;
         let chats = ctx.chats();
-        list.retain(|change| !chats.is_of_other(&change.path, state.chat));
+        list.retain(|change| {
+            let own = state.changes.iter().find(|c| c.path == change.path);
+            let reported = own.is_some_and(|c| c.report.is_some());
+            !chats.is_of_other(&change.path, state.chat)
+                && !(reported && chats.is_shared(&change.path))
+        });
         drop(chats);
         state.set_changes(list);
         let rows = if state.changes_open { MAX_COUNTED } else { 1 };
@@ -838,9 +863,15 @@ fn apply(ctx: &Ctx, change: &Change, reject: bool) -> Result<(), Failure> {
     let path = &change.path;
     let paths = Some(std::slice::from_ref(path));
     let gone = change.created() && missing(&place, path);
+    let (last, shared) = {
+        let id = ctx.lock().chat;
+        let chats = ctx.chats();
+        (chats.wrote_last(path, id), chats.is_shared(path))
+    };
     if !reject || gone {
-        if change.winc_created.is_some() {
+        if change.winc_created.is_some() || last {
             winc::keep_changes(&ctx.host, &cancel, paths)?;
+            ctx.chats().settled(path);
         }
         return Ok(());
     }
@@ -849,6 +880,10 @@ fn apply(ctx: &Ctx, change: &Change, reject: bool) -> Result<(), Failure> {
         .as_ref()
         .filter(|_| change.winc_created.is_none())
     else {
+        // The text that Winc kept is older than the edits of another chat.
+        if shared {
+            return Err(refused(ctx, change));
+        }
         // Winc restores no deleted file, so its text goes back to the disk first.
         if missing(&place, path)
             && let Some(old) = winc::baseline(&ctx.host, &cancel, &place, path)?
@@ -874,6 +909,8 @@ fn apply(ctx: &Ctx, change: &Change, reject: bool) -> Result<(), Failure> {
 }
 
 fn settle(ctx: &Ctx, id: Option<u64>, reject: bool) {
+    // Another chat may have written a file since the rows were drawn.
+    reload(ctx);
     let _guard = REVIEW.lock().unwrap_or_else(PoisonError::into_inner);
     let changes: Vec<_> = ctx
         .lock()

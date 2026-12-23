@@ -42,8 +42,9 @@ pub struct Chats {
     last_id: u64,
     /// Whether the page is open.
     pub opened: bool,
-    /// The chat that last wrote each file through Winc.
-    writers: HashMap<String, u64>,
+    /// The chats that wrote each file through Winc since its changes were kept or rejected, the
+    /// last writer last.
+    writers: HashMap<String, Vec<u64>>,
     /// The text of the item in the status bar.
     status: Option<String>,
 }
@@ -84,14 +85,47 @@ impl Chats {
     }
 
     pub fn wrote(&mut self, path: &str, id: u64) {
-        self.writers.insert(path.to_owned(), id);
+        let writers = self.writers.entry(path.to_owned()).or_default();
+        writers.retain(|writer| *writer != id);
+        writers.push(id);
+    }
+
+    fn last_writer(&self, path: &str) -> Option<u64> {
+        self.writers.get(path)?.last().copied()
     }
 
     /// Whether another chat that is open wrote the file last.
     pub fn is_of_other(&self, path: &str, id: u64) -> bool {
-        self.writers
-            .get(path)
-            .is_some_and(|writer| *writer != id && self.position(*writer).is_some())
+        self.last_writer(path)
+            .is_some_and(|writer| writer != id && self.position(writer).is_some())
+    }
+
+    /// Whether the chat wrote the file last.
+    pub fn wrote_last(&self, path: &str, id: u64) -> bool {
+        self.last_writer(path) == Some(id)
+    }
+
+    /// Whether the text that Winc kept of the file is older than the edits of several chats.
+    pub fn is_shared(&self, path: &str) -> bool {
+        self.writers.get(path).is_some_and(|ids| ids.len() > 1)
+    }
+
+    /// Forgets who wrote the file once Winc has dropped the text it kept of it.
+    pub fn settled(&mut self, path: &str) {
+        self.writers.remove(path);
+    }
+
+    /// Makes the chat `to` the writer of the files that the chat `from` wrote.
+    fn hand_over(&mut self, from: u64, to: u64) {
+        for ids in self.writers.values_mut() {
+            if let Some(at) = ids.iter().position(|id| *id == from) {
+                if ids.contains(&to) {
+                    ids.remove(at);
+                } else {
+                    ids[at] = to;
+                }
+            }
+        }
     }
 }
 
@@ -288,6 +322,8 @@ pub fn close(ctx: &Ctx) {
         if chats.active > at || chats.active == chats.list.len() {
             chats.active -= 1;
         }
+        let next = chats.list[chats.active].id;
+        chats.hand_over(id, next);
         ctx.with(chats.shown())
     };
     draw(&next);
