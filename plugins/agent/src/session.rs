@@ -790,13 +790,16 @@ struct Turn {
 /// A message that is not sent yet: its text, images and code.
 type Draft = (String, Vec<Attachment>, Vec<ContextItem>);
 
-/// Records the start of a turn with the message `draft`. It is handed back when no session is
-/// open.
+/// Records the start of a turn with the message `draft`. A finished plan leaves the chat. The
+/// message is handed back when no session is open.
 fn begin(state: &mut State, draft: Draft) -> Result<Turn, Draft> {
     let (Some(conn), Some(session)) = (state.connection.clone(), state.session.clone()) else {
         return Err(draft);
     };
     let (text, images, context) = &draft;
+    state.items.retain(|item| {
+        !matches!(item, Item::Plan(entries) if entries.iter().all(|e| e.status == "completed"))
+    });
     state.prompting = true;
     state.turn += 1;
     state.turn_tools = state.tools.len();
@@ -842,7 +845,13 @@ fn begin(state: &mut State, draft: Draft) -> Result<Turn, Draft> {
 fn run_turn(ctx: &Ctx, turn: Turn) {
     page::touch(
         ctx,
-        &[Dirty::Chat, Dirty::Actions, Dirty::Status, Dirty::Commands],
+        &[
+            Dirty::Chat,
+            Dirty::Plan,
+            Dirty::Actions,
+            Dirty::Status,
+            Dirty::Commands,
+        ],
     );
     history::note_turn(ctx);
     start_ticker(ctx);
