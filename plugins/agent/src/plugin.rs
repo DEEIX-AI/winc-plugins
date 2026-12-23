@@ -82,7 +82,14 @@ impl Handler for Agent {
                 state.memory = memory;
             }
             "winc/settingsChanged" => {
-                ctx.lock().settings = Settings::read(&params["settings"]);
+                let settings = Settings::read(&params["settings"]);
+                let mut state = ctx.lock();
+                let changed = state.settings != settings;
+                state.settings = settings;
+                // The agent reads its key when it starts.
+                if changed && matches!(state.phase, Phase::NeedAuth | Phase::Failed(_)) {
+                    run(&ctx, session::restart);
+                }
             }
             "winc/workspaceChanged" => {
                 let (moved, connected) = {
