@@ -13,6 +13,7 @@ use regex::{Regex, RegexBuilder};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::ops::Range;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -26,8 +27,10 @@ const FILE_TIMEOUT: Duration = Duration::from_secs(60);
 const STACK: usize = 64 << 20;
 /// Rows on the page.
 const MAX_ROWS: usize = 1000;
-/// Children of a container, or search results, shown at a time.
+/// Children of a container, or search results, added at a time.
 const STEP: usize = 100;
+/// Children of one container shown together.
+const MAX_SHOWN: usize = 300;
 /// Rows a document may take when it opens.
 const OPEN_ROWS: usize = 60;
 /// Characters of a value in a row.
@@ -255,6 +258,8 @@ enum Row {
     Value(Path),
     /// Shows more children of the container, or more results.
     More(Path),
+    /// Shows the children of the container before the first one shown.
+    Before(Path),
 }
 
 struct View {
@@ -262,8 +267,8 @@ struct View {
     docs: Docs,
     document: u64,
     data: Data,
-    /// The open containers by path, with how many children they show.
-    open: HashMap<String, usize>,
+    /// The open containers by path, with the children they show.
+    open: HashMap<String, Range<usize>>,
     query: String,
     hits: Hits,
     /// How many search results are shown.
@@ -283,6 +288,12 @@ struct View {
     problem: Option<(String, bool)>,
     /// What the last action has to say, in the same form. Hides `problem`.
     note: Option<(String, bool)>,
+}
+
+/// The children that `shown` stands for in a container with `len` children.
+fn window(shown: &Range<usize>, len: usize) -> Range<usize> {
+    let end = shown.end.min(len);
+    shown.start.min(end.saturating_sub(STEP))..end
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -589,7 +600,7 @@ impl View {
             }
             let mut next = Vec::new();
             for (path, node) in level {
-                self.open.insert(show(&path), STEP);
+                self.open.insert(show(&path), 0..STEP);
                 for (seg, child) in node.children().take(STEP) {
                     if child.len() > 0 {
                         next.push(([path.as_slice(), &[seg]].concat(), child));
@@ -631,7 +642,7 @@ impl View {
         if node.is_some_and(|node| node.len() > 0) {
             let key = show(path);
             if self.open.remove(&key).is_none() {
-                self.open.insert(key, STEP);
+                self.open.insert(key, 0..STEP);
             }
         }
     }
@@ -641,7 +652,35 @@ impl View {
         self.clear();
         self.uncover();
         self.draw();
+        if self.current().is_none() {
+            self.open.clear();
+            self.uncover();
+            self.draw();
+        }
         self.scroll();
+    }
+
+    /// Shows more results, or more children of the container at `path`, the ones before the
+    /// first shown when `before`. Returns the nearest of the new values.
+    fn extend(&mut self, path: &[Seg], before: bool) -> Option<Path> {
+        if self.searching() {
+            self.shown += STEP;
+            return self.hits.paths.get(self.shown - STEP).cloned();
+        }
+        let node = self.data.root.as_ref()?.at_path(path)?;
+        let shown = self.open.entry(show(path)).or_insert(0..STEP);
+        let Range { start, end } = window(shown, node.len());
+        let nearest = if before {
+            let first = start.saturating_sub(STEP);
+            *shown = first..end.min(first + MAX_SHOWN);
+            start.checked_sub(1)?
+        } else {
+            let last = end + STEP;
+            *shown = start.max(last.saturating_sub(MAX_SHOWN))..last;
+            end
+        };
+        let (seg, _) = node.child(nearest)?;
+        Some([path, &[seg]].concat())
     }
 
     /// Opens the containers around the selected value as far as its row needs.
@@ -653,8 +692,12 @@ impl View {
             let (above, rest) = path.split_at(depth);
             let node = root.at_path(above);
             let index = node.and_then(|n| n.children().position(|(seg, _)| seg == rest[0]));
-            let shown = self.open.entry(show(above)).or_insert(STEP);
-            *shown = (*shown).max((index.unwrap_or(0) / STEP + 1) * STEP);
+            let index = index.unwrap_or(0);
+            let shown = self.open.entry(show(above)).or_insert(0..STEP);
+            if !window(shown, node.map_or(0, Node::len)).contains(&index) {
+                let end = (index / STEP + 1) * STEP;
+                *shown = end.saturating_sub(MAX_SHOWN)..end;
+            }
         }
     }
 
@@ -670,18 +713,25 @@ impl View {
 
     /// The row of the selected value.
     fn current(&self) -> Option<usize> {
-        let selected = self.selected.as_ref()?;
-        let same = |row: &Row| matches!(row, Row::Value(path) if path == selected);
+        self.row_of(self.selected.as_ref()?)
+    }
+
+    fn row_of(&self, path: &[Seg]) -> Option<usize> {
+        let same = |row: &Row| matches!(row, Row::Value(other) if other == path);
         self.rows.iter().position(same)
     }
 
     /// Scrolls to the row of the selected value.
     fn scroll(&self) {
         if let Some(i) = self.current() {
-            let (page, tab) = (&self.link.page, self.link.tab);
-            let row = json!({"page":page,"tab":tab,"id":format!("r{i}")});
-            self.link.host.request_then("winc/reveal", row, |_, _| {});
+            self.scroll_to(i);
         }
+    }
+
+    fn scroll_to(&self, row: usize) {
+        let (page, tab) = (&self.link.page, self.link.tab);
+        let row = json!({"page":page,"tab":tab,"id":format!("r{row}")});
+        self.link.host.request_then("winc/reveal", row, |_, _| {});
     }
 
     fn event(&mut self, method: &str, p: &Value) {
@@ -721,7 +771,7 @@ impl View {
             ("winc/click", "reveal") => self.reveal(),
             ("winc/click", "collapse") => {
                 self.open.clear();
-                self.open.insert(show(&[]), STEP);
+                self.open.insert(show(&[]), 0..STEP);
                 self.select(Path::new());
             }
             ("winc/click", _) => self.click(id),
@@ -797,8 +847,15 @@ impl View {
                     }
                     self.select(path);
                 }
-                Some(Row::More(_)) if self.searching() => self.shown += STEP,
-                Some(Row::More(path)) => *self.open.entry(show(path)).or_insert(STEP) += STEP,
+                Some(row @ (Row::More(path) | Row::Before(path))) => {
+                    let before = matches!(row, Row::Before(_));
+                    let path = path.clone();
+                    let next = self.extend(&path, before);
+                    self.draw();
+                    if let Some(row) = next.and_then(|path| self.row_of(&path)) {
+                        self.scroll_to(row);
+                    }
+                }
                 None => {}
             },
             "p" => {
@@ -885,7 +942,7 @@ impl View {
         let selected = self.selected.as_ref().is_some_and(|selected| match &row {
             Row::Value(path) if columns => selected.starts_with(path),
             Row::Value(path) => selected == path,
-            Row::More(_) => false,
+            Row::More(_) | Row::Before(_) => false,
         });
         rows.push(
             json!({"type":"box","id":format!("r{}", self.rows.len()),"click":true,"gap":0,
@@ -899,8 +956,11 @@ impl View {
             return;
         }
         let pad = "\u{a0}".repeat(path.len() * 2);
-        let shown = self.open.get(&show(path)).copied();
-        let arrow = match (node.len(), shown) {
+        let shown = self
+            .open
+            .get(&show(path))
+            .map(|shown| window(shown, node.len()));
+        let arrow = match (node.len(), &shown) {
             (0, _) => "\u{a0}\u{a0}",
             (_, Some(_)) => "▾\u{a0}",
             (_, None) => "▸\u{a0}",
@@ -922,18 +982,30 @@ impl View {
         }
         self.row(Row::Value(path.clone()), spans, rows);
         let Some(shown) = shown else { return };
-        for (seg, child) in node.children().take(shown) {
+        let pad = format!("{pad}\u{a0}\u{a0}\u{a0}\u{a0}");
+        self.rest(Row::Before(path.clone()), shown.start, &pad, rows);
+        for (seg, child) in shown.clone().filter_map(|i| node.child(i)) {
             path.push(seg);
             self.walk(child, path, rows);
             path.pop();
         }
-        if node.len() > shown && self.rows.len() < MAX_ROWS {
-            let left = (node.len() - shown).to_string();
-            let text = self.link.host.messages().format("more", &[("n", &left)]);
-            let spans = vec![
-                json!({"text":format!("{pad}\u{a0}\u{a0}\u{a0}\u{a0}{text}"),"dim":true,"italic":true}),
-            ];
-            self.row(Row::More(path.clone()), spans, rows);
+        if self.rows.len() < MAX_ROWS {
+            let left = node.len() - shown.end;
+            self.rest(Row::More(path.clone()), left, &pad, rows);
+        }
+    }
+
+    /// Adds `row` for the `n` values that are not shown, if there are any.
+    fn rest(&mut self, row: Row, n: usize, pad: &str, rows: &mut Vec<Value>) {
+        if n > 0 {
+            let key = match row {
+                Row::Before(_) => "before",
+                _ => "more",
+            };
+            let messages = self.link.host.messages();
+            let text = messages.format(key, &[("n", &n.to_string())]);
+            let spans = vec![json!({"text":format!("{pad}{text}"),"dim":true,"italic":true})];
+            self.row(row, spans, rows);
         }
     }
 
@@ -948,8 +1020,10 @@ impl View {
         let mut columns = Vec::new();
         for (path, node) in levels.iter().skip(levels.len().saturating_sub(COLUMNS)) {
             let mut column = Vec::new();
-            let shown = self.open.get(&show(path)).copied().unwrap_or(STEP);
-            for (seg, child) in node.children().take(shown.min(MAX_ROWS / COLUMNS)) {
+            let shown = self.open.get(&show(path)).unwrap_or(&(0..STEP));
+            let shown = window(shown, node.len());
+            self.rest(Row::Before(path.to_vec()), shown.start, "", &mut column);
+            for (seg, child) in shown.clone().filter_map(|i| node.child(i)) {
                 let (name, dim) = match &seg {
                     Seg::Key(key) => (clip(key, NARROW - 8), false),
                     Seg::Index(i) => (i.to_string(), true),
@@ -966,12 +1040,8 @@ impl View {
                 }
                 self.row(Row::Value([*path, &[seg]].concat()), spans, &mut column);
             }
-            if node.len() > shown {
-                let left = (node.len() - shown).to_string();
-                let text = self.link.host.messages().format("more", &[("n", &left)]);
-                let spans = vec![json!({"text":text,"dim":true,"italic":true})];
-                self.row(Row::More(path.to_vec()), spans, &mut column);
-            }
+            let left = node.len() - shown.end;
+            self.rest(Row::More(path.to_vec()), left, "", &mut column);
             let title = match path.last() {
                 Some(Seg::Key(key)) => clip(key, NARROW),
                 Some(Seg::Index(i)) => format!("[{i}]"),
@@ -1007,10 +1077,8 @@ impl View {
             self.row(Row::Value(path), spans, rows);
         }
         if self.hits.paths.len() > self.shown {
-            let left = (self.hits.total - self.shown).to_string();
-            let text = host.messages().format("more", &[("n", &left)]);
-            let spans = vec![json!({"text":text,"dim":true,"italic":true})];
-            self.row(Row::More(Path::new()), spans, rows);
+            let left = self.hits.total - self.shown;
+            self.rest(Row::More(Path::new()), left, "", rows);
         }
     }
 

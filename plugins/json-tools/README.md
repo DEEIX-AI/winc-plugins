@@ -53,7 +53,7 @@ Winc itself formats and minifies JSON with the commands **Pretty Print JSON** an
 
 ## Limits
 
-- A list or an object shows its first 100 children, and more on request.
+- A list or an object shows its first 100 children, more on request and up to 300 at a time.
 - Values nested more than 200 levels deep and YAML aliases that repeat over 1,000,000 values are
   refused.
 - Comments are not kept when converting.
