@@ -86,7 +86,7 @@ or folder installation when testing plugin source changes.
 
 ### Documents
 
-These are code plugins and need Winc 0.3.602 or later. Winc downloads each plugin's program for
+These are code plugins and need Winc 0.4.0 or later. Winc downloads each plugin's program for
 your system when it installs the plugin. Running notebook cells also needs a Jupyter kernel, such as
 Python 3 with `ipykernel`. Agent needs `curl` and `tar`, and Node.js for agents that run through
 `npx`.
@@ -158,7 +158,7 @@ Winc 按官方插件列表中的版本安装和检查更新，并提示插件弃
 也可运行 `winc plugin check plugins/python` 检查单个插件。
 使用 `winc plugin pack plugins/python` 可打包单个插件。
 
-文档插件是代码插件，需要 Winc 0.3.602 或更高版本。安装时 Winc 会下载适用于本机的插件程序，运行笔记本单元格还需要 Jupyter 内核，
+文档插件是代码插件，需要 Winc 0.4.0 或更高版本。安装时 Winc 会下载适用于本机的插件程序，运行笔记本单元格还需要 Jupyter 内核，
 例如装有 `ipykernel` 的 Python 3。智能体插件需要 `curl` 和 `tar`，通过 `npx` 运行的智能体还需要 Node.js。
 
 ### 插件

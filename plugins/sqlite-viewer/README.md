@@ -6,7 +6,7 @@ Browse SQLite databases in Winc without changing them. Once approved, the plugin
 `*.db`, `*.sqlite` and `*.sqlite3` files. Use **Open With** to open such a file another way.
 A file that does not start with the SQLite 3 header shows a message instead of a table.
 
-The manifest requires Winc `>=0.3.602`.
+The manifest requires Winc `>=0.4.0`.
 
 ## Requirements
 

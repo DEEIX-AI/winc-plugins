@@ -6,7 +6,7 @@ Open a UTF-8 `.typ` file and choose **Split** to see the typeset pages beside th
 An untitled document set to Typst also works. The preview follows unsaved edits. If a line
 such as `#let title =` is incomplete, Winc can show the error beside the last successful preview.
 
-The manifest requires Winc `>=0.3.602`. You can run the self-test without Winc.
+The manifest requires Winc `>=0.4.0`. You can run the self-test without Winc.
 
 If the preview does not start, check that `.winc-bin/winc-typst` (`winc-typst.exe` on Windows)
 exists in the plugin folder. To build it yourself, follow the

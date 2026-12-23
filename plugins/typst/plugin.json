@@ -6,7 +6,7 @@
   "id": "winc.typst",
   "name": "%plugin.name%",
   "version": "1.0.0",
-  "winc": ">=0.3.602",
+  "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "permissions": [
     { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-typst" },

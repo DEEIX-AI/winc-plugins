@@ -5,7 +5,7 @@ English · [简体中文](README.zh-CN.md)
 Read, search and annotate PDFs in Winc. Once approved, the plugin opens `*.pdf`
 files by default. Use **Open With** to switch to Winc PDF Preview.
 
-The manifest requires Winc `>=0.3.602`. The document view, annotation tools and
+The manifest requires Winc `>=0.4.0`. The document view, annotation tools and
 staged saves are still in development in Winc. Until a build supports document
 view version 1, use the built-in preview.
 
