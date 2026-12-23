@@ -20,7 +20,7 @@ reads the document you preview and writes only the files made with the save menu
 
 - **Tree** shows all values. Click a row to select it and to open or close it. **Collapse All**
   beside the view selector closes everything again.
-- **Columns** shows one level per column, up to three at a time. The path below leads back to the
+- **Columns** shows one level per column, up to two at a time. The path below leads back to the
   levels before them.
 - The panel at the bottom describes the selected value, with its path, type and content. **Show in
   Source** in the toolbar moves the editor to it.

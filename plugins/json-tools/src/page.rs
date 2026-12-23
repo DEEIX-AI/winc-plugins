@@ -54,9 +54,9 @@ const OPEN_TIME: Duration = Duration::from_secs(4);
 /// Bytes of a file sent in one message.
 const CHUNK: usize = 512 << 10;
 /// Columns side by side, and the characters on a line of one.
-const COLUMNS: usize = 3;
+const COLUMNS: usize = 2;
 const NARROW: usize = 40;
-const COLUMN_HEIGHT: usize = 360;
+const COLUMN_HEIGHT: usize = 434;
 /// The height of the details, above which they scroll.
 const INFO_HEIGHT: usize = 300;
 /// Characters of the members shown beside a closed container.
@@ -966,7 +966,7 @@ impl View {
         if let Some(root) = self.data.root.take() {
             if self.searching() {
                 self.results(&root, &mut rows);
-            } else if self.columns {
+            } else if self.columns && root.len() > 0 {
                 self.finder(&root, &mut rows);
             } else {
                 self.walk(&root, &mut Path::new(), &mut rows);
@@ -1103,9 +1103,6 @@ impl View {
                     json!({"text":"  "}),
                 ];
                 spans.extend(cell(child, NARROW.saturating_sub(used).max(4)));
-                if child.len() > 0 {
-                    spans.push(json!({"text":" ›","dim":true}));
-                }
                 self.row(Row::Value([*path, &[seg]].concat()), spans, &mut column);
             }
             let left = node.len() - shown.end;
