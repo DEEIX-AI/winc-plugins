@@ -39,8 +39,10 @@ the items where the field is missing. **Schema** shows a JSON Schema that fits t
 ## Searching
 
 The search field finds keys and values. Text that starts with `$.` or `$[` is a JSONPath, for example
-`$..name` or `$.users[?@.age > 30]`. Up and Down move through the results, Enter shows the selected
-one in the tree and Escape clears the search.
+`$..name` or `$.users[?@.age > 30]`. Up and Down move through the results, Enter shows the
+selected one in its context and Escape clears the search. With an empty search field, Up and Down
+move through the values and Enter opens or closes one. In columns, Enter goes one level in and
+Escape one level back.
 
 ## Converting
 
@@ -48,7 +50,7 @@ The save menu at the end of the toolbar writes the selected object or array or a
 as JSON, YAML, TOML or CSV into a new file beside the source and opens it. It never replaces a file. The page says why a value does not
 fit a format, such as `null` in TOML.
 
-Winc itself formats and minifies JSON with the commands **Pretty Print JSON** and
+Winc itself formats and minifies JSON with the commands **Pretty-Print JSON** and
 **Minify JSON**.
 
 ## Limits

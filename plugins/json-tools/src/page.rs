@@ -957,15 +957,14 @@ impl View {
 
     fn draw(&mut self) {
         let host = self.link.host.clone();
-        let mut note = Vec::new();
-        if let Some((text, error)) = self.note.as_ref().or(self.problem.as_ref()) {
-            note.push(match error {
-                true => json!({"type":"text","tone":"warning","text":text}),
-                false => muted(text.as_str()),
-            });
-        }
         self.rows.clear();
-        let mut rows = Vec::new();
+        let (mut note, mut rows) = (Vec::new(), Vec::new());
+        match self.note.as_ref().or(self.problem.as_ref()) {
+            Some((text, true)) => note.push(json!({"type":"text","tone":"warning","text":text})),
+            Some((text, false)) if self.data.root.is_none() => rows.push(muted(text.as_str())),
+            Some((text, false)) => note.push(muted(text.as_str())),
+            None => {}
+        }
         let mut info = Vec::new();
         let (mut placed, mut whole) = (false, false);
         if let Some(root) = self.data.root.take() {
@@ -992,13 +991,17 @@ impl View {
         source["disabled"] = json!(!(placed && self.saved()));
         self.link.update("source", source);
         let mut collapse = button(&host, "collapse", "winc:layers");
-        collapse["disabled"] = json!(self.columns || self.searching());
+        let flat = self.data.root.as_ref().is_none_or(|root| root.len() == 0);
+        collapse["disabled"] = json!(flat || self.columns || self.searching());
         self.link.update("collapse", collapse);
         self.link.update("save", self.formats(whole));
         let group = |id: &str, gap: u64, children: Vec<Value>| json!({"type":"box","id":id,"gap":gap,"children":children});
         self.link.update("note", group("note", 8, note));
         let mut tree = group("tree", 0, rows);
         tree["grow"] = json!(true);
+        if self.rows.is_empty() {
+            tree["align"] = json!("center");
+        }
         self.link.update("tree", tree);
         let shown = !info.is_empty();
         let mut details = group("info", 10, info);
@@ -1252,7 +1255,7 @@ impl View {
             true => "save.tip",
             false => "unsaved",
         };
-        json!({"type":"select","compact":true,"id":"save","icon":"winc:export",
+        json!({"type":"select","compact":true,"id":"save","icon":"winc:save",
             "tooltip":host.tr(tip),"disabled":!(enabled && self.saved()),
             "options":FORMATS,"value":null})
     }
