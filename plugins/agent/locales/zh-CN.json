@@ -174,7 +174,7 @@
   "context.tooLarge": "所选内容超过 {size} KiB。",
   "context.total": "一条消息的所选内容合计最多 {size} KiB。",
   "context.failed": "无法读取所选内容：{message}",
-  "context.added": "所选内容已添加到智能体对话，打开智能体面板即可发送。",
+  "context.added": "所选内容已添加到智能体对话。",
   "ui.current": "当前",
   "ui.installed": "已安装",
   "ui.needsNode": "需要 Node.js",

@@ -192,10 +192,8 @@ pub fn add_selection(ctx: &Ctx) {
     }
     if added > 0 {
         page::touch(ctx, &[Dirty::Attachments]);
-        // The panel shows the items. Without it, a notice confirms that they were added.
-        if !ctx.lock().opened {
-            winc::notify(&ctx.host, &ctx.tr(CONTEXT_ADDED), false);
-        }
+        // The panel may be collapsed, which Winc does not report.
+        winc::notify(&ctx.host, &ctx.tr(CONTEXT_ADDED), false);
     }
 }
 

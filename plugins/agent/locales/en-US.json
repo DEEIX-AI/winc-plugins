@@ -174,7 +174,7 @@
   "context.tooLarge": "The selection is larger than {size} KiB.",
   "context.total": "The selections of a message can hold up to {size} KiB of text.",
   "context.failed": "Couldn't read the selection: {message}",
-  "context.added": "Added the selection to the Agent chat. Open the Agent panel to send it.",
+  "context.added": "Added the selection to the Agent chat.",
   "ui.current": "Current",
   "ui.installed": "Installed",
   "ui.needsNode": "Needs Node.js",
