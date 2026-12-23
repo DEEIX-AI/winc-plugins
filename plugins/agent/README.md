@@ -237,8 +237,9 @@ the right. Each shows only its current value, with the names of the agent in ful
 over it shows its name and value, such as Mode: Manual. The menus open upwards. A dropdown is
 left out when the agent offers no choice for it. In a narrow panel the line may wrap. When the
 agent refuses a change, the chat says which setting failed. The
-plugin remembers your choices for each agent and applies them in the next session and again when
-you load a past chat.
+plugin remembers the model and the thinking level for each agent and applies them in the next
+session and again when you load a past chat. The mode holds for one chat only, so a mode without
+permission questions never carries over.
 
 ## Permissions and file changes
 

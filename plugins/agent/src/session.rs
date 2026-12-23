@@ -742,9 +742,13 @@ pub fn set_choice(ctx: &Ctx, at: usize, value_at: usize) {
                                 }
                             }
                         }
-                        state
-                            .memory
-                            .update(|memory| memory.remember(&provider_id, &choice.id, &value));
+                        // The mode decides what the agent may do unasked, so it holds for one
+                        // chat only.
+                        if choice.category.as_deref() != Some("mode") {
+                            state
+                                .memory
+                                .update(|memory| memory.remember(&provider_id, &choice.id, &value));
+                        }
                     }
                     Err(error) => {
                         if let Some(known) = state
