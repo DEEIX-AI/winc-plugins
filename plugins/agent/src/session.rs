@@ -1447,12 +1447,16 @@ fn permission(ctx: &Ctx, params: &Value) -> Result<Value, AcpError> {
             Dirty::Tool(at)
         };
         let id = state.tools[at].id.clone();
-        (dirty, id, state.files_to_keep(at))
+        (dirty, id)
     };
-    review::keep_texts(ctx, &id, files);
     page::touch(ctx, &[dirty, Dirty::Status]);
     let outcome = match choice.recv() {
-        Ok(Some(id)) => json!({"outcome": "selected", "optionId": id}),
+        Ok(Some(option)) => {
+            // The user may have saved the files while the request waited.
+            let files = ctx.lock().files_to_keep_again(&id);
+            review::keep_texts(ctx, &id, files);
+            json!({"outcome": "selected", "optionId": option})
+        }
         _ => json!({"outcome": "cancelled"}),
     };
     Ok(json!({"outcome": outcome}))

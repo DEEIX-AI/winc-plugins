@@ -53,6 +53,8 @@ const MAX_COUNTED: usize = 50;
 struct Edit {
     old: Option<Arc<str>>,
     new: Arc<str>,
+    /// Whether the texts are surely the whole file, as those of a write of the plugin are.
+    whole: bool,
 }
 
 #[derive(Clone)]
@@ -125,7 +127,10 @@ impl Report {
             Some(Before::Text(text)) => Some(text.to_string()),
             _ => None,
         };
-        if self.replay(current).as_deref() == Some(current) {
+        // An empty text holds nothing to undo the edits in, and nothing that could be lost.
+        if self.replay(current).as_deref() == Some(current)
+            || (current.is_empty() && kept.is_some())
+        {
             return Some(kept);
         }
         let existed = matches!(self.before, Some(Before::Text(_) | Before::Unknown));
@@ -144,8 +149,15 @@ impl Report {
         (!unclear || (kept.is_some() && text == kept)).then_some(text)
     }
 
-    /// The lines added and removed by all edits together.
+    /// The lines added and removed by all edits together. An edit without an old text is
+    /// compared with the kept text.
     fn counts(&self) -> (usize, usize) {
+        if let Some(Before::Text(kept)) = &self.before
+            && self.edits.iter().any(|e| writes_all(e.old.as_deref()))
+            && let Some(now) = self.replay(kept)
+        {
+            return line_stats(kept, &now);
+        }
         self.edits.iter().fold((0, 0), |(added, removed), edit| {
             let (more, less) = line_stats(edit.old.as_deref().unwrap_or_default(), &edit.new);
             (added + more, removed + less)
@@ -166,6 +178,10 @@ impl Report {
             return false;
         };
         match (&last.old, old) {
+            (Some(before), Some(old)) if last.whole && !old.is_empty() => {
+                before.contains(old) && last.new.contains(new)
+            }
+            _ if last.whole => *last.new == *new,
             (None, None) => *last.new == *new,
             (Some(before), Some(old)) => {
                 replace_once(&last.new, new, old).is_some_and(|text| text == **before)
@@ -249,13 +265,14 @@ impl State {
     }
 
     /// Adds an edit that the agent reported for a file. Its texts may be only the changed part.
-    /// `before` is what was at the path right before the edit, when known.
-    pub fn record_diff(
+    /// `before` is what was at the path right before the edit, when known. `whole` tells that the
+    /// texts are the whole file.
+    fn record_diff(
         &mut self,
         path: &str,
-        old: Option<&str>,
-        new: &str,
+        (old, new): (Option<&str>, &str),
         before: Option<Before>,
+        whole: bool,
     ) -> bool {
         let Some(file) = self.tracked(path, old.is_none()) else {
             return false;
@@ -264,6 +281,7 @@ impl State {
         let edit = Edit {
             old: old.map(Arc::from),
             new: new.into(),
+            whole,
         };
         match &mut change.report {
             Some(report) if report.covers(old, new) => {}
@@ -274,10 +292,16 @@ impl State {
                     _ => None,
                 };
                 // Somebody else changed the file between the edits, so they do not lead from the
-                // kept text to this one.
-                if report.before.is_some()
-                    && now.is_some_and(|now| report.replay(now).as_deref() != Some(now))
-                {
+                // kept text to this one. Edits that were announced together have the same text
+                // from before them.
+                let strayed = report.before.is_some()
+                    && before != report.before
+                    && now.is_some_and(|now| report.replay(now).as_deref() != Some(now));
+                // A write of the whole file hides whether somebody else changed it before.
+                let unseen = matches!(report.before, Some(Before::Text(_)))
+                    && now.is_none()
+                    && writes_all(old);
+                if strayed || unseen {
                     report.before = Some(Before::Unknown);
                 }
                 report.last = Arc::clone(&edit.new);
@@ -304,9 +328,10 @@ impl State {
         new: &str,
     ) -> bool {
         let remote = self.workspace.as_ref().is_some_and(|w| w.host.is_some());
-        let mut before = self
-            .tracked(path, old.is_none())
-            .and_then(|file| self.tools[at].before.remove(&file))
+        let file = self.tracked(path, old.is_none());
+        let mut before = file
+            .as_ref()
+            .and_then(|file| self.tools[at].before.remove(file))
             .flatten();
         // The text was read while the agent wrote the file when it is the new text, or on a host
         // the start of it.
@@ -318,7 +343,10 @@ impl State {
                 before = Some(Before::Unknown);
             }
         }
-        self.record_diff(path, old, new, before)
+        if !remote && old.is_none() && before.is_none() && file.is_some_and(|file| existed(&file)) {
+            before = Some(Before::Unknown);
+        }
+        self.record_diff(path, (old, new), before, false)
     }
 
     /// The files that the tool call `at` is about to edit and that were not looked at for it. A
@@ -341,6 +369,15 @@ impl State {
             })
             .filter(|file| !tool.before.contains_key(file))
             .collect()
+    }
+
+    /// The files that the tool call `id` is about to edit, whose kept texts are dropped.
+    pub fn files_to_keep_again(&mut self, id: &str) -> Vec<String> {
+        let Some(at) = self.tools.iter().position(|tool| tool.id == id) else {
+            return Vec::new();
+        };
+        self.tools[at].before.clear();
+        self.files_to_keep(at)
     }
 
     /// The bytes of all kept texts.
@@ -378,8 +415,19 @@ fn missing(place: &Workspace, path: &str) -> bool {
     }
 }
 
+/// Whether the local file at `path` was there well before its last change. It is `false` when
+/// that cannot be told.
+fn existed(path: &str) -> bool {
+    let times = |meta: fs::Metadata| Some((meta.created().ok()?, meta.modified().ok()?));
+    fs::metadata(path)
+        .ok()
+        .and_then(times)
+        .and_then(|(created, modified)| modified.duration_since(created).ok())
+        .is_some_and(|age| age > RECENT)
+}
+
 /// What is on the disk at `path` now. A text of more than `room` bytes is not kept. `None` when
-/// a local file changed so recently that the agent may already have edited it.
+/// a local file is so new that the agent may already have created it.
 pub fn look(ctx: &Ctx, place: &Workspace, path: &str, room: usize) -> Option<Before> {
     let text = if place.host.is_some() {
         winc::read_file(&ctx.host, &Cancel::default(), place, (path, false))
@@ -388,8 +436,9 @@ pub fn look(ctx: &Ctx, place: &Workspace, path: &str, room: usize) -> Option<Bef
     } else {
         let meta = fs::metadata(path).ok();
         let changed = meta.as_ref().and_then(|meta| meta.modified().ok());
+        // The agent may already have edited a file that changed this recently.
         if changed.is_some_and(|at| at.elapsed().map_or(true, |age| age < RECENT)) {
-            return None;
+            return existed(path).then_some(Before::Unknown);
         }
         meta.filter(|meta| meta.len() <= room as u64)
             .and_then(|_| fs::read_to_string(path).ok())
@@ -424,7 +473,7 @@ pub fn record_remote_write(ctx: &Ctx, path: &str, before: Before, content: &str)
     };
     if ctx
         .lock()
-        .record_diff(path, old.as_deref(), content, Some(before))
+        .record_diff(path, (old.as_deref(), content), Some(before), true)
     {
         page::touch(ctx, &[Dirty::Review]);
     }
@@ -740,6 +789,9 @@ fn apply_remote(
     let Some(report) = change.report.as_ref().filter(|_| reject) else {
         return Ok(());
     };
+    if change.created() && missing(place, path) {
+        return Ok(());
+    }
     let (before, now) = reconstruct(ctx, change, report, place)?;
     // Files on the host are deleted for good, so the plugin must have seen that there was none.
     let deletable = report.before == Some(Before::Absent);
@@ -775,6 +827,13 @@ fn apply(ctx: &Ctx, change: &Change, reject: bool) -> Result<(), Failure> {
         .as_ref()
         .filter(|_| change.winc_created.is_none())
     else {
+        // Winc restores no deleted file, so its text goes back to the disk first.
+        if missing(&place, path)
+            && let Some(old) = winc::baseline(&ctx.host, &cancel, &place, path)?
+        {
+            fs::write(path, old).map_err(|e| Failure::new(format!("{}: {e}", change.shown)))?;
+            return winc::keep_changes(&ctx.host, &cancel, paths);
+        }
         return winc::reject_changes(&ctx.host, &cancel, paths)
             .map_err(|error| Failure::new(format!("{}: {}", change.shown, error.message)));
     };
@@ -866,12 +925,12 @@ mod tests {
         let created = concat!(env!("CARGO_MANIFEST_DIR"), "/added.rs");
         let mut state = State::new();
         state.workspace = Some(Workspace::local(root));
-        assert!(!state.record_diff("relative.rs", None, "x", None));
-        assert!(!state.record_diff(&format!("{root}-sibling/file.rs"), None, "x", None));
-        state.record_diff(edited, Some("original"), "first", None);
-        state.record_diff(edited, Some("first"), "second", None);
-        state.record_diff(created, None, "one", None);
-        state.record_diff(created, Some("one"), "two", None);
+        assert!(!state.record_diff("relative.rs", (None, "x"), None, false));
+        assert!(!state.record_diff(&format!("{root}-sibling/file.rs"), (None, "x"), None, false));
+        state.record_diff(edited, (Some("original"), "first"), None, false);
+        state.record_diff(edited, (Some("first"), "second"), None, false);
+        state.record_diff(created, (None, "one"), None, false);
+        state.record_diff(created, (Some("one"), "two"), None, false);
         state.set_changes(vec![]);
         assert_eq!(state.changes.len(), 2);
         let edit = &state.changes[0];
@@ -912,6 +971,7 @@ mod tests {
             .map(|(old, new)| Edit {
                 old: old.map(Arc::from),
                 new: Arc::from(*new),
+                whole: false,
             })
             .collect();
         Report {
