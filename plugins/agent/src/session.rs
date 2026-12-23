@@ -871,7 +871,6 @@ fn run_turn(ctx: &Ctx, turn: Turn) {
     });
     let ctx = ctx.clone();
     thread::spawn(move || {
-        let context = context_block(&ctx, &Cancel::default(), &workspace);
         let (text, images, items) = &draft;
         let mut prompt = Vec::new();
         if !text.is_empty() {
@@ -882,7 +881,11 @@ fn run_turn(ctx: &Ctx, turn: Turn) {
             prompt.push(block);
         }
         prompt.extend(context::blocks(items, embedded));
-        prompt.push(json!({"type": "text", "text": context}));
+        // A command of the agent takes the text after its name as arguments.
+        if !text.starts_with('/') {
+            let context = context_block(&ctx, &Cancel::default(), &workspace);
+            prompt.push(json!({"type": "text", "text": context}));
+        }
         let result = conn.request(
             "session/prompt",
             json!({"sessionId": session, "prompt": prompt}),
