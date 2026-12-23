@@ -450,23 +450,19 @@ fn related<'a>(
     }
 }
 
-/// Collects the paths of the values that `matches` accepts, at most `max`.
-fn search(
-    node: &Node,
+/// Calls `found` with the values that `matches` accepts.
+fn search<'a>(
+    node: &'a Node,
     at: &mut Path,
-    max: usize,
-    hits: &mut Hits,
+    found: &mut dyn FnMut(&Path, &'a Node),
     matches: &dyn Fn(Option<&Seg>, &Node) -> bool,
 ) {
     if matches(at.last(), node) {
-        hits.total += 1;
-        if hits.paths.len() < max {
-            hits.paths.push(at.clone());
-        }
+        found(at, node);
     }
     for (seg, child) in node.children() {
         at.push(seg);
-        search(child, at, max, hits, matches);
+        search(child, at, found, matches);
         at.pop();
     }
 }
@@ -476,24 +472,22 @@ fn is_path(query: &str) -> bool {
     query == "$" || query.starts_with("$.") || query.starts_with("$[")
 }
 
-fn find(root: &Node, query: &str, max: usize) -> Hits {
-    let mut hits = Hits::default();
+/// Calls `found` with the values that `query` finds. Returns `false` when it cannot be read.
+fn find<'a>(root: &'a Node, query: &str, found: &mut dyn FnMut(&Path, &'a Node)) -> bool {
     if is_path(query) {
-        let Ok(found) = js_path(query, root) else {
-            hits.invalid = true;
-            return hits;
+        let Ok(hits) = js_path(query, root) else {
+            return false;
         };
-        let found: HashSet<*const Node> = found.into_iter().map(|r| r.val as *const _).collect();
-        search(root, &mut Path::new(), max, &mut hits, &|_, node| {
-            found.contains(&(node as *const _))
+        let hits: HashSet<*const Node> = hits.into_iter().map(|r| r.val as *const _).collect();
+        search(root, &mut Path::new(), found, &|_, node| {
+            hits.contains(&(node as *const _))
         });
-        return hits;
+        return true;
     }
     let Some(pattern) = pattern(query) else {
-        hits.invalid = true;
-        return hits;
+        return false;
     };
-    search(root, &mut Path::new(), max, &mut hits, &|seg, node| {
+    search(root, &mut Path::new(), found, &|seg, node| {
         let key = matches!(seg, Some(Seg::Key(key)) if pattern.is_match(key));
         key || match &node.kind {
             Kind::Text(text) => pattern.is_match(text),
@@ -501,7 +495,18 @@ fn find(root: &Node, query: &str, max: usize) -> Hits {
             _ => pattern.is_match(&write::plain(node)),
         }
     });
-    hits
+    true
+}
+
+/// `nodes` as a list, or `None` when they hold more than `max` values.
+fn copied<'a>(nodes: impl Iterator<Item = &'a Node>, max: usize) -> Option<Node> {
+    let mut left = max;
+    let mut items = Vec::new();
+    for node in nodes {
+        left = left.checked_sub(read::size(node))?;
+        items.push(node.clone());
+    }
+    Some(Kind::List(items).into())
 }
 
 fn pattern(query: &str) -> Option<Regex> {
@@ -655,10 +660,15 @@ impl View {
     fn search(&mut self) {
         let Some(root) = &self.data.root else { return };
         let query = self.query.trim();
-        self.hits = match query {
-            "" => Hits::default(),
-            query => find(root, query, MAX_ROWS),
-        };
+        let mut hits = Hits::default();
+        hits.invalid = !query.is_empty()
+            && !find(root, query, &mut |path, _| {
+                hits.total += 1;
+                if hits.paths.len() < MAX_ROWS {
+                    hits.paths.push(path.clone());
+                }
+            });
+        self.hits = hits;
         if let Some(path) = &mut self.selected {
             while root.at_path(path).is_none() {
                 path.pop();
@@ -1136,17 +1146,6 @@ impl View {
         }
     }
 
-    /// The search results as a list, cut after `max` values.
-    fn copied(&self, root: &Node, paths: &[Path], max: usize) -> Option<Node> {
-        let mut left = max;
-        let mut items = Vec::new();
-        for node in paths.iter().filter_map(|path| root.at_path(path)) {
-            left = left.checked_sub(read::size(node))?;
-            items.push(node.clone());
-        }
-        Some(Kind::List(items).into())
-    }
-
     /// The details of the selected value or of the search results.
     fn info(&self, root: &Node) -> Vec<Value> {
         let host = &self.link.host;
@@ -1158,7 +1157,8 @@ impl View {
                 return nodes;
             }
             nodes.push(muted(count("matches", self.hits.total)));
-            if let Some(list) = self.copied(root, &self.hits.paths, MAX_COPIED) {
+            let found = self.hits.paths.iter().filter_map(|path| root.at_path(path));
+            if let Some(list) = copied(found, MAX_COPIED) {
                 nodes.push(code("value", &write::json(&list, true, MAX_VALUE), "json"));
             }
             return nodes;
@@ -1308,8 +1308,9 @@ impl View {
         let node = match &self.selected {
             Some(path) => root.at_path(path),
             None => {
-                let hits = find(root, self.query.trim(), usize::MAX);
-                list = self.copied(root, &hits.paths, MAX_COPIED * 100);
+                let mut nodes = Vec::new();
+                find(root, self.query.trim(), &mut |_, node| nodes.push(node));
+                list = copied(nodes.into_iter(), MAX_COPIED * 100);
                 list.as_ref()
             }
         };
