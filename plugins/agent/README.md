@@ -269,7 +269,7 @@ the file, not as the whole file, unless the diff has no old text.
 Shell edits such as `sed -i` stay untracked when the agent reports no diff.
 
 - **Diff** opens the text from before the agent first changed the file and the text now, side by
-  side in a tab. For a file the agent created, the
+  side in a tab, which follows later edits when a reply ends. For a file the agent created, the
   left side is empty. For a change tracked only through tool diffs, the plugin reads the file when
   a tool call announces its edit, and shows that text when the reported edits lead from it to the
   current text. Otherwise it undoes the reported edits in the current text. If they no longer fit,

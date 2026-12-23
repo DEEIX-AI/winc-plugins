@@ -441,8 +441,22 @@ pub fn accept_outside_edit(ctx: &Ctx, place: &Workspace, path: &str) -> bool {
         && winc::keep_changes(&ctx.host, &cancel, Some(&[path.to_owned()])).is_ok()
 }
 
-/// A late reply must not undo a newer refresh or a review decision.
+/// Reads the list of changes again and updates the open comparison tabs.
 pub fn refresh(ctx: &Ctx) {
+    reload(ctx);
+    let _guard = REVIEW.lock().unwrap_or_else(PoisonError::into_inner);
+    let open: Vec<_> = {
+        let state = ctx.lock();
+        let shown = |c: &&Change| state.open_diffs.contains_key(Path::new(&c.path));
+        state.changes.iter().filter(shown).cloned().collect()
+    };
+    for change in open {
+        let _ = compare(ctx, &change, true);
+    }
+}
+
+/// A late reply must not undo a newer refresh or a review decision.
+fn reload(ctx: &Ctx) {
     let seq = {
         let mut state = ctx.lock();
         if state
@@ -579,7 +593,8 @@ fn reconstruct(
         .ok_or_else(|| refused(ctx, change))
 }
 
-fn compare(ctx: &Ctx, change: &Change) -> Result<(), Failure> {
+/// Shows the comparison of a changed file. With `refresh` only a tab that is open is updated.
+fn compare(ctx: &Ctx, change: &Change, refresh: bool) -> Result<(), Failure> {
     let path = &change.path;
     let now = current_text(ctx, change)?;
     let (left, right) = match (&change.report, change.winc_created) {
@@ -597,7 +612,7 @@ fn compare(ctx: &Ctx, change: &Change) -> Result<(), Failure> {
         (Path::new(path), path),
         &change.shown,
         (&left, &right),
-        false,
+        refresh,
     )
 }
 
@@ -605,10 +620,10 @@ pub fn diff(ctx: &Ctx, id: u64) {
     let _guard = REVIEW.lock().unwrap_or_else(PoisonError::into_inner);
     let change = ctx.lock().changes.iter().find(|c| c.id == id).cloned();
     if let Some(change) = change
-        && let Err(error) = compare(ctx, &change)
+        && let Err(error) = compare(ctx, &change, false)
     {
         report(ctx, error);
-        refresh(ctx);
+        reload(ctx);
     }
 }
 
@@ -830,7 +845,7 @@ fn settle(ctx: &Ctx, id: Option<u64>, reject: bool) {
         }
     }
     page::touch(ctx, &[Dirty::Review]);
-    refresh(ctx);
+    reload(ctx);
 }
 
 #[cfg(test)]
