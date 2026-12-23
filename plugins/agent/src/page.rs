@@ -13,6 +13,7 @@ use std::thread;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use winc_plugin::Cancel;
 
 use crate::acp::{AuthKind, Choice, Content, Launch, PlanEntry};
 use crate::agents::{self, AgentInfo, Readiness, command_line};
@@ -153,10 +154,27 @@ pub fn touch(ctx: &Ctx, parts: &[Dirty]) {
     }
 }
 
+/// Gives the input the keyboard focus with the next flush in which it is shown and takes text.
+/// Winc refuses the request when the keyboard is outside the panel.
+pub fn focus_input(ctx: &Ctx) {
+    ctx.lock().refocus = true;
+    touch(ctx, &[]);
+}
+
 fn flush(ctx: &Ctx) {
     images::upload(ctx);
     flush_nodes(ctx);
     images::release(ctx);
+    let focus = {
+        let mut state = ctx.lock();
+        state.opened
+            && composer_open(&state)
+            && !overlay(&state)
+            && std::mem::take(&mut state.refocus)
+    };
+    if focus {
+        let _ = winc::focus_input(&ctx.host, &Cancel::default(), INPUT);
+    }
 }
 
 fn flush_nodes(ctx: &Ctx) {

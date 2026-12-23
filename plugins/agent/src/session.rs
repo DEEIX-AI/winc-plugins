@@ -383,6 +383,7 @@ pub fn toggle_picker(ctx: &Ctx) {
         let mut state = ctx.lock();
         state.picking = !state.picking;
         state.history_open = false;
+        state.confirm = None;
         state.filter.clear();
         state.picker_at = picker::choices(&state)
             .iter()
@@ -394,6 +395,8 @@ pub fn toggle_picker(ctx: &Ctx) {
     if picking {
         let _ = winc::focus_input(&ctx.host, &Cancel::default(), page::FILTER);
         winc::reveal(&ctx.host, &row);
+    } else {
+        page::focus_input(ctx);
     }
 }
 
@@ -404,8 +407,10 @@ pub fn close_view(ctx: &Ctx) {
         state.picking = false;
         state.history_open = false;
         state.history_detail = None;
+        state.confirm = None;
     }
     page::render(ctx);
+    page::focus_input(ctx);
 }
 
 /// Closes the picker and switches to the agent `id`.
@@ -416,6 +421,7 @@ pub fn pick_agent(ctx: &Ctx, id: &str) {
         if known {
             state.picking = false;
             state.history_open = false;
+            state.confirm = None;
             state.filter.clear();
             state.picker_at = 0;
         }
@@ -425,6 +431,7 @@ pub fn pick_agent(ctx: &Ctx, id: &str) {
         select_provider(ctx, id);
         page::render(ctx);
         connect(ctx);
+        page::focus_input(ctx);
     }
 }
 
@@ -529,6 +536,7 @@ pub fn new_chat(ctx: &Ctx) {
     if was_overlay {
         page::render(ctx);
     }
+    page::focus_input(ctx);
     if let Some((conn, generation)) = restart {
         let ctx = ctx.clone();
         thread::spawn(move || {
@@ -1005,6 +1013,7 @@ pub fn send(ctx: &Ctx, text: &str) {
             }
         }
     }
+    page::focus_input(ctx);
 }
 
 /// Sends the next queued message when the agent is ready and idle.

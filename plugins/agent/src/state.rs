@@ -357,6 +357,8 @@ pub struct State {
     pub terminals: Vec<Term>,
     pub auth_run: Option<AuthRun>,
     pub input: String,
+    /// Whether the input takes the keyboard focus as soon as it is shown and takes text.
+    pub refocus: bool,
     /// The images attached to the message being written.
     pub attachments: Vec<Attachment>,
     /// The code added to the message being written.
@@ -441,6 +443,7 @@ impl State {
             terminals: Vec::new(),
             auth_run: None,
             input: String::new(),
+            refocus: false,
             attachments: Vec::new(),
             context: Vec::new(),
             pictures: Pictures::default(),

@@ -31,7 +31,8 @@ pub fn tool_diff(ctx: &Ctx, tool: usize, at: usize) {
     }
 }
 
-/// Answers the permission request of a tool call with its `option`th option.
+/// Answers the permission request of a tool call with its `option`th option. The buttons go away
+/// and the input takes the focus.
 pub fn choose(ctx: &Ctx, tool: usize, option: usize) {
     let answer = {
         let mut state = ctx.lock();
@@ -49,5 +50,6 @@ pub fn choose(ctx: &Ctx, tool: usize, option: usize) {
     if let Some((answer, option_id)) = answer {
         let _ = answer.send(Some(option_id));
         page::touch(ctx, &[Dirty::Tool(tool), Dirty::Status]);
+        page::focus_input(ctx);
     }
 }

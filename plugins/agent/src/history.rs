@@ -184,6 +184,7 @@ pub fn toggle(ctx: &Ctx) {
         let mut state = ctx.lock();
         state.history_open = !state.history_open;
         state.picking = false;
+        state.confirm = None;
         state.history_detail = None;
         state.history_loading = state.history_open;
         state.history.clear();
@@ -193,6 +194,8 @@ pub fn toggle(ctx: &Ctx) {
     if open {
         let ctx = ctx.clone();
         thread::spawn(move || load_list(&ctx));
+    } else {
+        page::focus_input(ctx);
     }
 }
 
@@ -337,6 +340,7 @@ pub fn choose(ctx: &Ctx, index: usize) {
     crate::state::answer_cancelled(waiting);
     terminals::release_all(ctx, released);
     page::render(ctx);
+    page::focus_input(ctx);
     let ctx = ctx.clone();
     thread::spawn(move || {
         let method = match way {
