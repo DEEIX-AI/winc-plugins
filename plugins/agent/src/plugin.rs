@@ -92,6 +92,8 @@ impl Handler for Agent {
                     if moved {
                         state.review_seq += 1;
                         state.changes.clear();
+                        state.attachments.clear();
+                        state.context.clear();
                         state.workspace = workspace;
                         state.link_lost = false;
                     }
@@ -105,7 +107,7 @@ impl Handler for Agent {
                         page::touch(&ctx, &Dirty::ALL);
                         session::connect(&ctx);
                     }
-                    page::touch(&ctx, &[Dirty::Review]);
+                    page::touch(&ctx, &[Dirty::Review, Dirty::Attachments]);
                     run(&ctx, review::refresh);
                 }
             }

@@ -590,14 +590,13 @@ impl State {
         (at, found.is_none())
     }
 
-    /// Forgets the conversation. The waiting requests are returned to be answered.
+    /// Forgets the conversation. The message being written stays, with what is attached to it.
+    /// The waiting requests are returned to be answered.
     pub fn reset_chat(&mut self) -> Vec<Sender<Option<String>>> {
         let waiting = self.end_turn(false);
         self.items.clear();
         self.tools.clear();
         self.terminals.clear();
-        self.attachments.clear();
-        self.context.clear();
         self.queue.clear();
         self.send_now = None;
         self.paused = false;
