@@ -142,7 +142,7 @@ pub(super) fn actions_node(ctx: &Ctx, state: &State) -> Value {
         ));
     }
     children.push(selects_node(state));
-    children.push(if state.prompting {
+    children.push(if state.busy() {
         icon_button("stop", ctx.tr(UI_STOP), "winc:stop", false)
     } else {
         icon_button("send", ctx.tr(UI_SEND), "winc:send", true)

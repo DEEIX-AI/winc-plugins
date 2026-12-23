@@ -168,6 +168,8 @@ pub struct Tool {
 
 /// A permission request that waits for the user.
 pub struct Prompt {
+    /// The id of the request.
+    pub request: Value,
     pub options: Vec<PermissionOption>,
     pub answer: Sender<Option<String>>,
 }
@@ -687,9 +689,15 @@ impl State {
         self.take_waiting(None)
     }
 
+    /// Whether the agent itself works. After a subagent has reported back it goes on without a turn,
+    /// and its unfinished tool calls tell.
+    pub fn busy(&self) -> bool {
+        self.prompting || self.call_active()
+    }
+
     /// Whether the agent or one of its subagents works. A subagent may outlast the reply.
     pub fn working(&self) -> bool {
-        self.prompting || self.subagents_active()
+        self.busy() || self.subagents_active()
     }
 
     /// Whether closing this chat would drop work in progress or queued messages. The changes to
@@ -726,15 +734,17 @@ impl State {
     /// Whether the running turn has a subagent at work, or a tool call that has not finished or
     /// that waits for the user.
     pub fn tool_active(&self) -> bool {
+        self.turn_subagents_active() || self.call_active()
+    }
+
+    fn call_active(&self) -> bool {
         let tools = self.tools.get(self.turn_tools..).unwrap_or_default();
-        self.turn_subagents_active()
-            || tools
-                .iter()
-                .filter(|tool| tool.owner.is_none())
-                .any(|tool| {
-                    tool.prompt.is_some()
-                        || matches!(tool.status.as_str(), "pending" | "in_progress")
-                })
+        tools
+            .iter()
+            .filter(|tool| tool.owner.is_none())
+            .any(|tool| {
+                tool.prompt.is_some() || matches!(tool.status.as_str(), "pending" | "in_progress")
+            })
     }
 
     /// Adds a message to the end of the queue and returns its id.

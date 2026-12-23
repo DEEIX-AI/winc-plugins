@@ -15,7 +15,7 @@ pub struct Subagent {
     /// The id of the child session. It is empty once the connection that knows it is gone.
     session: String,
     /// The session that started this one.
-    parent: Owner,
+    pub parent: Owner,
     pub title: Option<String>,
     pub description: Option<String>,
     cwd: Option<String>,

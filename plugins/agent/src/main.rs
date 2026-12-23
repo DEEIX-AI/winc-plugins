@@ -10,6 +10,7 @@ mod files;
 mod history;
 mod icons;
 mod page;
+mod permission;
 mod picker;
 mod pictures;
 mod plugin;

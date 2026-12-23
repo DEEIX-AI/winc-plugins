@@ -683,6 +683,7 @@ pub enum Update {
     Directed {
         id: String,
         sender: Option<String>,
+        recipient: Option<String>,
         text: String,
         more: bool,
     },
@@ -805,6 +806,7 @@ fn directed(update: &Value, more: bool) -> Option<Update> {
     Some(Update::Directed {
         id: update["messageId"].as_str()?.to_owned(),
         sender: update["senderSessionId"].as_str().map(str::to_owned),
+        recipient: update["recipientSessionId"].as_str().map(str::to_owned),
         text: texts.join("\n"),
         more,
     })

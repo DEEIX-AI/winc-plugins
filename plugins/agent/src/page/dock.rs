@@ -67,11 +67,8 @@ fn question(lines: Vec<Value>, yes: (String, bool), no: String) -> Value {
 /// The card that asks before a closed chat drops a running reply or queued messages.
 fn close_card(ctx: &Ctx, state: &State) -> Value {
     let lost: Vec<String> = [
-        (state.prompting, CONFIRM_RUNNING),
-        (
-            !state.prompting && state.subagents_active(),
-            CONFIRM_SUBAGENTS,
-        ),
+        (state.busy(), CONFIRM_RUNNING),
+        (!state.busy() && state.subagents_active(), CONFIRM_SUBAGENTS),
         (!state.queue.is_empty(), CONFIRM_QUEUED),
     ]
     .into_iter()

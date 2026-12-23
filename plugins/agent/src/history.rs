@@ -419,6 +419,7 @@ fn opened(
                     return;
                 }
                 state.replaying = false;
+                state.turn_tools = state.tools.len();
                 state.choices = choices;
                 let title = if entry.title.is_empty() {
                     ctx.tr(UI_UNTITLED)

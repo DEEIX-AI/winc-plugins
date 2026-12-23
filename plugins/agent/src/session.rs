@@ -2,7 +2,6 @@
 //! requests of the agent.
 
 use std::io::ErrorKind;
-use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -17,12 +16,12 @@ use crate::context;
 use crate::files;
 use crate::history;
 use crate::page;
+use crate::permission;
 use crate::picker;
 use crate::remote;
 use crate::review;
 use crate::state::{
-    Attachment, AuthRun, ContextItem, Ctx, Dirty, Item, Phase, Prompt, State, Workspace,
-    answer_cancelled,
+    Attachment, AuthRun, ContextItem, Ctx, Dirty, Item, Phase, State, Workspace, answer_cancelled,
 };
 use crate::store::Memory;
 use crate::terminals;
@@ -1128,7 +1127,7 @@ fn finish_turn(
 fn cancel_turn(ctx: &Ctx) {
     let (conn, session, waiting) = {
         let mut state = ctx.lock();
-        if !state.prompting {
+        if !state.busy() {
             return;
         }
         (
@@ -1138,7 +1137,7 @@ fn cancel_turn(ctx: &Ctx) {
         )
     };
     answer_cancelled(waiting);
-    page::touch(ctx, &[Dirty::Chat, Dirty::Status]);
+    page::touch(ctx, &[Dirty::Chat, Dirty::Status, Dirty::Actions]);
     if let (Some(conn), Some(session)) = (conn, session) {
         conn.notify("session/cancel", json!({"sessionId": session}));
     }
@@ -1150,6 +1149,8 @@ pub fn stop(ctx: &Ctx) {
     let stuck = {
         let mut state = ctx.lock();
         if !state.prompting {
+            drop(state);
+            cancel_turn(ctx);
             return;
         }
         state.send_now = None;
@@ -1176,6 +1177,8 @@ fn incoming(ctx: &Ctx, generation: u64, conn: &Arc<Connection>, message: Incomin
         Incoming::Notification { method, params } => {
             if method == "session/update" {
                 update(ctx, generation, &params);
+            } else if method == "$/cancel_request" {
+                permission::withdraw(ctx, generation, &params["requestId"]);
             }
         }
         Incoming::Request { id, method, params } => {
@@ -1186,7 +1189,7 @@ fn incoming(ctx: &Ctx, generation: u64, conn: &Arc<Connection>, message: Incomin
             let (ctx, conn) = (ctx.clone(), conn.clone());
             thread::spawn(move || {
                 let result = match method.as_str() {
-                    "session/request_permission" => permission(&ctx, &params),
+                    "session/request_permission" => permission::answer(&ctx, &id, &params),
                     "fs/read_text_file" => files::read(&ctx, &params),
                     "fs/write_text_file" => files::write(&ctx, &params),
                     "terminal/create" => terminals::create(&ctx, &params),
@@ -1263,6 +1266,7 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
                     | acp::Update::Image(_)
                     | acp::Update::Thought { .. }
                     | acp::Update::Tool(_)
+                    | acp::Update::Subagent(_)
             )
         {
             state.last_activity = Instant::now();
@@ -1272,6 +1276,10 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
         }
         match update {
             acp::Update::Message { id, text } => {
+                // No reply to a prompt ends what the agent writes after a turn.
+                if owner.is_none() && !state.prompting && !state.replaying {
+                    state.unseen = !ctx.shows(&state);
+                }
                 let (at, created) = state.add_message(owner, id, &text, false);
                 let part = if created {
                     Dirty::Chat
@@ -1285,19 +1293,27 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
                 dirty.extend(state.shown_part(owner, Dirty::Chat));
             }
             acp::Update::Subagent(report) => {
-                (dirty, waiting) = state.report_subagent(owner, report);
+                let (parts, ended) = state.report_subagent(owner, report);
+                dirty.extend(parts);
+                waiting = ended;
             }
             acp::Update::Directed {
                 id,
                 sender,
+                recipient,
                 text,
                 more,
             } => {
-                // The one that the subagent sends itself is not part of what it was asked.
-                let received =
-                    sender.is_none_or(|sender| state.owner_of(&json!(sender)) != Some(owner));
-                if let Some(at) = owner.filter(|_| received) {
-                    state.report_message(at, id, &text, more);
+                if let Some(at) = owner {
+                    let sent =
+                        sender.is_some_and(|sender| state.owner_of(&json!(sender)) == Some(owner));
+                    let parent = state.subagents[at].parent;
+                    // What the subagent sends to the session that started it is its answer.
+                    if !sent {
+                        state.report_message(at, id, &text, more);
+                    } else if state.owner_of(&json!(recipient)) == Some(parent) {
+                        state.add_message(owner, Some(id), &text, false);
+                    }
                     dirty.extend(state.shown_part(owner, Dirty::Chat));
                 }
             }
@@ -1354,6 +1370,9 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
                             dirty.push(Dirty::Review);
                         }
                     }
+                }
+                if owner.is_none() && !state.prompting {
+                    dirty.extend([Dirty::Status, Dirty::Actions]);
                 }
                 edits = Some((state.tools[at].id.clone(), state.files_to_keep(at)));
                 shown.extend(
@@ -1413,47 +1432,6 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
     for id in shown {
         terminals::refresh_tail(ctx, &id, false);
     }
-}
-
-/// `session/request_permission`: the options appear on the tool call and the reply waits for
-/// the user.
-fn permission(ctx: &Ctx, params: &Value) -> Result<Value, AcpError> {
-    let Some((report, options)) = acp::permission_request(params) else {
-        return Err(AcpError::new(
-            acp::INVALID_PARAMS,
-            "A permission request needs a tool call and options.",
-        ));
-    };
-    let (answer, choice) = channel();
-    let (dirty, id) = {
-        let mut state = ctx.lock();
-        let Some(owner) = state.owner_of(&params["sessionId"]) else {
-            return Err(AcpError::new(acp::INVALID_PARAMS, "Unknown session."));
-        };
-        let (at, created) = state.report_tool(owner, report);
-        state.tools[at].prompt = Some(Prompt { options, answer });
-        // The card shows at the end of the view of another session.
-        let elsewhere = owner != state.viewing;
-        state.last_activity = Instant::now();
-        let dirty = if std::mem::take(&mut state.quiet) || created || elsewhere {
-            Dirty::Chat
-        } else {
-            Dirty::Tool(at)
-        };
-        let id = state.tools[at].id.clone();
-        (dirty, id)
-    };
-    page::touch(ctx, &[dirty, Dirty::Status]);
-    let outcome = match choice.recv() {
-        Ok(Some(option)) => {
-            // The user may have saved the files while the request waited.
-            let files = ctx.lock().files_to_keep_again(&id);
-            review::keep_texts(ctx, &id, files);
-            json!({"outcome": "selected", "optionId": option})
-        }
-        _ => json!({"outcome": "cancelled"}),
-    };
-    Ok(json!({"outcome": outcome}))
 }
 
 /// Ends the agent when the plugin ends.
