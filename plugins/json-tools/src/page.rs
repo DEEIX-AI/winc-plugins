@@ -543,7 +543,8 @@ impl View {
         self.note = None;
         self.problem = None;
         match read::read(&doc.text, &doc.language, lines) {
-            Ok(root) => {
+            Ok((root, repeated)) => {
+                self.problem = repeated.map(|key| (self.describe(&key), true));
                 let first = self.data.root.is_none();
                 self.data.root = Some(root);
                 if first {
@@ -557,18 +558,23 @@ impl View {
                 self.problem = Some((self.link.host.tr("empty").to_owned(), false));
             }
             Err(problem) => {
-                let messages = self.link.host.messages();
-                let reason = messages.format(problem.key, &[("detail", &problem.detail)]);
-                let (line, column) = problem.at;
-                let args = [
-                    ("line", &*line.to_string()),
-                    ("column", &*column.to_string()),
-                    ("reason", &*reason),
-                ];
-                self.problem = Some((messages.format("problem", &args), true));
+                self.problem = Some((self.describe(&problem), true));
             }
         }
         self.draw();
+    }
+
+    fn describe(&self, problem: &read::Problem) -> String {
+        let messages = self.link.host.messages();
+        let detail = clip(&problem.detail, MAX_CODE);
+        let reason = messages.format(problem.key, &[("detail", &detail)]);
+        let (line, column) = problem.at;
+        let args = [
+            ("line", &*line.to_string()),
+            ("column", &*column.to_string()),
+            ("reason", &*reason),
+        ];
+        messages.format("problem", &args)
     }
 
     /// Opens the levels of the document that fit on the page together.

@@ -2,14 +2,14 @@
 
 use crate::value::{Kind, Node};
 use saphyr_parser::{Event, Parser, ScalarStyle};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use toml::de::{DeTable, DeValue};
 
 const MAX_DEPTH: usize = 200;
 /// Values that the aliases of a YAML document may add.
 const MAX_ALIASED: usize = 1_000_000;
 
-/// Why a document could not be read.
+/// Why a document could not be read, or what it repeats.
 pub struct Problem {
     /// The locale key of the message.
     pub key: &'static str,
@@ -21,11 +21,45 @@ pub struct Problem {
 type Read<T> = Result<T, Problem>;
 
 /// Reads `text` of the language `language`. `lines` reads any number of JSON values.
-pub fn read(text: &str, language: &str, lines: bool) -> Read<Node> {
-    match language {
+/// The problem is the first key that an object repeats.
+pub fn read(text: &str, language: &str, lines: bool) -> Read<(Node, Option<Problem>)> {
+    let mut node = match language {
         "yaml" => yaml(text),
         "toml" => toml(text),
         _ => json(text, lines),
+    }?;
+    let mut repeated = None;
+    keep_last(&mut node, &mut repeated);
+    Ok((node, repeated))
+}
+
+/// Removes the values of `node` that a later one with the same key replaces.
+fn keep_last(node: &mut Node, repeated: &mut Option<Problem>) {
+    match &mut node.kind {
+        Kind::List(items) => {
+            for item in items {
+                keep_last(item, repeated);
+            }
+        }
+        Kind::Map(members) => {
+            let mut keys = HashSet::new();
+            let mut kept: Vec<bool> = (members.iter().rev())
+                .map(|(key, _)| keys.insert(key.as_str()))
+                .collect();
+            if let Some(i) = kept.iter().rposition(|kept| !kept) {
+                let (key, value) = &members[members.len() - 1 - i];
+                repeated.get_or_insert_with(|| Problem {
+                    key: "problem.repeated",
+                    detail: key.clone(),
+                    at: value.at,
+                });
+                members.retain(|_| kept.pop() == Some(true));
+            }
+            for (_, value) in members {
+                keep_last(value, repeated);
+            }
+        }
+        _ => {}
     }
 }
 

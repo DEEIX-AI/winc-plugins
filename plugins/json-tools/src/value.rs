@@ -68,10 +68,10 @@ impl Node {
         (0..self.len()).filter_map(|i| self.child(i))
     }
 
-    /// The member `key`. The last one counts when a key occurs twice.
+    /// The member `key`.
     pub fn member(&self, key: &str) -> Option<&Node> {
         match &self.kind {
-            Kind::Map(members) => members.iter().rfind(|(k, _)| k == key).map(|(_, v)| v),
+            Kind::Map(members) => members.iter().find(|(k, _)| k == key).map(|(_, v)| v),
             _ => None,
         }
     }
