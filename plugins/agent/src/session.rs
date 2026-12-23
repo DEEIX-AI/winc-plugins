@@ -17,6 +17,7 @@ use crate::context;
 use crate::files;
 use crate::history;
 use crate::page;
+use crate::picker;
 use crate::remote;
 use crate::review;
 use crate::state::{
@@ -375,19 +376,24 @@ pub fn dispose(ctx: &Ctx) {
     }
 }
 
-/// Switches between the picker and the chat. The search box of the picker takes the focus.
+/// Switches between the picker and the chat. The search box of the picker takes the focus and the
+/// current agent is highlighted.
 pub fn toggle_picker(ctx: &Ctx) {
-    let picking = {
+    let (picking, row) = {
         let mut state = ctx.lock();
         state.picking = !state.picking;
         state.history_open = false;
         state.filter.clear();
-        state.picker_at = 0;
-        state.picking
+        state.picker_at = picker::choices(&state)
+            .iter()
+            .position(|agent| agent.id == state.provider)
+            .unwrap_or(0);
+        (state.picking, format!("pick:{}", state.provider))
     };
     page::render(ctx);
     if picking {
         let _ = winc::focus_input(&ctx.host, &Cancel::default(), page::FILTER);
+        winc::reveal(&ctx.host, &row);
     }
 }
 
