@@ -774,10 +774,9 @@ struct Turn {
     generation: u64,
     number: u64,
     workspace: String,
-    text: String,
-    images: Vec<Attachment>,
-    /// The code the user added to the message.
-    items: Vec<ContextItem>,
+    draft: Draft,
+    /// The number of chat entries before the message.
+    before: usize,
     /// Whether the agent takes resources with their text in a prompt.
     embedded: bool,
 }
@@ -791,14 +790,15 @@ fn begin(state: &mut State, draft: Draft) -> Result<Turn, Draft> {
     let (Some(conn), Some(session)) = (state.connection.clone(), state.session.clone()) else {
         return Err(draft);
     };
-    let (text, images, context) = draft;
+    let (text, images, context) = &draft;
     state.prompting = true;
     state.turn += 1;
     state.turn_tools = state.tools.len();
     state.quiet = true;
     state.dots = 0;
     state.last_activity = Instant::now();
-    let title = history::title_of(&text);
+    let before = state.items.len();
+    let title = history::title_of(text);
     if state.session_title.is_none() && !title.is_empty() {
         state.session_title = Some(title);
     }
@@ -809,7 +809,7 @@ fn begin(state: &mut State, draft: Draft) -> Result<Turn, Draft> {
         let labels = context.iter().map(ContextItem::label).collect();
         state.items.push(Item::Context(labels));
     }
-    for image in &images {
+    for image in images {
         let pic = image.pic.clone();
         state.items.push(Item::Image { pic, user: true });
     }
@@ -826,9 +826,8 @@ fn begin(state: &mut State, draft: Draft) -> Result<Turn, Draft> {
                 None => workspace.path.clone(),
             })
             .unwrap_or_default(),
-        text,
-        images,
-        items: context,
+        draft,
+        before,
         embedded: state.caps.embedded_context,
     })
 }
@@ -847,9 +846,8 @@ fn run_turn(ctx: &Ctx, turn: Turn) {
         generation,
         number,
         workspace,
-        text,
-        images,
-        items,
+        draft,
+        before,
         embedded,
     } = turn;
     thread::spawn({
@@ -859,6 +857,7 @@ fn run_turn(ctx: &Ctx, turn: Turn) {
     let ctx = ctx.clone();
     thread::spawn(move || {
         let context = context_block(&ctx, &Cancel::default(), &workspace);
+        let (text, images, items) = &draft;
         let mut prompt = Vec::new();
         if !text.is_empty() {
             prompt.push(json!({"type": "text", "text": text}));
@@ -867,13 +866,13 @@ fn run_turn(ctx: &Ctx, turn: Turn) {
             let block = json!({"type": "image", "data": image.data, "mimeType": image.mime});
             prompt.push(block);
         }
-        prompt.extend(context::blocks(&items, embedded));
+        prompt.extend(context::blocks(items, embedded));
         prompt.push(json!({"type": "text", "text": context}));
         let result = conn.request(
             "session/prompt",
             json!({"sessionId": session, "prompt": prompt}),
         );
-        finish_turn(&ctx, generation, &session, &conn, result);
+        finish_turn(&ctx, generation, &session, &conn, (draft, before), result);
     });
 }
 
@@ -1063,11 +1062,14 @@ pub fn unqueue(ctx: &Ctx, id: u64) {
     page::touch(ctx, &[Dirty::Chat]);
 }
 
+/// Handles the end of a turn. When the agent wants the user to sign in first, the message
+/// `draft` leaves the chat, which had `before` entries, and is the next one to be sent.
 fn finish_turn(
     ctx: &Ctx,
     generation: u64,
     session: &str,
     conn: &Connection,
+    (draft, before): (Draft, usize),
     result: Result<Value, AcpError>,
 ) {
     // A closed connection takes no message, and the queue waits for the next one.
@@ -1096,6 +1098,14 @@ fn finish_turn(
             }
             Err(error) if error.code == AUTH_REQUIRED && !state.auth.is_empty() => {
                 state.phase = Phase::NeedAuth;
+                state.items.truncate(before);
+                let (text, images, context) = draft;
+                let id = state.enqueue(text, images, context);
+                state.queue.rotate_right(1);
+                if state.stop_sent.is_none() {
+                    state.send_now.get_or_insert(id);
+                }
+                done = true;
             }
             Err(error) if error.code == acp::CLOSED => {}
             Err(error) => {
