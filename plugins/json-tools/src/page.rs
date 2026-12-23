@@ -427,9 +427,14 @@ fn search(
     }
 }
 
+/// Whether `query` is a JSONPath and not a text such as `$ref`.
+fn is_path(query: &str) -> bool {
+    query == "$" || query.starts_with("$.") || query.starts_with("$[")
+}
+
 fn find(root: &Node, query: &str, max: usize) -> Hits {
     let mut hits = Hits::default();
-    if query.starts_with('$') {
+    if is_path(query) {
         let Ok(found) = js_path(query, root) else {
             hits.invalid = true;
             return hits;
@@ -977,7 +982,8 @@ impl View {
             let key = if self.hits.invalid { "invalid" } else { "none" };
             return rows.push(muted(host.tr(key)));
         }
-        let pattern = pattern(self.query.trim()).filter(|_| !self.query.trim().starts_with('$'));
+        let query = self.query.trim();
+        let pattern = pattern(query).filter(|_| !is_path(query));
         let paths: Vec<Path> = self.hits.paths.iter().take(self.shown).cloned().collect();
         for path in paths {
             let Some(node) = root.at_path(&path) else {

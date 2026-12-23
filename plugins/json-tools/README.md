@@ -38,7 +38,7 @@ the items where the field is missing. **Schema** shows a JSON Schema that fits t
 
 ## Searching
 
-The search field finds keys and values. Text that starts with `$` is a JSONPath, for example
+The search field finds keys and values. Text that starts with `$.` or `$[` is a JSONPath, for example
 `$..name` or `$.users[?@.age > 30]`. Up and Down move through the results, Enter shows the selected
 one in the tree and Escape clears the search.
 
