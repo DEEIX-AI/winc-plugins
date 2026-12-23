@@ -846,6 +846,10 @@ impl View {
         else {
             return;
         };
+        if kind == "r" {
+            let find = json!({"page":self.link.page,"tab":self.link.tab,"id":"find"});
+            self.link.host.request_then("winc/focus", find, |_, _| {});
+        }
         match kind {
             "r" => match self.rows.get(i) {
                 Some(Row::Value(path)) => {
