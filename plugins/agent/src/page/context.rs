@@ -18,11 +18,11 @@ pub(super) fn context_nodes(ctx: &Ctx, state: &State) -> Vec<Value> {
         .map(|item| {
             let label = short_name(&item.label(), FILE_WIDTH);
             file_row(vec![
-                json!({"type": "text", "mono": true, "text": label}),
+                lowered(mono(&label)),
                 icon_button(
                     &format!("cr:{}", item.id),
                     ctx.tr(UI_REMOVE),
-                    "winc:delete",
+                    CLOSE_ICON,
                     false,
                 ),
             ])

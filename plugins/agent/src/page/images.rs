@@ -6,8 +6,10 @@ use crate::pictures::{Pic, Skip, Upload};
 
 /// The height of the images the user attached, in logical pixels.
 const USER_HEIGHT: u32 = 96;
-/// The height of the thumbnails above the input and on queued messages.
+/// The height of the thumbnails on queued messages, and above the input, where it is that of the
+/// button beside them.
 const THUMB_HEIGHT: u32 = 48;
+const ATTACHED_HEIGHT: u32 = 28;
 
 /// The node of an image, or a muted line that says why it is not shown. Winc scales an image
 /// that is wider than the panel to its width.
@@ -51,28 +53,24 @@ pub(super) fn queued_images(ctx: &Ctx, state: &State, queued: &Queued) -> Option
     })
 }
 
-/// The thumbnails and the code above the input, each with a button that removes it.
+/// A row for each image and each piece of code above the input, with a button that removes it.
 pub(super) fn attachments_node(ctx: &Ctx, state: &State) -> Value {
-    let thumbs: Vec<Value> = state
+    let mut children: Vec<Value> = state
         .attachments
         .iter()
         .map(|image| {
-            json!({
-                "type": "box",
-                "direction": "row",
-                "gap": 2,
-                "children": [
-                    pic_node(ctx, state, &image.pic, Some(THUMB_HEIGHT)),
-                    icon_button(&format!("ar:{}", image.id), ctx.tr(UI_REMOVE), "winc:delete", false),
-                ],
-            })
+            let thumb = pic_node(ctx, state, &image.pic, Some(ATTACHED_HEIGHT));
+            let id = format!("ar:{}", image.id);
+            file_row(vec![
+                json!({"type": "box", "children": [thumb]}),
+                icon_button(&id, ctx.tr(UI_REMOVE), CLOSE_ICON, false),
+            ])
         })
         .collect();
-    let mut children = Vec::new();
-    if !thumbs.is_empty() {
-        children.push(json!({"type": "box", "direction": "row", "gap": 8, "children": thumbs}));
-    }
     children.extend(context_nodes(ctx, state));
+    if !children.is_empty() {
+        children.push(icons::spacer(1, 4));
+    }
     json!({"type": "box", "id": ATTACHMENTS, "gap": 4, "children": children})
 }
 
