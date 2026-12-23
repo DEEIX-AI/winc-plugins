@@ -3,6 +3,8 @@
 //! the path of the file. Where Winc offers no chooser, the path is typed in a dialog. Files are
 //! read through Winc.
 
+use std::path::Path;
+
 use serde_json::Value;
 use winc_plugin::{Cancel, wire};
 
@@ -13,6 +15,8 @@ use crate::{page, winc};
 
 /// The most images in one message.
 pub const MAX_ATTACHED: usize = 5;
+/// The extensions of the image files that can be attached.
+const EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
 /// Lets the user choose image files and attaches them. Winc without a file chooser gets a
 /// dialog for the path of one file.
@@ -25,7 +29,7 @@ pub fn pick(ctx: &Ctx) {
             &ctx.host,
             &Cancel::default(),
             &ctx.tr(UI_ATTACH),
-            (&["png", "jpg", "jpeg", "gif", "webp"], true),
+            (&EXTENSIONS, true),
         );
         match reply {
             Ok(paths) => attach_all(ctx, &Workspace::local(""), &paths),
@@ -48,16 +52,61 @@ pub fn pick(ctx: &Ctx) {
     if let Ok(Some(text)) = reply {
         let text = text.trim().trim_matches(['"', '\'']);
         if !text.is_empty() {
-            attach_all(ctx, &root, &[resolve(&root, text)]);
+            attach_all(ctx, &root, &[root.join(text)]);
         }
     }
 }
 
-/// Attaches the files dropped on the input. They are files of this machine.
+/// Attaches the images dropped on the input and adds the paths of the other files to its text.
+/// They are files of this machine, so a path means nothing to an agent on a host.
 pub fn dropped(ctx: &Ctx, paths: &[String]) {
-    if accepts(ctx) {
-        attach_all(ctx, &Workspace::local(""), paths);
+    let root = ctx.lock().workspace.clone();
+    let (named, images): (Vec<String>, Vec<String>) = match root.filter(|w| w.host.is_none()) {
+        Some(root) => {
+            let (images, files): (Vec<_>, Vec<_>) =
+                paths.iter().cloned().partition(|path| is_image(path));
+            let names = files.iter().map(|path| name_in(&root, path)).collect();
+            (names, images)
+        }
+        None => (Vec::new(), paths.to_vec()),
+    };
+    if !images.is_empty() && accepts(ctx) {
+        attach_all(ctx, &Workspace::local(""), &images);
     }
+    if named.is_empty() {
+        return;
+    }
+    let text = {
+        let mut state = ctx.lock();
+        if !state.input.is_empty() && !state.input.ends_with(char::is_whitespace) {
+            state.input.push(' ');
+        }
+        for name in named {
+            state.input.push_str(&name);
+            state.input.push(' ');
+        }
+        state.input.clone()
+    };
+    winc::set_input(&ctx.host, page::INPUT, &text);
+    page::touch(ctx, &[Dirty::Commands]);
+    let _ = winc::focus_input(&ctx.host, &Cancel::default(), page::INPUT);
+}
+
+fn is_image(path: &str) -> bool {
+    let extension = Path::new(path).extension().unwrap_or_default();
+    EXTENSIONS
+        .iter()
+        .any(|known| extension.eq_ignore_ascii_case(known))
+}
+
+/// `path` relative to the folder `root`, or as it is when it lies outside.
+fn name_in(root: &Workspace, path: &str) -> String {
+    root.resolve(path)
+        .and_then(|file| {
+            let name = Path::new(&file).strip_prefix(&root.path).ok()?;
+            name.to_str().map(str::to_owned)
+        })
+        .unwrap_or_else(|| path.to_owned())
 }
 
 /// Attaches an image pasted into the input. `data` is base64.
@@ -99,24 +148,6 @@ fn menu_paths(context: &Value) -> Vec<String> {
     (0..paths.len())
         .filter_map(|at| path(&paths[at], remote.get(at).unwrap_or(&Value::Null)))
         .collect()
-}
-
-/// The absolute path that `text` names in the folder `root`.
-fn resolve(root: &Workspace, text: &str) -> String {
-    if root.host.is_some() {
-        if text.starts_with('/') {
-            return text.to_owned();
-        }
-        return format!("{}/{text}", root.path.trim_end_matches('/'));
-    }
-    let path = std::path::Path::new(text);
-    if path.is_absolute() {
-        return text.to_owned();
-    }
-    std::path::Path::new(&root.path)
-        .join(path)
-        .to_string_lossy()
-        .into_owned()
 }
 
 /// Whether images can be attached now. A notice says why not.

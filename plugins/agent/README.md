@@ -105,7 +105,9 @@ more.
 
 When the agent says it accepts images, an attach button appears left of the dropdowns beside
 **Send**. There are four ways to attach an image. Paste an image from the clipboard into the
-input. Drag image files from the file manager or the file tree onto the input. Choose the attach
+input. Drag image files from the file manager or the file tree onto the input. Other files that you
+drop there add their path to the text, relative to the folder, when the folder is on this machine.
+Choose the attach
 button to open the file chooser for PNG, JPEG, GIF and WebP files, where several files can be
 chosen. Or right-click an image file in the file tree, or its tab, and choose **Attach to Agent
 chat**. PNG, JPEG, GIF and WebP files up to 3 MB are accepted, up to 5 for one message. A file
