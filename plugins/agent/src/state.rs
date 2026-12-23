@@ -464,7 +464,8 @@ impl State {
             .collect()
     }
 
-    /// Adds `text` to the last entry when it is part of the same message, else starts one.
+    /// Adds `text` to the last entry when it is part of the same message, else starts one. The
+    /// second value tells whether the entry was not visible before, because it is new or blank.
     pub fn add_message(
         &mut self,
         message: Option<String>,
@@ -478,8 +479,9 @@ impl State {
                     message: at,
                     text: shown,
                 } if !thought && (message.is_none() || *at == message) => {
+                    let blank = shown.trim().is_empty();
                     shown.push_str(text);
-                    return (*id, false);
+                    return (*id, blank);
                 }
                 Item::Thought {
                     id,
@@ -487,8 +489,9 @@ impl State {
                     text: shown,
                     ..
                 } if thought && (message.is_none() || *at == message) => {
+                    let blank = shown.trim().is_empty();
                     shown.push_str(text);
-                    return (*id, false);
+                    return (*id, blank);
                 }
                 _ => {}
             }
