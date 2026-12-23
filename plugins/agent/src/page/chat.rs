@@ -57,7 +57,7 @@ fn first_visible(state: &State, end: usize) -> usize {
     let (mut bytes, mut lines) = (0, 0);
     for (at, item) in state.items[..end].iter().enumerate().rev() {
         let (size, count) = match item {
-            Item::User(text) | Item::Notice { text, .. } | Item::Boundary(text) => (text.len(), 2),
+            Item::User(text) | Item::Notice { text, .. } => (text.len(), 2),
             Item::Agent { text, .. } | Item::Thought { text, .. } => (
                 text.len().min(MAX_BYTES),
                 text.lines().filter(|line| !line.trim().is_empty()).count() + 1,
@@ -165,11 +165,6 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
                 tone: "muted",
             } => muted(text.as_str()),
             Item::Notice { text, tone } => json!({"type": "text", "tone": tone, "text": text}),
-            Item::Boundary(text) => json!({
-                "type": "box",
-                "gap": 6,
-                "children": [{"type": "separator"}, muted(text.as_str())],
-            }),
         });
         calls = false;
     }

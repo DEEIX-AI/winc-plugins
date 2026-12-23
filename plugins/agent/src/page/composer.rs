@@ -76,8 +76,6 @@ fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
             STATUS_APPROVAL
         } else if state.prompting {
             UI_PLACEHOLDER_QUEUE
-        } else if matches!(state.phase, Phase::Working(_)) {
-            UI_PLACEHOLDER_CONNECTING
         } else if state.commands.is_empty() {
             UI_PLACEHOLDER
         } else {
@@ -169,33 +167,27 @@ pub(super) fn composer_node(ctx: &Ctx, state: &State) -> Value {
     })
 }
 
-/// A message that is not sent yet, with a line that says when it is sent and links to send it at
-/// once or to remove it.
+/// A message that is not sent yet, with its state and the buttons that send it at once and
+/// remove it.
 pub(super) fn queued_node(ctx: &Ctx, state: &State, queued: &Queued) -> Value {
     let note = match state.phase {
         _ if state.paused => UI_QUEUED_PAUSED,
         Phase::Ready if state.prompting => UI_QUEUED,
-        Phase::Working(_) => UI_QUEUED_CONNECTING,
+        Phase::Working(_) => UI_QUEUED,
         _ => UI_QUEUED_PAUSED,
     };
-    let mut links = Vec::new();
+    let mut row = vec![lowered(muted(ctx.tr(note)))];
     if state.phase == Phase::Ready {
         let send = if state.prompting {
             UI_STOP_AND_SEND
         } else {
             UI_SEND_NOW
         };
-        links.push(json!({
-            "type": "link",
-            "id": format!("qs:{}", queued.id),
-            "text": ctx.tr(send),
-        }));
+        let id = format!("qs:{}", queued.id);
+        row.push(icon_button(&id, ctx.tr(send), "winc:send", false));
     }
-    links.push(json!({
-        "type": "link",
-        "id": format!("qr:{}", queued.id),
-        "text": ctx.tr(UI_REMOVE),
-    }));
+    let id = format!("qr:{}", queued.id);
+    row.push(icon_button(&id, ctx.tr(UI_REMOVE), CLOSE_ICON, false));
     let mut children = Vec::new();
     if !queued.text.is_empty() {
         children.push(json!({"type": "text", "text": clip(&queued.text, MAX_TEXT)}));
@@ -204,7 +196,6 @@ pub(super) fn queued_node(ctx: &Ctx, state: &State, queued: &Queued) -> Value {
         children.push(muted(labels(&queued.context)));
     }
     children.extend(queued_images(ctx, state, queued));
-    children.push(muted(ctx.tr(note)));
-    children.push(json!({"type": "box", "direction": "row", "gap": 12, "children": links}));
+    children.push(file_row(row));
     json!({"type": "box", "style": "card", "gap": 4, "children": children})
 }

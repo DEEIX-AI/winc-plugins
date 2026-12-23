@@ -5,16 +5,10 @@ use crate::history::{self, Day};
 
 /// The room that Winc leaves around the content of a click target.
 const ROW_PAD: u32 = 6;
-/// The distance from the left edge of an entry of the picker to its name.
-const NAME_INDENT: u32 = 30;
 
-/// The title of a view and the button that closes it, at the right edge.
-fn heading(ctx: &Ctx, title: String) -> Value {
-    file_row(vec![
-        icons::spacer(2, 1),
-        lowered(bold(title)),
-        icon_button("backchat", ctx.tr(UI_BACK_TO_CHAT), CLOSE_ICON, false),
-    ])
+/// The button that closes a view.
+fn close_button(ctx: &Ctx) -> Value {
+    icon_button("backchat", ctx.tr(UI_BACK_TO_CHAT), CLOSE_ICON, false)
 }
 
 /// The top bar, the confirmation that may be open, and the view.
@@ -31,7 +25,11 @@ pub(super) fn history_nodes(ctx: &Ctx, state: &State) -> Value {
         ctx,
         state,
         vec![
-            heading(ctx, ctx.tr(UI_HISTORY_TITLE)),
+            file_row(vec![
+                icons::spacer(2, 1),
+                lowered(bold(ctx.tr(UI_HISTORY))),
+                close_button(ctx),
+            ]),
             history_node(ctx, state),
         ],
     )
@@ -171,10 +169,8 @@ fn remark(ctx: &Ctx, state: &State, agent: &AgentInfo) -> String {
         .as_ref()
         .is_some_and(|place| place.host.is_some());
     match agent.readiness().filter(|_| !remote) {
-        _ if state.chosen(&agent.id) => String::new(),
-        Some(Readiness::NeedsNode) => ctx.tr(UI_NEEDS_NODE),
-        Some(Readiness::Cached) => ctx.tr(UI_INSTALLED),
-        Some(Readiness::Downloads) | None => String::new(),
+        Some(Readiness::NeedsNode) if !state.chosen(&agent.id) => ctx.tr(UI_NEEDS_NODE),
+        _ => String::new(),
     }
 }
 
@@ -224,7 +220,7 @@ fn custom_entry(ctx: &Ctx, state: &State) -> Value {
             false,
         ));
     }
-    let mut nodes = vec![agent_row(
+    let row = agent_row(
         ctx,
         Entry {
             label: if saved {
@@ -238,14 +234,8 @@ fn custom_entry(ctx: &Ctx, state: &State) -> Value {
             trailing,
             agent: &custom,
         },
-    )];
-    let note = if current && state.connection.is_some() {
-        UI_CUSTOM_RECONNECT_NOTE
-    } else {
-        UI_CUSTOM_ABOUT
-    };
-    nodes.push(inset(NAME_INDENT, muted(ctx.tr(note))));
-    json!({"type": "box", "id": CUSTOM_ENTRY, "gap": 4, "children": nodes})
+    );
+    json!({"type": "box", "id": CUSTOM_ENTRY, "children": [row]})
 }
 
 /// The nodes of the picker that depend on the search and the highlight, with their ids.
@@ -278,8 +268,13 @@ pub(super) fn picker_nodes(ctx: &Ctx, state: &State) -> Value {
         ctx,
         state,
         vec![
-            heading(ctx, ctx.tr(UI_AGENT)),
-            picker_search(ctx, state),
+            file_row(vec![
+                json!({"type": "box", "gap": 0, "children": [
+                    icons::spacer(1, 2),
+                    picker_search(ctx, state),
+                ]}),
+                close_button(ctx),
+            ]),
             list.1,
             json!({"type": "separator"}),
             custom.1,

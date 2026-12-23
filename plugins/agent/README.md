@@ -10,16 +10,15 @@ commands, and changes files. Review the changes under the chat and choose which 
 Hover over the status dot right of the agent button to check the connection or over the agent
 button to see the chat title.
 The agent button shows the icon and name of the agent with a down arrow. Choose it to open the
-picker. It has the heading **Choose an agent** with a close button at the right end, a search box
+picker. It has a search box with a close button at the right end
 and one row for each agent. The search box has the focus, so type a name to search. **Up** and
 **Down** move the highlighted row and wrap around at the ends, **Enter** switches to the
 highlighted agent and **Escape** returns to the chat. Choosing a row switches to that agent too.
 Each row has the icon and the name of the agent, a muted remark behind the name when one applies
-and a check at the right end for the current agent. The remark says **Installed** when the agent
-is in the cache of the plugin and **Needs Node.js** when it is an npm package that is not
-installed and `npm` is not on the `PATH`. For a folder on an SSH host no remark shows, because
+and a check at the right end for the current agent. The remark says **Needs Node.js**
+when the agent is an npm package that is not installed and `npm` is not on the `PATH`. For a folder on an SSH host no remark shows, because
 the agents are cached on the host.
-**Custom** stays below a separator with a line that says what it does. The search matches the
+**Custom** stays below a separator. The search matches the
 names, and **No matching agents** shows when none does. Switching ends the previous agent’s
 process. Choose the close button, press **Escape** in the search box or choose the agent button
 again to return to the chat without switching.
@@ -34,9 +33,8 @@ The first time you open the panel it shows the picker, and nothing is downloaded
 you choose an agent. If you go back to the chat without choosing, your first message or
 **Reconnect** starts the agent named in the top bar. Later the agent starts when the panel opens
 and again when you pick another agent. While the chat is
-empty, the panel shows the icon of the agent, large and faded, in the colour of its brand, above
-the sentence **Ask a question or describe a change.** It also stands above the text while the
-agent starts, when it asks you to sign in and when it fails. Agents without a known brand colour
+empty, the panel shows the icon of the agent, large and faded, in the colour of its brand, and
+no text. It also stands above the text while the agent starts, when it asks you to sign in and when it fails. Agents without a known brand colour
 get a neutral grey. The icon makes room while something shows above the input, such as the list
 of commands, a confirmation or the changed files. Type a message and press **Enter** or choose
 **Send**. **Shift+Enter** starts a new line. **Stop** ends a reply and **New chat** opens a new
@@ -45,10 +43,8 @@ the agent anew. Open or close the panel with the
 button at the right end of the status bar. The panel sits on the right of the editor, and you can
 drag its edge to resize it.
 
-While the agent is not running, the chat says **Send a message to reconnect** with a
-**Reconnect** button. If the agent program ends or cannot start, the chat says **Not connected
-to** the agent with a short reason and a **Reconnect** button. A longer text is under **Show
-details**, and the status dot tells the reason on hover. Sending the next message starts the agent
+While the agent is not running, the chat shows a **Reconnect** button. If the agent program ends or cannot start, the chat says **Not connected
+to** the agent with a short reason and a **Reconnect** button. A longer text is under **Details**, and the status dot tells the reason on hover. Sending the next message starts the agent
 again before it is sent. If the agent starts again while the chat shows an earlier conversation,
 the chat adds a notice that the agent starts a new chat and cannot see the messages above.
 
@@ -62,14 +58,14 @@ and afterwards it reads **Thought**. The working line sits above any queued mess
 queue stays last.
 
 The input stays enabled while the agent works, and its placeholder reads **Queue a follow-up…**,
-or **Waiting for your approval** while a permission request is open. While the agent starts, you
+or **Waiting for approval** while a permission request is open. While the agent starts, you
 can already type a message, which is sent when the agent is ready.
-A message sent with **Enter** during a reply joins the queue and appears in the chat with the line
-**Sends after this reply**, with a **Stop and send** link and a **Remove** link. **Stop and send**
+A message sent with **Enter** during a reply joins the queue and appears in the chat with the word
+**Queued** and two icon buttons at the right end, **Stop and send** and **Remove**. **Stop and send**
 stops the current reply, waits for it to end and sends that message. When a reply ends normally,
 the queued messages are sent one at a time in order. **Stop** ends the reply with the notice
-**Reply stopped.** and sends nothing, and the messages that are left say **Not sent yet**, each
-with a **Send now** link. A reply that ends with an error pauses them too. They stay paused
+**Stopped** and sends nothing, and the messages that are left say **Not sent**, each with a
+**Send now** button. A reply that ends with an error pauses them too. They stay paused
 when you send another message, until you choose **Send now**. Queued messages are dropped when you start a new chat or switch
 agents.
 
@@ -77,13 +73,13 @@ A link to a file of the folder in a message opens the file, at its line when the
 
 Each tool call is one row with its icon, title, line counts and status. Rows that have details show
 a right or down arrow first. Choose the row to open or close them. The details show what the row
-does not say: a title that was cut, the full command, the end of the output, which says **Last 4
-lines** when the output is longer, and a **Diff** button, with the path and the line counts of
+does not say: a title that was cut, the full command, the last 4 lines of the output, with **…** above them when
+the output is longer, and a **Diff** button, with the path and the line counts of
 each file when there are several. They say how many more diffs are not shown when there are more
 than five.
 
-A long chat shows its newest part. **Show earlier messages** at the top shows the part before it,
-and **Show latest messages** goes back to the end.
+A long chat shows its newest part. **Earlier messages** at the top shows the part before it,
+and **Latest messages** goes back to the end.
 
 When the agent offers commands, the placeholder of the input mentions `/`. Typing `/` at the start
 of the input lists the matching commands above the input, those that start with the typed text
@@ -94,7 +90,7 @@ is highlighted when the list opens and whenever the typed text changes. While th
 in view. **Tab** or **Enter** replaces the input with `/` and the highlighted command followed by
 a space, as choosing the row does, and **Enter** does not send. **Escape** closes the list until
 you change the input. While the list is hidden, **Enter** sends the message. When more commands
-match than are listed, the list ends with **Type more to narrow the results**.
+match than are listed, the list ends with **Type to see more**.
 
 ## Images
 
@@ -125,22 +121,21 @@ Agents that do not accept images get no attach button, and the menu entry says s
 ## Chat history
 
 The history button in the top bar, available while the agent is ready and idle, replaces the chat
-with the heading **Chat history**, a close button at the right end and the past chats of the current
+with the heading **History**, a close button at the right end and the past chats of the current
 agent and folder, newest first. They are grouped under **Today**, **Yesterday** and **Earlier**
 by the local calendar day. Each shows its title in full, wrapped when it is long, with how long ago
-it was in muted text below, and the open chat has a check at the right end. Without chats the view says
-that there are no chats yet for this agent in this folder. The list comes from the agent when it
+it was in muted text below, and the open chat has a check at the right end. Without chats the view says **No chats
+yet**. The list comes from the agent when it
 can list its sessions. Otherwise it holds the chats
 this plugin started, up to 50 for each agent, which are kept with their id, title, time, agent and
 folder in the data folder of the plugin. A title is the one of the agent or the first message.
 
-Choose a chat to load it. An agent that can load sessions replays the messages into the chat, and
-a separator with the muted line **Chat resumed** closes the replay. The block of context that the
+Choose a chat to load it. An agent that can load sessions replays the messages into the chat. The block of context that the
 plugin adds to each message is left out of the replayed text. An
 agent that can only resume sessions continues the chat without showing the earlier messages and
 says so. If the agent can do neither, the view shows the first message with a note that this agent
-cannot resume chats and a **Back to history** button. If the agent cannot open the chat, the chat
-starts empty with the notice **Couldn’t reopen this chat. Started a new chat instead.** Replayed
+cannot reopen chats and a **Back to history** button. If the agent cannot open the chat, the chat
+starts empty with a notice that it is a new one. Replayed
 file changes are shown on their tool calls but are not added to the list of changes under the
 chat. **New chat** always opens a fresh session.
 
@@ -174,13 +169,12 @@ stalls, the agent ends and the chat shows the error with a **Reconnect** button.
 ## Agents and sign in
 
 The agent does the signing in. After it starts, it may list sign in methods. The chat then shows
-the heading **Sign in to** the agent, one line and the methods as buttons, and the placeholder of
-the input and the status dot say that signing in starts the chat.
+the heading **Sign in to** the agent and the methods as buttons, and the placeholder of the input
+and the status dot say **Sign in first**.
 
 - An agent method, such as signing in with a ChatGPT or Google account, is started by the agent,
   usually in your browser. Wait for it to finish.
-- A terminal method has a terminal icon and shows its command, in full when you hover over the
-  button. Choose the button to run it in a Winc terminal. When the command ends, the plugin starts the agent again. While it runs, the chat
+- A terminal method has a terminal icon and shows its command when you hover over the button. Choose the button to run it in a Winc terminal. When the command ends, the plugin starts the agent again. While it runs, the chat
   says to complete the sign in in the terminal. If the terminal cannot be opened, the error
   appears in the chat.
 
@@ -204,9 +198,9 @@ CLI and Custom.
 ### Custom agent
 
 Choose **Custom** to run a command of your own. It must speak the Agent Client Protocol on standard
-input and output. While no command is saved, the picker offers **Set up custom agent…** and the
-panel shows a setup view with a **Command** box, an **Arguments** box and the hint that takes one
-argument per line and that the command must speak ACP. **Save and connect**, which starts the
+input and output. While no command is saved, the picker offers **Custom…** and the
+panel shows a setup view with a **Command** box and an **Arguments** box that takes one argument
+per line. **Save and connect**, which starts the
 agent, stays dimmed while the command is empty. The composer stays disabled until a command is
 saved. The command and arguments are kept in the data folder of the plugin.
 Once a command is saved, the chat shows it as a muted line, and a chat that is not running shows
@@ -262,7 +256,7 @@ texts of the tool call, never the file on disk. **Allow once** is the main butto
 next to it, and the other options follow as buttons with the wording of the agent. When the agent
 asks to change its mode, such as to leave the planning, the card has the title of the request and
 every button keeps the wording of the agent. While a request waits, the status dot, the
-placeholder of the input and an item in the status bar say that the agent waits for your approval.
+placeholder of the input and an item in the status bar say that the agent waits for approval.
 
 When an agent writes through Winc in a folder on this machine, the editor saves the change as one
 undo step and creates any missing files and folders. Some agents write files themselves and report a diff on a tool call.

@@ -1,7 +1,6 @@
 //! The top bar and the view that stands in for the chat while the agent is not ready.
 
 use super::*;
-use crate::actions::name_of;
 
 pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
     let agent = agents::find(&state.agents, &state.provider);
@@ -59,8 +58,8 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
     json!({"type": "box", "id": HEAD, "direction": "row", "gap": 4, "children": children})
 }
 
-/// The sign in methods: a button for each with its description below. A method that runs in a
-/// terminal also shows its command, with the whole command as the tooltip.
+/// The sign in methods: a button for each with its description below. The button of a method that
+/// runs in a terminal has the command as its tooltip.
 fn auth_nodes(ctx: &Ctx, state: &State, agent: &AgentInfo) -> Vec<Value> {
     let mut children = Vec::new();
     for (at, method) in state.auth.iter().enumerate() {
@@ -74,13 +73,8 @@ fn auth_nodes(ctx: &Ctx, state: &State, agent: &AgentInfo) -> Vec<Value> {
                 let mut open = button(format!("authrun:{at}"), method.name.clone(), false);
                 open["icon"] = json!("winc:terminal");
                 if let Some(launch) = &state.launch {
-                    let whole = command_line(launch, args);
-                    open["tooltip"] = json!(clip(&whole, 500));
-                    let short = Launch {
-                        program: name_of(&launch.program),
-                        ..launch.clone()
-                    };
-                    lines.push(muted(command_line(&short, args)));
+                    let command = command_line(launch, args);
+                    open["tooltip"] = json!(clip(&command, 500));
                 }
                 open
             }
@@ -116,15 +110,20 @@ fn custom_setup_nodes(ctx: &Ctx, state: &State) -> Vec<Value> {
     }
     nodes.extend([
         muted(ctx.tr(UI_CUSTOM_COMMAND)),
-        json!({"type": "input", "id": CUSTOM_COMMAND, "value": state.custom_draft.0}),
+        json!({
+            "type": "input",
+            "id": CUSTOM_COMMAND,
+            "placeholder": ctx.tr(UI_CUSTOM_COMMAND_HINT),
+            "value": state.custom_draft.0,
+        }),
         muted(ctx.tr(UI_CUSTOM_ARGS)),
         json!({
             "type": "input",
             "id": CUSTOM_ARGS,
             "multiline": true,
+            "placeholder": ctx.tr(UI_CUSTOM_ARGS_HINT),
             "value": state.custom_draft.1,
         }),
-        muted(ctx.tr(UI_CUSTOM_ARGS_HINT)),
     ]);
     let mut buttons = vec![save_node(ctx, state)];
     if !state.memory.custom_command.trim().is_empty() {
@@ -189,8 +188,8 @@ fn failure_nodes(ctx: &Ctx, state: &State, agent: &AgentInfo, message: &str) -> 
     nodes
 }
 
-/// What the thread area shows when the agent is not ready for a chat. The sentence of an empty
-/// chat sits here too.
+/// What the thread area shows when the agent is not ready for a chat. The icon of an empty chat
+/// sits here too.
 pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
     if custom_setup_shown(state) {
         let form = custom_setup_nodes(ctx, state);
@@ -204,24 +203,16 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
     }
     match &state.phase {
         Phase::Ready => {
-            if chat_empty(state) {
-                children.push(muted(ctx.tr(UI_EMPTY)));
-                if saved {
-                    children.push(custom_command_line(state));
-                }
+            if chat_empty(state) && saved {
+                children.push(custom_command_line(state));
             }
         }
-        Phase::Failed(message) if state.workspace.is_none() => {
-            children.push(muted(message.clone()));
-        }
+        Phase::Failed(_) if state.workspace.is_none() => {}
         Phase::Idle | Phase::Failed(_) => {
             if let Phase::Failed(message) = &state.phase {
                 children.extend(failure_nodes(ctx, state, &agent, message));
-            } else {
-                children.push(muted(ctx.tr(UI_RECONNECT_HINT)));
-                if state.workspace.is_some() {
-                    children.push(button("retry".to_owned(), ctx.tr(UI_RECONNECT), false));
-                }
+            } else if state.workspace.is_some() {
+                children.push(button("retry".to_owned(), ctx.tr(UI_RECONNECT), true));
             }
             if saved {
                 children.push(custom_command_line(state));
@@ -240,7 +231,6 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
             } else {
                 let title = ctx.format(UI_SIGN_IN_TITLE, &[("agent", &agent.name)]);
                 children.push(json!({"type": "text", "text": title}));
-                children.push(muted(ctx.tr(UI_SIGN_IN_HINT)));
                 children.extend(auth_nodes(ctx, state, &agent));
             }
         }

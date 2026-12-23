@@ -67,15 +67,15 @@ fn question(lines: Vec<Value>, yes: (String, bool), no: String) -> Value {
 /// The card that asks before a new chat, another agent or an opened chat drops a running reply
 /// or queued messages.
 fn leave_card(ctx: &Ctx, state: &State, leave: &Leave) -> Value {
-    let mut lines = Vec::new();
-    for (shown, key) in [
+    let lost: Vec<String> = [
         (state.prompting, CONFIRM_RUNNING),
         (!state.queue.is_empty(), CONFIRM_QUEUED),
-    ] {
-        if shown {
-            lines.push(json!({"type": "text", "text": ctx.tr(key)}));
-        }
-    }
+    ]
+    .into_iter()
+    .filter(|(shown, _)| *shown)
+    .map(|(_, key)| ctx.tr(key))
+    .collect();
+    let lines = vec![json!({"type": "text", "text": lost.join(" · ")})];
     let yes = match leave {
         Leave::NewChat => ctx.tr(CONFIRM_STOP_NEW),
         Leave::Agent(id) => ctx.format(

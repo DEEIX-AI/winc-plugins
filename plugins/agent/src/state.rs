@@ -195,8 +195,6 @@ pub enum Item {
         text: String,
         tone: &'static str,
     },
-    /// A muted separator that marks where an earlier session ends.
-    Boundary(String),
 }
 
 /// What a confirmation asks before it starts a new chat.

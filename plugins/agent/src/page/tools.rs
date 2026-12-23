@@ -19,18 +19,14 @@ fn last_lines(text: &str, count: usize) -> &str {
     &text[start..]
 }
 
-/// The end of the output as a code node. A label says so when only the last lines are shown.
-fn output_nodes(ctx: &Ctx, state: &State, text: &str) -> Vec<Value> {
+/// The end of the output as a code node. A first line of three dots stands for the lines left out.
+fn output_node(state: &State, text: &str) -> Value {
     let whole = text.trim_end();
     let tail = relative(state, last_lines(text, TAIL_LINES));
     let start = tail.ceil_char_boundary(tail.len().saturating_sub(MAX_TOOL_TEXT));
-    let mut nodes = Vec::new();
-    if relative(state, whole).len() > tail.len() - start {
-        let count = TAIL_LINES.to_string();
-        nodes.push(muted(ctx.format(UI_LAST_LINES, &[("count", &count)])));
-    }
-    nodes.push(json!({"type": "code", "text": &tail[start..]}));
-    nodes
+    let more = relative(state, whole).len() > tail.len() - start;
+    let dots = if more { "…\n" } else { "" };
+    json!({"type": "code", "text": format!("{dots}{}", &tail[start..])})
 }
 
 /// The text without the code fence around it.
@@ -129,7 +125,7 @@ fn tool_details(
     }
     let text = tool_text(tool, unfenced);
     if !text.trim().is_empty() {
-        children.extend(output_nodes(ctx, state, &text));
+        children.push(output_node(state, &text));
     }
     for content in &tool.content {
         if let Content::Terminal(id) = content
@@ -137,7 +133,7 @@ fn tool_details(
             && !term.tail.trim().is_empty()
             && term.tail.trim() != text.trim()
         {
-            children.extend(output_nodes(ctx, state, &term.tail));
+            children.push(output_node(state, &term.tail));
         }
     }
     if names_the_file(state, tool, title) {
