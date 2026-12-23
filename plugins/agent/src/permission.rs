@@ -1,6 +1,6 @@
 //! The permission requests of the agent.
 
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 
 use serde_json::{Value, json};
@@ -28,9 +28,14 @@ pub fn withdraw(ctx: &Ctx, generation: u64, request: &Value) {
     }
 }
 
-/// `session/request_permission`: the options appear on the tool call and the reply waits for
-/// the user.
-pub fn answer(ctx: &Ctx, request: &Value, params: &Value) -> Result<Value, AcpError> {
+/// A shown permission request: the id of its tool call and where the choice of the user arrives.
+pub struct Asked {
+    id: String,
+    choice: Receiver<Option<String>>,
+}
+
+/// `session/request_permission`: the options appear on the tool call.
+pub fn ask(ctx: &Ctx, request: &Value, params: &Value) -> Result<Asked, AcpError> {
     let Some((report, options)) = acp::permission_request(params) else {
         return Err(AcpError::new(
             acp::INVALID_PARAMS,
@@ -61,14 +66,19 @@ pub fn answer(ctx: &Ctx, request: &Value, params: &Value) -> Result<Value, AcpEr
         (dirty, id)
     };
     page::touch(ctx, &[dirty, Dirty::Status, Dirty::Actions]);
+    Ok(Asked { id, choice })
+}
+
+/// Waits for the choice of the user and makes the reply to the request.
+pub fn answer(ctx: &Ctx, Asked { id, choice }: &Asked) -> Value {
     let outcome = match choice.recv() {
         Ok(Some(option)) => {
             // The user may have saved the files while the request waited.
-            let files = ctx.lock().files_to_keep_again(&id);
-            review::keep_texts(ctx, &id, files);
+            let files = ctx.lock().files_to_keep_again(id);
+            review::keep_texts(ctx, id, files);
             json!({"outcome": "selected", "optionId": option})
         }
         _ => json!({"outcome": "cancelled"}),
     };
-    Ok(json!({"outcome": outcome}))
+    json!({"outcome": outcome})
 }

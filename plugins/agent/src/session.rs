@@ -1187,10 +1187,16 @@ fn incoming(ctx: &Ctx, generation: u64, conn: &Arc<Connection>, message: Incomin
                 conn.respond(&id, Err(AcpError::new(acp::INTERNAL, "The session ended.")));
                 return;
             }
+            // The next message of the agent may withdraw the request.
+            let asked = (method == "session/request_permission")
+                .then(|| permission::ask(ctx, &id, &params));
             let (ctx, conn) = (ctx.clone(), conn.clone());
             thread::spawn(move || {
+                if let Some(asked) = asked {
+                    conn.respond(&id, asked.map(|asked| permission::answer(&ctx, &asked)));
+                    return;
+                }
                 let result = match method.as_str() {
-                    "session/request_permission" => permission::answer(&ctx, &id, &params),
                     "fs/read_text_file" => files::read(&ctx, &params),
                     "fs/write_text_file" => files::write(&ctx, &params),
                     "terminal/create" => terminals::create(&ctx, &params),
