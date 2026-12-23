@@ -327,13 +327,15 @@ pub fn number(word: &str) -> Option<Box<str>> {
     Some(out.into())
 }
 
-/// The value of an unquoted YAML scalar.
+/// The value of an unquoted YAML scalar. A whole number keeps its leading zeros, which some
+/// tools read as octal.
 pub fn plain(text: &str) -> Kind {
     match text {
         "" | "~" | "null" | "Null" | "NULL" => Kind::Null,
         "true" | "True" | "TRUE" => Kind::Bool(true),
         "false" | "False" | "FALSE" => Kind::Bool(false),
         "NaN" | "Infinity" | "+Infinity" | "-Infinity" => Kind::Text(text.to_owned()),
+        _ if text.bytes().all(|b| b.is_ascii_digit()) => Kind::Number(text.into()),
         _ => match number(text) {
             Some(n) => Kind::Number(n),
             None => Kind::Text(text.to_owned()),

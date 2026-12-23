@@ -12,12 +12,35 @@ pub struct Unfit {
     pub path: Path,
 }
 
-/// JSON of `node`, with two spaces per level when `pretty`. Ends early once the text
-/// holds more than `limit` bytes.
+/// JSON of `node`, with two spaces per level when `pretty`, where `NaN` and `Infinity` stay
+/// words. Ends early once the text holds more than `limit` bytes.
 pub fn json(node: &Node, pretty: bool, limit: usize) -> String {
     let mut out = String::new();
     write_json(node, pretty.then_some(0), limit, &mut out);
     out
+}
+
+/// JSON of `node` for a file.
+pub fn json_file(node: &Node) -> Result<String, Unfit> {
+    match infinite(node) {
+        Some(path) => Err(Unfit {
+            key: "unfit.json",
+            path,
+        }),
+        None => Ok(json(node, true, usize::MAX) + "\n"),
+    }
+}
+
+/// The path of the first number that is `NaN` or infinite.
+fn infinite(node: &Node) -> Option<Path> {
+    if let Kind::Number(n) = &node.kind {
+        return n.ends_with(['N', 'y']).then(Path::new);
+    }
+    node.children().find_map(|(seg, child)| {
+        let mut path = infinite(child)?;
+        path.insert(0, seg);
+        Some(path)
+    })
 }
 
 fn write_json(node: &Node, level: Option<usize>, limit: usize, out: &mut String) {
@@ -31,8 +54,7 @@ fn write_json(node: &Node, level: Option<usize>, limit: usize, out: &mut String)
     match &node.kind {
         Kind::Null => *out += "null",
         Kind::Bool(b) => *out += if *b { "true" } else { "false" },
-        Kind::Number(n) if n.ends_with(|c: char| c.is_ascii_digit()) => *out += n,
-        Kind::Number(_) => *out += "null",
+        Kind::Number(n) => *out += &read::number(n).unwrap_or_default(),
         Kind::Text(text) => quote(text, out),
         Kind::List(_) | Kind::Map(_) => {
             let map = matches!(node.kind, Kind::Map(_));

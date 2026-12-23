@@ -63,6 +63,7 @@
   "large": "There are too many matches to save. Narrow the search.",
   "taken": "Too many files with this name exist in the folder.",
   "unwritten": "Couldn’t write the file: {reason}",
+  "unfit.json": "JSON has no NaN or infinity, which is the value of {path}.",
   "unfit.toml": "TOML needs an object at the top.",
   "unfit.null": "TOML has no null, which is the value of {path}.",
   "unfit.number": "The number at {path} is too large for TOML.",

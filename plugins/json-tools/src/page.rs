@@ -1178,7 +1178,7 @@ impl View {
             return;
         };
         let (text, extension) = match format {
-            0 => (Ok(write::json(node, true, usize::MAX) + "\n"), "json"),
+            0 => (write::json_file(node), "json"),
             1 => (Ok(write::yaml(node)), "yaml"),
             2 => (write::toml(node), "toml"),
             _ => (write::csv(node), "csv"),

@@ -63,6 +63,7 @@
   "large": "匹配项过多，无法保存。请缩小搜索范围。",
   "taken": "文件夹中同名文件过多。",
   "unwritten": "无法写入文件：{reason}",
+  "unfit.json": "JSON 没有 NaN 和无穷大，而 {path} 是这样的值。",
   "unfit.toml": "TOML 的最外层必须是对象。",
   "unfit.null": "TOML 没有 null，而 {path} 的值是 null。",
   "unfit.number": "{path} 的数字超出 TOML 的范围。",

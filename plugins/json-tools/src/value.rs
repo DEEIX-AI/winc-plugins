@@ -15,7 +15,8 @@ pub enum Kind {
     #[default]
     Null,
     Bool(bool),
-    /// The digits in JSON syntax, or `NaN`, `Infinity` or `-Infinity`.
+    /// The digits in JSON syntax, or `NaN`, `Infinity` or `-Infinity`. Only a whole number
+    /// from YAML can start with zeros.
     Number(Box<str>),
     Text(String),
     List(Vec<Node>),
