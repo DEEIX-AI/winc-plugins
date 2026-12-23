@@ -63,6 +63,8 @@
   "save.tip": "Save the selected object or array, or all search results, as a new file beside this one",
   "unsaved": "Save the document to convert it.",
   "large": "There are too many matches to save. Narrow the search.",
+  "size": "The result is larger than 16 MB.",
+  "saved": "Saved as {path}",
   "taken": "Too many files with this name exist in the folder.",
   "unwritten": "Couldn’t write the file: {reason}",
   "unfit.json": "JSON has no NaN or infinity, which is the value of {path}.",

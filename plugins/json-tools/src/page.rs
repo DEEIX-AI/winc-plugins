@@ -17,8 +17,8 @@ use std::ops::Range;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
-use winc_plugin::{Call, Fault, Handler, Host, Reply};
+use std::time::{Duration, Instant};
+use winc_plugin::{Call, Fault, Handler, Host, Reply, RpcError};
 
 /// How long a document must be left alone before it is read again.
 const SETTLE: Duration = Duration::from_millis(150);
@@ -46,6 +46,10 @@ const MAX_COPIED: usize = 20_000;
 /// Different values listed for one field, and places listed for one value.
 const MAX_GROUPS: usize = 50;
 const MAX_PLACES: usize = 20;
+/// Bytes of a file that Winc writes.
+const MAX_FILE: usize = 16 << 20;
+/// How long after an action Winc still opens a file.
+const OPEN_TIME: Duration = Duration::from_secs(4);
 /// Bytes of a file sent in one message.
 const CHUNK: usize = 512 << 10;
 /// Columns side by side, and the characters on a line of one.
@@ -1324,7 +1328,9 @@ impl View {
             2 => (write::toml(node), "toml"),
             _ => (write::csv(node), "csv"),
         };
+        let start = Instant::now();
         let written = match text {
+            Ok(text) if text.len() > MAX_FILE => Err(host.tr("size").to_owned()),
             Ok(text) => self.write(&text, extension),
             Err(Unfit { key, path }) => {
                 let base = self.selected.clone().unwrap_or_default();
@@ -1333,6 +1339,11 @@ impl View {
             }
         };
         match written {
+            Ok(place) if start.elapsed() > OPEN_TIME => {
+                let path = place["path"].as_str().or(place["remote"]["path"].as_str());
+                let args = [("path", path.unwrap_or_default())];
+                self.note = Some((host.messages().format("saved", &args), false));
+            }
             Ok(place) => self.open_file(place, (1, 1)),
             Err(reason) => self.note = Some((reason, true)),
         }
@@ -1350,7 +1361,7 @@ impl View {
                 n => format!("{stem}-{n}.{extension}"),
             };
             let place = self.beside(&name);
-            if !self.exists(&place) {
+            if !self.exists(&place)? {
                 self.send(&place, text.as_bytes())?;
                 return Ok(place);
             }
@@ -1373,15 +1384,28 @@ impl View {
         json!({"remote":{"host":remote["host"],"path":sibling(&remote["path"])}})
     }
 
-    fn exists(&self, place: &Value) -> bool {
+    /// Whether there is something at `place`, or why this cannot be told.
+    fn exists(&self, place: &Value) -> Result<bool, String> {
         if let Some(path) = place["path"].as_str() {
-            return std::fs::symlink_metadata(path).is_ok();
+            return Ok(std::fs::symlink_metadata(path).is_ok());
         }
+        let start = Instant::now();
         let mut p = place.clone();
         p["offset"] = json!(0);
         p["length"] = json!(1);
         let reply = (self.link.host).request("winc/readFile", p, FILE_TIMEOUT, &Default::default());
-        !matches!(reply, Err(e) if e.code() == -32007)
+        match reply {
+            Err(e) if e.code() == -32007 && start.elapsed() < FILE_TIMEOUT / 2 => Ok(false),
+            Err(e) if !matches!(e.code(), -32001 | -32010) => Err(self.unwritten(&e)),
+            _ => Ok(true),
+        }
+    }
+
+    fn unwritten(&self, error: &RpcError) -> String {
+        let messages = self.link.host.messages();
+        let reason = error.to_value(messages)["message"].take();
+        let reason = reason.as_str().unwrap_or_default();
+        messages.format("unwritten", &[("reason", reason)])
     }
 
     fn send(&self, place: &Value, bytes: &[u8]) -> Result<(), String> {
@@ -1394,11 +1418,7 @@ impl View {
             p["offset"] = json!(offset);
             p["length"] = json!(bytes.len());
             host.request("winc/writeFile", p, FILE_TIMEOUT, &Default::default())
-                .map_err(|e| {
-                    let reason = e.to_value(host.messages())["message"].take();
-                    let reason = reason.as_str().unwrap_or_default();
-                    host.messages().format("unwritten", &[("reason", reason)])
-                })?;
+                .map_err(|e| self.unwritten(&e))?;
             offset = end;
             if offset == bytes.len() {
                 return Ok(());
