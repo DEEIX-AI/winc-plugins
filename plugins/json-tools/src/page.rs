@@ -36,7 +36,7 @@ const MAX_SHOWN: usize = 300;
 /// Rows a document may take when it opens.
 const OPEN_ROWS: usize = 60;
 /// Characters of a value in a row.
-const MAX_CELL: usize = 100;
+const MAX_CELL: usize = 60;
 /// Characters of a value in the details. As Markdown it takes less than the 256 KiB that Winc
 /// shows.
 const MAX_VALUE: usize = 87_000;
@@ -340,6 +340,11 @@ fn clip(text: &str, max: usize) -> String {
         }
     }
     text.to_owned()
+}
+
+/// `key` as a row shows it.
+fn named(key: &str, max: usize) -> String {
+    clip(if key.is_empty() { "\"\"" } else { key }, max)
 }
 
 /// The columns that `c` takes in a monospaced font, where CJK characters and emoji take two.
@@ -1005,13 +1010,18 @@ impl View {
     }
 
     /// Adds a row for `path` that shows `spans`.
-    fn row(&mut self, row: Row, spans: Vec<Value>, rows: &mut Vec<Value>) {
+    fn row(&mut self, row: Row, mut spans: Vec<Value>, rows: &mut Vec<Value>) {
         let columns = self.columns && !self.searching();
         let selected = self.selected.as_ref().is_some_and(|selected| match &row {
             Row::Value(path) if columns => selected.starts_with(path),
             Row::Value(path) => selected == path,
             Row::More(_) | Row::Before(_) => false,
         });
+        if selected {
+            for span in &mut spans {
+                span["dim"] = json!(false);
+            }
+        }
         rows.push(
             json!({"type":"box","id":format!("r{}", self.rows.len()),"click":true,"gap":0,
             "selected":selected,"children":[{"type":"text","mono":true,"spans":spans}]}),
@@ -1036,15 +1046,17 @@ impl View {
         let mut spans = vec![json!({"text":format!("{pad}{arrow}"),"dim":true})];
         match path.last() {
             Some(Seg::Key(key)) => {
-                spans.push(json!({"text":clip(key, MAX_CELL),"bold":node.is_container()}));
+                spans.push(json!({"text":named(key, MAX_CELL),"bold":node.is_container()}));
             }
             Some(Seg::Index(i)) => spans.push(json!({"text":i.to_string(),"dim":true})),
             None => spans.push(json!({"text":self.data.name,"bold":true})),
         }
         spans.push(json!({"text":"  "}));
-        if node.len() > 0 && shown.is_none() {
+        if node.len() > 0 {
             spans.extend(cell(node, 0).into_iter().take(1));
-            spans.push(json!({"text":format!("  {}", peek(node)),"dim":true}));
+            if shown.is_none() {
+                spans.push(json!({"text":format!("  {}", peek(node)),"dim":true}));
+            }
         } else {
             spans.extend(cell(node, MAX_CELL));
         }
@@ -1093,7 +1105,7 @@ impl View {
             self.rest(Row::Before(path.to_vec()), shown.start, "", &mut column);
             for (seg, child) in shown.clone().filter_map(|i| node.child(i)) {
                 let (name, dim) = match &seg {
-                    Seg::Key(key) => (clip(key, NARROW - 8), false),
+                    Seg::Key(key) => (named(key, NARROW - 8), false),
                     Seg::Index(i) => (i.to_string(), true),
                 };
                 let used = name.chars().map(width).sum::<usize>() + 5;
@@ -1108,7 +1120,7 @@ impl View {
             let left = node.len() - shown.end;
             self.rest(Row::More(path.to_vec()), left, "", &mut column);
             let title = match path.last() {
-                Some(Seg::Key(key)) => clip(key, NARROW),
+                Some(Seg::Key(key)) => named(key, NARROW),
                 Some(Seg::Index(i)) => format!("[{i}]"),
                 None => clip(&self.data.name, NARROW),
             };
@@ -1454,16 +1466,16 @@ fn groups(root: &Node, path: &[Seg]) -> Vec<Group> {
     groups
 }
 
-/// `text` in dim letters with the parts that match `pattern` in bold.
+/// `text` with the parts that match `pattern` in bold.
 fn marked(text: &str, pattern: Option<&Regex>) -> Vec<Value> {
     let mut spans = Vec::new();
     let mut from = 0;
     for found in pattern.into_iter().flat_map(|p| p.find_iter(text)) {
-        spans.push(json!({"text":text[from..found.start()],"dim":true}));
+        spans.push(json!({"text":text[from..found.start()]}));
         spans.push(json!({"text":found.as_str(),"bold":true}));
         from = found.end();
     }
-    spans.push(json!({"text":text[from..],"dim":true}));
+    spans.push(json!({"text":text[from..]}));
     spans
 }
 
