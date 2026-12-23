@@ -448,9 +448,6 @@ fn select_provider(ctx: &Ctx, id: &str) {
 pub fn edit_custom(ctx: &Ctx) {
     {
         let mut state = ctx.lock();
-        if !matches!(state.phase, Phase::Idle | Phase::Failed(_) | Phase::Ready) {
-            return;
-        }
         state.custom_draft = (
             state.memory.custom_command.clone(),
             state.memory.custom_args.clone(),
@@ -464,7 +461,7 @@ pub fn edit_custom(ctx: &Ctx) {
 /// Leaves the setup view of the custom agent and keeps the stored command.
 pub fn cancel_custom(ctx: &Ctx) {
     ctx.lock().editing_custom = false;
-    page::touch(ctx, &[Dirty::Chat]);
+    page::render(ctx);
 }
 
 /// Stores the command and arguments typed in the setup view of the custom agent and connects.
@@ -473,9 +470,7 @@ pub fn save_custom(ctx: &Ctx) {
     {
         let mut state = ctx.lock();
         let command = state.custom_draft.0.trim().to_owned();
-        if command.is_empty()
-            || !matches!(state.phase, Phase::Idle | Phase::Failed(_) | Phase::Ready)
-        {
+        if command.is_empty() {
             return;
         }
         let args = state.custom_draft.1.clone();
@@ -485,10 +480,7 @@ pub fn save_custom(ctx: &Ctx) {
         });
         state.editing_custom = false;
     }
-    if ctx.lock().phase == Phase::Ready {
-        dispose(ctx);
-    }
-    connect(ctx);
+    restart(ctx);
 }
 
 /// Stops the agent and starts it again.
