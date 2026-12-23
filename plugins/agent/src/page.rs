@@ -81,7 +81,7 @@ const SELECT_GAP: u32 = 4;
 /// The characters of a connection error reason shown in the chat.
 const MAX_REASON: usize = 120;
 /// The changed files listed in the review area.
-const MAX_CHANGES: usize = 500;
+const MAX_CHANGES: usize = 300;
 const REVIEW_HEIGHT: u32 = 186;
 const PLAN_HEIGHT: u32 = 160;
 /// The height of the text and of the input on a permission request. A longer one scrolls.
