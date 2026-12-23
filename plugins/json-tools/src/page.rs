@@ -55,7 +55,7 @@ const OPEN_TIME: Duration = Duration::from_secs(4);
 const CHUNK: usize = 512 << 10;
 /// Columns side by side, and the characters on a line of one.
 const COLUMNS: usize = 2;
-const NARROW: usize = 40;
+const NARROW: usize = 38;
 const COLUMN_HEIGHT: usize = 434;
 /// The height of the details, above which they scroll.
 const INFO_HEIGHT: usize = 300;
@@ -331,12 +331,16 @@ fn window(shown: &Range<usize>, len: usize) -> Range<usize> {
     shown.start.min(end.saturating_sub(STEP))..end
 }
 
+/// `text` cut to `max` columns.
 fn clip(text: &str, max: usize) -> String {
-    let mut left = max;
+    let (mut used, mut cut) = (0, 0);
     for (end, c) in text.char_indices() {
-        match left.checked_sub(width(c)) {
-            Some(rest) => left = rest,
-            None => return format!("{}…", &text[..end]),
+        if used < max {
+            cut = end;
+        }
+        used += width(c);
+        if used > max {
+            return format!("{}…", &text[..cut]);
         }
     }
     text.to_owned()
@@ -362,7 +366,7 @@ fn button(host: &Host, id: &str, icon: &str) -> Value {
 
 /// A block of text that can be selected.
 fn code(text: &str, language: &str) -> Value {
-    let text = clip(&text.replace("\r\n", "\n"), MAX_VALUE - 1);
+    let text = clip(&text.replace("\r\n", "\n"), MAX_VALUE);
     if text.chars().count() <= MAX_CODE {
         return json!({"type":"code","text":text,"language":language});
     }
@@ -1111,7 +1115,7 @@ impl View {
                     Seg::Key(key) => (named(key, NARROW - 8), false),
                     Seg::Index(i) => (i.to_string(), true),
                 };
-                let used = name.chars().map(width).sum::<usize>() + 5;
+                let used = name.chars().map(width).sum::<usize>() + 4;
                 let bold = !dim && child.is_container();
                 let mut spans = vec![
                     json!({"text":name,"dim":dim,"bold":bold}),
