@@ -31,7 +31,10 @@ are queued, **New chat**, switching the agent and opening a chat from the histor
 the chat whether to stop and start over, with **Stop and start a new chat**, **Stop and switch to**
 the agent or **Stop and open this chat**, and **Cancel**. Otherwise they act at once.
 
-The agent starts when the panel opens and again when you pick another agent. The icon of the
+The first time you open the panel it shows the picker, and nothing is downloaded or started until
+you choose an agent. If you go back to the chat without choosing, your first message or
+**Reconnect** starts the agent named in the top bar. Later the agent starts when the panel opens
+and again when you pick another agent. The icon of the
 agent, large and faded, in the colour of its brand, stays behind the chat in every state: empty,
 with messages, while the agent works, when it asks you to sign in and when it fails. Agents
 without a known brand colour get a neutral grey. The picker, the history and the setup view of

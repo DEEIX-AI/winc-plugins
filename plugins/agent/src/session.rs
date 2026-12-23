@@ -59,6 +59,10 @@ pub fn connect(ctx: &Ctx) {
             page::touch(ctx, &[Dirty::Chat]);
             return;
         }
+        if state.memory.provider.is_none() {
+            let id = state.provider.clone();
+            state.memory.update(|memory| memory.provider = Some(id));
+        }
         let waiting = state.end_turn(false);
         let lost = state
             .workspace

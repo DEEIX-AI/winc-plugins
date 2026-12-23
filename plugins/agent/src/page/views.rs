@@ -176,7 +176,7 @@ fn name_and_note(label: String, note: String) -> Value {
 /// The remark under the name of an agent. Only what this machine can know is said: the cache of
 /// the agents is on the host for an SSH folder, so nothing is said there.
 fn remark(ctx: &Ctx, state: &State, agent: &AgentInfo) -> String {
-    if state.provider == agent.id {
+    if state.chosen(&agent.id) {
         return ctx.tr(UI_CURRENT);
     }
     let remote = state
@@ -209,7 +209,7 @@ fn picker_list(ctx: &Ctx, state: &State) -> Value {
                     agent,
                     label: agent.name.clone(),
                     note: remark(ctx, state, agent),
-                    check: state.provider == agent.id,
+                    check: state.chosen(&agent.id),
                     selected: marked(ctx, state, agent),
                     trailing: Vec::new(),
                 },

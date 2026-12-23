@@ -625,6 +625,11 @@ impl State {
         self.prompting || !self.queue.is_empty()
     }
 
+    /// Whether the user has chosen the agent `id`. The default agent counts once it is started.
+    pub fn chosen(&self, id: &str) -> bool {
+        self.provider == id && self.memory.provider.is_some()
+    }
+
     /// Whether a permission request waits for the user.
     pub fn waiting_approval(&self) -> bool {
         self.tools.iter().any(|tool| tool.prompt.is_some())

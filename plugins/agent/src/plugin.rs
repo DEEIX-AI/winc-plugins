@@ -119,8 +119,16 @@ impl Handler for Agent {
                 }
             }
             "winc/pageOpened" if params["page"] == winc::PAGE => {
-                ctx.lock().opened = true;
-                session::connect(&ctx);
+                let chosen = {
+                    let mut state = ctx.lock();
+                    state.opened = true;
+                    let chosen = state.memory.provider.is_some();
+                    state.picking |= !chosen;
+                    chosen
+                };
+                if chosen {
+                    session::connect(&ctx);
+                }
                 page::render(&ctx);
                 run(&ctx, review::refresh);
                 run(&ctx, agents::refresh);
