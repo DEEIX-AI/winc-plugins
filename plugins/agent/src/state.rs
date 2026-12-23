@@ -130,6 +130,10 @@ pub struct Tool {
     pub open: bool,
     /// Whether the diffs of the finished call have been recorded as changes.
     pub recorded: bool,
+    /// The raw input of the tool as indented JSON.
+    pub input: Option<String>,
+    /// The command line among the raw input.
+    pub command: Option<String>,
 }
 
 /// A permission request that waits for the user.
@@ -541,6 +545,8 @@ impl State {
                 kind: String::new(),
                 open: false,
                 recorded: false,
+                input: None,
+                command: None,
             });
             self.tools.len() - 1
         });
@@ -563,6 +569,12 @@ impl State {
         }
         if let Some(content) = report.content {
             tool.content = content;
+        }
+        if report.input.is_some() {
+            tool.input = report.input;
+        }
+        if report.command.is_some() {
+            tool.command = report.command;
         }
         if found.is_none() {
             self.items.push(Item::Tool(at));

@@ -586,6 +586,10 @@ pub struct ToolReport {
     pub content: Option<Vec<Content>>,
     /// The images among the content, reported together with it.
     pub images: Option<Vec<Image>>,
+    /// The raw input of the tool as indented JSON.
+    pub input: Option<String>,
+    /// The command line among the raw input.
+    pub command: Option<String>,
 }
 
 /// An entry of the plan of the agent.
@@ -660,6 +664,23 @@ fn tool_report(update: &Value) -> Option<ToolReport> {
             .filter_map(|item| image(&item["content"]))
             .collect()
     });
+    let raw = &update["rawInput"];
+    let empty = match raw {
+        Value::Null => true,
+        Value::Object(fields) => fields.is_empty(),
+        _ => false,
+    };
+    let command = match &raw["command"] {
+        Value::String(line) => Some(line.clone()),
+        Value::Array(words) => Some(
+            words
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+        _ => None,
+    };
     Some(ToolReport {
         id: text("toolCallId")?,
         title: text("title"),
@@ -667,6 +688,8 @@ fn tool_report(update: &Value) -> Option<ToolReport> {
         kind: text("kind"),
         content,
         images,
+        input: (!empty).then(|| serde_json::to_string_pretty(raw).unwrap_or_default()),
+        command: command.filter(|line| !line.trim().is_empty()),
     })
 }
 
