@@ -84,15 +84,6 @@ pub struct Limits {
 #[derive(Clone, Debug)]
 pub struct Caps {
     pub limits: Limits,
-    pub wide: bool,
-    pub cards: bool,
-    pub focused: bool,
-    pub icons: bool,
-    pub activate: bool,
-    pub scroll_outputs: bool,
-    pub anchor_outputs: bool,
-    pub scrolled: bool,
-    pub navigation: HashSet<String>,
     pub compatible: bool,
     pub chunk: usize,
     pub file_limit: usize,
@@ -102,15 +93,6 @@ impl Default for Caps {
     fn default() -> Self {
         Self {
             limits: DEFAULTS,
-            wide: false,
-            cards: false,
-            focused: false,
-            icons: false,
-            activate: false,
-            scroll_outputs: false,
-            anchor_outputs: false,
-            scrolled: false,
-            navigation: HashSet::new(),
             compatible: false,
             chunk: 524_288,
             file_limit: 16 << 20,
@@ -159,27 +141,7 @@ impl Caps {
         }
         let fields = &caps["fields"];
         let revision = caps["revision"].as_i64().unwrap_or(0);
-        let modern = revision >= 8;
         let props = &caps["nodeProperties"];
-        let box_props = names(&props["box"]);
-        let events = names(&caps["events"]);
-        out.wide = modern || names(&fields["winc/render"]).contains("width");
-        out.cards = modern || (box_props.contains("style") && box_props.contains("selected"));
-        out.activate = box_props.contains("activate");
-        out.anchor_outputs = revision >= 9 || box_props.contains("anchor");
-        out.scroll_outputs = modern || box_props.contains("maxHeight") || out.anchor_outputs;
-        out.focused = modern || events.contains("winc/focused");
-        out.scrolled = modern || events.contains("winc/scrolled");
-        let button = names(&props["button"]);
-        out.icons = modern || (button.contains("icon") && button.contains("compact"));
-        out.navigation = ["winc/focus", "winc/reveal"]
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect();
-        if !modern {
-            let requests = names(&caps["requests"]);
-            out.navigation.retain(|n| requests.contains(n.as_str()));
-        }
         let host_requests = names(&caps["hostRequests"]);
         out.compatible = p["protocol"] == 1
             && revision >= 5
@@ -236,7 +198,11 @@ impl Env {
 
     /// 显示错误提示。
     pub fn notice(&self, name: &str) {
-        let message = trf(name, &[("command", tr("installCommand"))]);
+        self.say(name, &[("command", tr("installCommand"))]);
+    }
+
+    pub fn say(&self, name: &str, values: &[(&str, &str)]) {
+        let message = trf(name, values);
         self.send("winc/notify", json!({"level": "error", "message": message}));
     }
 
@@ -249,8 +215,12 @@ impl Env {
     /// 向 Winc 发送请求。应答通过 [`Env::answer`] 到达。
     pub fn request(&mut self, method: &str, params: Value, cont: Cont) -> u64 {
         let id = self.link.request(method, params);
-        self.pending
-            .insert(id, (cont, Instant::now() + REQUEST_TIMEOUT));
+        let wait = match cont {
+            // 等待用户作答的请求。
+            Cont::Pick(_) | Cont::Jump(_) => Duration::from_secs(86_400),
+            _ => REQUEST_TIMEOUT,
+        };
+        self.pending.insert(id, (cont, Instant::now() + wait));
         id
     }
 

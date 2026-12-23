@@ -9,7 +9,7 @@ use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
 use crate::ansi::{apply_control, parse_ansi};
-use crate::cell::KINDS;
+use crate::cell::Cell;
 use crate::collector::CollectorId;
 use crate::document::Document;
 use crate::env::{Answer, Cont, Env, Event};
@@ -22,6 +22,22 @@ use crate::view::{Visible, editor_source, row};
 
 static EPOCHS: AtomicU64 = AtomicU64::new(0);
 pub const FRAME: Duration = Duration::from_millis(80);
+
+/// 可以撤销的删除：一个单元格及其位置，或清除输出之前的单元格。
+#[derive(Clone, Debug)]
+pub enum Removed {
+    Cell(usize, Box<Kept>),
+    Outputs(Vec<Kept>),
+}
+
+/// 清除或删除之前的单元格及其输出区域的状态。
+#[derive(Clone, Debug)]
+pub struct Kept {
+    pub cell: Cell,
+    collector: Option<CollectorId>,
+    height: Option<i64>,
+    submitted: Option<String>,
+}
 
 /// notebook 的位置：本地路径或主机上的文件。
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -152,8 +168,8 @@ pub struct RunQueue {
 }
 
 impl RunQueue {
-    /// 添加单元格，形式为 `(key, source)`。指定 `run_all` 时跳过已在等待的单元格。返回添加的单元
-    /// 格。
+    /// 添加单元格，形式为 `(key, source)`。指定 `run_all` 时跳过已在等待的单元格，否则换成新的源码。返回提
+    /// 交的单元格。
     pub fn append(&mut self, cells: &[(String, String)], run_all: bool) -> BTreeSet<String> {
         self.run_all |= run_all;
         let mut added = BTreeSet::new();
@@ -161,9 +177,13 @@ impl RunQueue {
             if run_all && self.counts.contains_key(key) {
                 continue;
             }
+            added.insert(key.clone());
+            if let Some(job) = self.jobs.iter_mut().find(|job| job.0 == *key) {
+                job.1 = source.clone();
+                continue;
+            }
             self.jobs.push_back((key.clone(), source.clone()));
             *self.counts.entry(key.clone()).or_insert(0) += 1;
-            added.insert(key.clone());
         }
         added
     }
@@ -212,7 +232,6 @@ pub enum Phase {
     Ensure(Ensure),
     Run {
         key: String,
-        source: String,
         msg_id: String,
         collector: CollectorId,
     },
@@ -241,7 +260,8 @@ pub struct Job {
 #[derive(Debug)]
 pub struct Reveal {
     pub key: String,
-    pub at_end: bool,
+    /// 显示之后是否把焦点放进单元格的编辑器。
+    pub focus: bool,
 }
 
 #[derive(Debug)]
@@ -279,15 +299,11 @@ pub struct Page {
     job_serial: u64,
     pub closed: bool,
     pub saving: bool,
-    pub stop: bool,
     pub specs: BTreeMap<String, Info>,
     pub queue: Option<RunQueue>,
     queue_serial: u64,
     pub navigation: VecDeque<Reveal>,
     pub navigating: Option<Navigation>,
-    pub result: Option<String>,
-    pub failed_cell: Option<String>,
-    pub cancelled_runs: usize,
     pub submitted: HashMap<String, String>,
     pub question: Option<Question>,
     pub answer: String,
@@ -300,15 +316,30 @@ pub struct Page {
     pub editing: HashSet<String>,
     pub groups: HashMap<String, i64>,
     pub expanded: HashSet<String>,
-    pub deleted: Option<(String, usize, crate::cell::Cell)>,
+    pub removed: Vec<Removed>,
     pub confirmation: Option<(String, String, u64)>,
     pub native: HashMap<String, Native>,
     pub actions: IndexMap<String, (String, String)>,
     pub menus: HashMap<String, (Value, Vec<&'static str>)>,
-    pub tails: HashMap<String, (Signature, usize, bool)>,
+    pub tails: HashMap<String, (Signature, f64)>,
+    /// 输出区域的高度（逻辑像素）。
+    pub heights: HashMap<String, i64>,
+    /// 正在产生第一次输出的单元格，区域可以增高。
+    pub growing: HashSet<String>,
+    /// 运行结束后有了新内容，区域可以增高的单元格。
+    pub opening: HashSet<String>,
+    /// 运行结束后区域已经增高过的单元格。
+    pub grown: HashSet<String>,
+    /// 最近一次运行之前 `submitted` 中的源码。
+    previous: HashMap<String, String>,
+    /// 各单元格输入框的高度。
+    pub asked: HashMap<String, i64>,
+    /// 视图中各代码单元格输出行的节点数。
+    pub sizes: HashMap<String, usize>,
+    /// 页面的宽度（逻辑像素）。
+    pub width: f64,
     pub serial: u64,
     pub selected: Option<String>,
-    pub last_toolbar: Option<Value>,
     pub usage: (usize, usize, usize, usize),
     pub editors: usize,
 }
@@ -345,15 +376,11 @@ impl Page {
             job_serial: 0,
             closed: false,
             saving: false,
-            stop: false,
             specs: BTreeMap::new(),
             queue: None,
             queue_serial: 0,
             navigation: VecDeque::new(),
             navigating: None,
-            result: None,
-            failed_cell: None,
-            cancelled_runs: 0,
             submitted: HashMap::new(),
             question: None,
             answer: String::new(),
@@ -365,15 +392,22 @@ impl Page {
             editing: HashSet::new(),
             groups: HashMap::new(),
             expanded: HashSet::new(),
-            deleted: None,
+            removed: Vec::new(),
             confirmation: None,
             native: HashMap::new(),
             actions: IndexMap::new(),
             menus: HashMap::new(),
             tails: HashMap::new(),
+            heights: HashMap::new(),
+            growing: HashSet::new(),
+            opening: HashSet::new(),
+            grown: HashSet::new(),
+            previous: HashMap::new(),
+            asked: HashMap::new(),
+            sizes: HashMap::new(),
+            width: 1264.0,
             serial: 0,
             selected: None,
-            last_toolbar: None,
             usage: (0, 0, 0, 0),
             editors: 0,
         }
@@ -419,22 +453,6 @@ impl Page {
         env.send(method, Value::Object(map));
     }
 
-    pub fn state_node(&self) -> Value {
-        let node = text(&trf(
-            "kernel",
-            &[
-                ("kernel", &crate::util::clip(&self.kernel, 120)),
-                ("state", tr(self.state)),
-            ],
-        ))
-        .with("id", "state");
-        if self.state == "dead" {
-            node.with("tone", "error")
-        } else {
-            node.with("muted", true)
-        }
-    }
-
     pub fn input_node(&self) -> Value {
         let Some(q) = &self.question else {
             return boxed(Vec::new());
@@ -451,11 +469,14 @@ impl Page {
             crate::util::clip(&q.prompt, 2000)
         };
         boxed(vec![
-            text(&prompt),
+            text(&prompt).with("mono", true),
             row(vec![
                 field,
-                button(&format!("{}.send", q.name), tr("submit")),
-                button(&format!("{}.cancel", q.name), tr("cancel")),
+                button(&format!("{}.send", q.name), tr("submit"))
+                    .with("icon", "winc:send")
+                    .with("compact", true)
+                    .with("primary", true)
+                    .with("tooltip", tr("submit")),
             ]),
         ])
         .with("id", "stdin")
@@ -464,7 +485,7 @@ impl Page {
 
     /// 为正在运行的单元格中内核的输入请求打开一个提问。没有单元格在运行，或有多个在运行时不提问。
     fn ask(&mut self, env: &mut Env, prompt: &str, password: bool) {
-        if self.closed || self.stop || self.session.running.len() != 1 {
+        if self.closed || self.session.running.len() != 1 {
             return;
         }
         let key = self
@@ -480,8 +501,10 @@ impl Page {
         self.serial += 1;
         let name = format!("{}.stdin{}", self.epoch, self.serial);
         self.answer.clear();
-        self.groups.insert(key.clone(), 0);
+        self.groups.remove(&key);
         self.tails.remove(&key);
+        self.navigation.clear();
+        self.go(key.clone(), true);
         let limits = env.caps.limits;
         let (nodes, controls, inputs, chars) = self.usage;
         let resize = inputs >= limits.inputs
@@ -548,8 +571,7 @@ impl Page {
         };
         let name = q.name.clone();
         let target = params["id"].as_str().unwrap_or_default();
-        if target != name && target != format!("{name}.send") && target != format!("{name}.cancel")
-        {
+        if target != name && target != format!("{name}.send") {
             return false;
         }
         if target == name && matches!(method, "winc/input" | "winc/submit") {
@@ -561,8 +583,6 @@ impl Page {
         } else if method == "winc/click" && target == format!("{name}.send") {
             let answer = self.answer.clone();
             self.finish_question(env, Some(answer));
-        } else if method == "winc/click" && target == format!("{name}.cancel") {
-            self.command(env, "interrupt");
         }
         true
     }
@@ -573,82 +593,81 @@ impl Page {
         }
     }
 
-    pub fn result_node(&self) -> Value {
-        if let Some(key) = &self.failed_cell {
-            let Some(index) = self.book().index(key) else {
-                return boxed(Vec::new()).with("id", "result");
-            };
-            let number = (index + 1).to_string();
-            let message = if self.cancelled_runs > 0 {
-                trf(
-                    "queueFailed",
-                    &[
-                        ("number", &number),
-                        ("count", &self.cancelled_runs.to_string()),
-                    ],
-                )
-            } else {
-                trf(
-                    "runError",
-                    &[
-                        ("number", &number),
-                        ("error", self.result.as_deref().unwrap_or("")),
-                    ],
-                )
-            };
-            return row(vec![
-                text(&message).with("tone", "error"),
-                button("showCell", tr("showCell")),
-            ])
-            .with("id", "result");
-        }
-        match &self.result {
-            Some(result) if !result.is_empty() => {
-                text(result).with("id", "result").with("muted", true)
+    /// 滚动到单元格 `key`，`focus` 为真时把光标放进它的编辑器或输入框。
+    fn go(&mut self, key: String, focus: bool) {
+        self.navigation.push_back(Reveal { key, focus });
+    }
+
+    /// `index` 之后第一个显示着编辑器的单元格，没有时为紧接着的一个。
+    fn following(&self, index: usize) -> usize {
+        let cells = &self.book().cells;
+        (index + 1..cells.len())
+            .find(|at| cells[*at].kind != "markdown" || self.editing.contains(&cells[*at].key))
+            .unwrap_or(index + 1)
+    }
+
+    /// 把正在运行的单元格已有的输出写入文档。
+    pub fn keep_partial(&mut self) {
+        let running: Vec<String> = self.session.running.iter().cloned().collect();
+        for key in running {
+            // 还没有新输出时，文档中保留上一次的输出。
+            if let Some(id) = self.session.collector_id(&key)
+                && !self.session.collectors.is_empty_of_outputs(id)
+            {
+                let Self { session, doc, .. } = self;
+                session.commit(&mut doc.book, &key, id);
             }
-            _ => boxed(Vec::new()).with("id", "result"),
         }
     }
 
-    pub fn outcome(
-        &mut self,
-        env: &Env,
-        message: Option<String>,
-        key: Option<String>,
-        cancelled: usize,
-    ) {
-        self.result = message;
-        self.failed_cell = key;
-        self.cancelled_runs = cancelled;
-        let node = self.result_node();
-        self.update(env, "result", node);
+    /// 运行没有正常结束。保留已有的输出，还没有输出时文档中仍是上一次的内容。
+    fn abandon(&mut self, key: String, collector: CollectorId) {
+        if self.session.collectors.is_empty_of_outputs(collector) {
+            if (self.book().cell(&key)).is_some_and(|c| !c.outputs.is_empty()) {
+                self.growing.remove(&key);
+            }
+            if let Some(source) = self.previous.remove(&key) {
+                self.submitted.insert(key.clone(), source);
+            }
+        }
+        self.keep_partial();
+        self.session.forget(&key);
+        self.changed(BTreeSet::from([key]));
+    }
+
+    /// 队列因单元格 `key` 出错而停止：页面在前台时滚动到这个单元格，否则显示提示。
+    fn failed(&mut self, env: &mut Env, key: &str, error: &str) {
+        if env.active == Some(self.tab) {
+            if !self.visible.contains(key)
+                && let Some(index) = self.book().index(key)
+            {
+                self.show_or_fail(env, index, false, Some(index));
+            }
+            self.go(key.to_owned(), false);
+            return;
+        }
+        let path = self.location.path.as_deref().unwrap_or_default();
+        let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
+        let message = trf("detail", &[("label", file), ("value", error)]);
+        env.send("winc/notify", json!({"level": "error", "message": message}));
+    }
+
+    /// 所选内核的显示名称。
+    fn kernel_title(&self) -> &str {
+        self.specs
+            .get(&self.kernel)
+            .map(|info| info.display_name.as_str())
+            .or_else(|| self.book().kernel_title())
+            .unwrap_or(&self.kernel)
     }
 
     pub fn status_text(&self) -> String {
-        let mut prefix = tr(self.state).to_owned();
-        if let Some(selected) = &self.selected
-            && self.visible.contains(selected)
-            && let Some(cell) = self.book().cell(selected)
-        {
-            let prompt = self.prompt(cell);
-            let prompt = if prompt.is_empty() {
-                tr(&cell.kind).to_owned()
-            } else {
-                prompt
-            };
-            let selected = trf("selected", &[("prompt", &prompt)]);
-            prefix = trf(
-                "stateSelected",
-                &[("state", &prefix), ("selected", &selected)],
-            );
+        let title = self.kernel_title();
+        let mut name = crate::util::clip(title, 30);
+        if name.len() < title.len() {
+            name.push('…');
         }
-        trf(
-            "kernel",
-            &[
-                ("kernel", &crate::util::clip(&self.kernel, 48)),
-                ("state", &prefix),
-            ],
-        )
+        trf("kernel", &[("kernel", &name), ("state", tr(self.state))])
     }
 
     /// 内核报告了自己的状态。
@@ -673,7 +692,6 @@ impl Page {
             return;
         }
         self.state = state;
-        self.update_toolbar(env);
         self.report_status(env);
     }
 
@@ -684,8 +702,7 @@ impl Page {
         }
         env.send(
             "winc/setStatus",
-            json!({"id": "kernel", "text": crate::util::clip(&self.status_text(), 48),
-                   "tooltip": self.state_node()["text"]}),
+            json!({"id": "kernel", "text": self.status_text(), "tooltip": tr("choose")}),
         );
     }
 
@@ -778,9 +795,6 @@ impl Page {
             return;
         }
         self.cell_event(env, "edit", &key, "winc/click", &Value::Null);
-        if !env.caps.navigation.is_empty() {
-            self.navigation.push_back(Reveal { key, at_end: true });
-        }
     }
 
     pub fn event(&mut self, env: &mut Env, method: &str, params: &Value) {
@@ -805,20 +819,6 @@ impl Page {
             if self.book().contains(&key) {
                 self.cell_event(env, "src", &key, method, &params["value"]);
             }
-        } else if method == "winc/click"
-            && self
-                .deleted
-                .as_ref()
-                .is_some_and(|d| Some(d.0.as_str()) == name)
-        {
-            if let Some((_, index, cell)) = self.deleted.take() {
-                self.confirmation = None;
-                let _ = self.book_mut().restore_cell(index, cell);
-                let start = self.start;
-                if self.show(env, start, false, false, Some(index)).is_err() {
-                    env.page_too_large();
-                }
-            }
         } else if let Some((action, key)) = name.and_then(|n| self.actions.get(n)).cloned() {
             self.cell_event(env, &action, &key, method, &params["value"]);
         } else if method == "winc/click"
@@ -826,16 +826,11 @@ impl Page {
                 [
                     "add",
                     "addMarkdown",
-                    "clearAll",
                     "prevPage",
                     "nextPage",
                     "nextPageEnd",
                     "jump",
-                    "choose",
-                    "restart",
-                    "interrupt",
-                    "all",
-                    "showCell",
+                    "undo",
                 ]
                 .contains(&n)
             })
@@ -843,6 +838,22 @@ impl Page {
             self.command(env, name.unwrap_or_default());
         } else {
             self.widget(env, name, method, params);
+        }
+        if version.is_some() || self.book().rev() != before {
+            self.acknowledge(env, version);
+        }
+    }
+
+    /// 工具栏按钮触发的动作。
+    pub fn action(&mut self, env: &mut Env, params: &Value) {
+        let version = params["version"].as_u64();
+        let before = self.book().rev();
+        if let Some(v) = version {
+            self.last_event = v;
+            self.version = self.version.max(v);
+        }
+        if let Some(action) = params["action"].as_str() {
+            self.command(env, action);
         }
         if version.is_some() || self.book().rev() != before {
             self.acknowledge(env, version);
@@ -890,6 +901,12 @@ impl Page {
         }
         let Self { session, doc, .. } = self;
         let changed = session.widget_event(&doc.book, &model, event, &params["value"]);
+        if matches!(
+            self.session.widgets.kind(&model).as_deref(),
+            Some("Tab" | "Accordion")
+        ) {
+            self.expose(env, &key);
+        }
         self.changed(changed);
     }
 
@@ -897,14 +914,6 @@ impl Page {
 
     pub fn command(&mut self, env: &mut Env, action: &str) {
         match action {
-            "showCell" => {
-                if let Some(key) = self.failed_cell.clone()
-                    && let Some(index) = self.book().index(&key)
-                {
-                    self.groups.insert(key, 0);
-                    self.show_or_fail(env, index, false, Some(index));
-                }
-            }
             "prevPage" if self.start > 0 => {
                 let start = self.start;
                 if self.show(env, start, false, true, None).is_err() {
@@ -913,36 +922,37 @@ impl Page {
             }
             "nextPage" | "nextPageEnd" if self.end() < self.book().cells.len() => {
                 let end = self.end();
-                self.show_or_fail(env, end, false, None);
+                let key = self.book().cells[end].key.clone();
+                self.show_or_fail(env, end, false, Some(end));
+                self.go(key, false);
             }
             "jump" => self.begin_jump(env),
+            "undo" => {
+                let last = self.removed.pop();
+                self.restore(env, last);
+            }
             "add" | "addMarkdown" => {
                 let kind = if action == "add" { "code" } else { "markdown" };
-                self.structure_changed();
                 let at = self.book().cells.len();
                 if let Ok(new) = self.book_mut().insert_cell(at, kind, "") {
                     if kind == "markdown" {
-                        self.editing.insert(new);
+                        self.editing.insert(new.clone());
                     }
-                    let last = self.book().cells.len() - 1;
-                    self.show_or_fail(env, last, false, Some(last));
+                    let start = self.start;
+                    self.show_or_fail(env, start, false, Some(at));
+                    self.go(new, true);
                 }
             }
-            "clearAll" => {
+            "clear-all" => {
                 if self.has_queue() || !self.session.running.is_empty() {
                     return;
                 }
-                for key in self.session.collector_keys() {
-                    self.session.forget(&key);
-                }
-                self.submitted.clear();
-                self.book_mut().clear_outputs(None);
-                self.groups.clear();
-                let keys: BTreeSet<String> = self.visible.iter().cloned().collect();
-                self.refresh(env, &keys);
-                self.report_status(env);
+                self.clear(env, None);
             }
             "interrupt" => {
+                if self.state != "busy" && !self.has_queue() {
+                    return;
+                }
                 self.stop_queue(env);
                 self.cancel_input(env);
                 if let Some(kernel) = self.session.kernel.as_mut() {
@@ -967,7 +977,7 @@ impl Page {
                     self.job = Some(self.new_job(env, JobKind::Choose, None));
                 }
             }
-            "all" => {
+            "run-all" => {
                 let cells: Vec<(String, String)> = self
                     .book()
                     .cells
@@ -979,6 +989,128 @@ impl Page {
             }
             _ => {}
         }
+    }
+
+    fn forget_region(&mut self, key: &str) {
+        self.submitted.remove(key);
+        self.heights.remove(key);
+        self.asked.remove(key);
+        self.growing.remove(key);
+        self.opening.remove(key);
+        self.grown.remove(key);
+    }
+
+    /// 取下单元格的实时状态，和内容一起留给撤销。
+    fn keep(&mut self, cell: Cell) -> Kept {
+        let kept = Kept {
+            collector: self.session.detach(&cell.key),
+            height: self.heights.get(&cell.key).copied(),
+            submitted: (self.submitted.get(&cell.key).cloned())
+                .or_else(|| (!cell.outputs.is_empty()).then(|| cell.source.clone())),
+            cell,
+        };
+        self.forget_region(&kept.cell.key);
+        kept
+    }
+
+    /// 清除一个或所有单元格的输出，内容可以撤销。
+    fn clear(&mut self, env: &mut Env, only: Option<&str>) {
+        let cells: Vec<Cell> = self
+            .book()
+            .cells
+            .iter()
+            .filter(|c| only.is_none_or(|key| c.key == key) && c.kind == "code")
+            .cloned()
+            .collect();
+        self.confirmation = None;
+        self.book_mut().clear_outputs(only);
+        let mut keys = BTreeSet::new();
+        let mut removed = Vec::new();
+        for cell in cells {
+            keys.insert(cell.key.clone());
+            self.groups.remove(&cell.key);
+            let kept = self.keep(cell);
+            if !kept.cell.outputs.is_empty() || !kept.cell.execution_count.is_null() {
+                removed.push(kept);
+            } else {
+                self.session.release(kept.collector);
+            }
+        }
+        if !removed.is_empty() {
+            self.removed.push(Removed::Outputs(removed));
+        }
+        self.redraw(env, keys);
+    }
+
+    /// 放回删除的单元格或清除的输出。
+    fn restore(&mut self, env: &mut Env, item: Option<Removed>) {
+        match item {
+            Some(Removed::Cell(index, kept)) => {
+                self.confirmation = None;
+                let index = index.min(self.book().cells.len());
+                let key = kept.cell.key.clone();
+                let _ = self.book_mut().restore_cell(index, kept.cell.clone());
+                self.attach(*kept);
+                let start = self.start;
+                self.show_or_fail(env, start, false, Some(index));
+                self.go(key, false);
+            }
+            Some(Removed::Outputs(cells)) => {
+                let blank = |c: &Cell| c.outputs.is_empty() && c.execution_count.is_null();
+                let mut keys = BTreeSet::new();
+                for kept in cells {
+                    let key = kept.cell.key.clone();
+                    match self.book().cell(&key) {
+                        // 清除之后又运行过的单元格保持现状。
+                        Some(now) if blank(now) && !self.session.running.contains(&key) => {
+                            self.book_mut().restore_outputs(&kept.cell);
+                            self.attach(kept);
+                            keys.insert(key);
+                        }
+                        Some(_) => self.session.release(kept.collector),
+                        // 单元格随后被删除，输出放回留给撤销的那一份。
+                        None => {
+                            let later = self.removed.iter_mut().find_map(|item| match item {
+                                Removed::Cell(_, later) if later.cell.key == key => Some(later),
+                                _ => None,
+                            });
+                            let unused = match later {
+                                Some(later) if blank(&later.cell) => {
+                                    later.cell.copy_outputs(&kept.cell);
+                                    later.height = kept.height;
+                                    later.submitted = kept.submitted;
+                                    std::mem::replace(&mut later.collector, kept.collector)
+                                }
+                                _ => kept.collector,
+                            };
+                            self.session.release(unused);
+                        }
+                    }
+                }
+                self.redraw(env, keys);
+            }
+            None => {}
+        }
+    }
+
+    fn attach(&mut self, kept: Kept) {
+        let key = kept.cell.key;
+        if let Some(id) = kept.collector {
+            let Self { session, doc, .. } = self;
+            session.attach(&mut doc.book, &key, id);
+        }
+        if let Some(height) = kept.height {
+            self.heights.insert(key.clone(), height);
+        }
+        if let Some(source) = kept.submitted {
+            self.submitted.insert(key, source);
+        }
+    }
+
+    fn redraw(&mut self, env: &mut Env, mut keys: BTreeSet<String>) {
+        keys.retain(|key| self.visible.contains(key));
+        self.refresh(env, &keys);
+        self.update(env, "footer", self.footer());
     }
 
     pub fn show_or_fail(
@@ -1000,7 +1132,6 @@ impl Page {
         };
         let index = self.book().index(key).unwrap_or(0);
         let lossy = !cell.outputs.is_empty()
-            || !cell.execution_count.is_null()
             || (kind == "code" && cell.attachments.as_ref().is_some_and(|a| !a.is_empty()));
         if self.session.running.contains(key) {
             env.notice("waiting");
@@ -1011,9 +1142,9 @@ impl Page {
             let start = self.start;
             self.show_or_fail(env, start, false, Some(index));
         } else {
-            self.structure_changed();
+            self.confirmation = None;
             self.session.forget(key);
-            self.submitted.remove(key);
+            self.forget_region(key);
             let _ = self.book_mut().set_kind(key, kind);
             self.editing.insert(key.to_owned());
             let start = self.start;
@@ -1051,17 +1182,21 @@ impl Page {
                 && self.visible.contains(key)
                 && self.selected.as_deref() != Some(key)
             {
-                self.advance(env, index, None);
+                self.advance(env, index);
             }
             let Some(cell) = self.book().cell(key) else {
                 return;
             };
             let kind = cell.kind.clone();
             let cell_source = cell.source.clone();
+            let saved = !cell.outputs.is_empty();
             let mut value = value.to_owned();
             if value != editor_source(&cell_source) {
                 if cell_source.contains("\r\n") && !cell_source.replace("\r\n", "").contains('\n') {
                     value = value.replace('\n', "\r\n");
+                }
+                if saved && !self.submitted.contains_key(key) {
+                    self.submitted.insert(key.to_owned(), cell_source.clone());
                 }
                 let submitted = self.submitted.get(key).cloned();
                 let changed = Some(&cell_source) != submitted.as_ref();
@@ -1083,16 +1218,12 @@ impl Page {
                 } else if kind == "markdown" {
                     self.editing.remove(key);
                     self.replace(env, key);
-                }
-            }
-        } else if action == "kind" && method == "winc/change" {
-            if let Some(n) = value
-                .as_i64()
-                .filter(|n| (0..KINDS.len() as i64).contains(n))
-            {
-                let kind = KINDS[n as usize];
-                if self.book().cell(key).is_some_and(|c| c.kind != kind) {
-                    self.convert(env, key, kind, false);
+                    let next = self.following(index);
+                    if let Some(cell) = self.book().cells.get(next) {
+                        let key = cell.key.clone();
+                        self.advance(env, next);
+                        self.go(key, true);
+                    }
                 }
             }
         } else if method == "winc/click" {
@@ -1114,22 +1245,30 @@ impl Page {
                     }
                 }
             }
-            "selectCell" => self.advance(env, index, None),
-            "run" | "next" => {
+            "taller" | "shorter" => self.resize(env, key, action == "taller"),
+            "toCode" => self.convert(env, key, "code", false),
+            "toMarkdown" => self.convert(env, key, "markdown", false),
+            "toRaw" => self.convert(env, key, "raw", false),
+            "run" if self.session.running.contains(key) => self.command(env, "interrupt"),
+            "run" => {
                 let source = self
                     .book()
                     .cell(key)
                     .map(|c| c.source.clone())
                     .unwrap_or_default();
-                self.run(env, &[(key.to_owned(), source)], action == "next", false);
+                self.run(env, &[(key.to_owned(), source)], false, false);
             }
             "edit" | "preview" => {
+                self.advance(env, index);
                 if action == "edit" {
                     self.editing.insert(key.to_owned());
                 } else {
                     self.editing.remove(key);
                 }
                 self.replace(env, key);
+                if action == "edit" {
+                    self.go(key.to_owned(), true);
+                }
             }
             "copy" => {
                 let outputs: Vec<Value> = {
@@ -1156,26 +1295,23 @@ impl Page {
                     if self.is_queued(key) || self.session.running.contains(key) {
                         return;
                     }
-                    self.session.forget(key);
-                    self.submitted.remove(key);
-                    self.book_mut().clear_outputs(Some(key));
+                    self.clear(env, Some(key));
+                    return;
                 }
-                let group = self.groups.get(key).copied().unwrap_or(0);
-                let next = match action {
-                    "hide" => -1,
-                    "older" => group + 1,
-                    "newer" => (group - 1).max(0),
-                    _ => 0,
-                };
-                self.groups.insert(key.to_owned(), next);
+                match action {
+                    "hide" => {
+                        self.groups.insert(key.to_owned(), -1);
+                    }
+                    "older" | "newer" => self.turn(key, action == "newer"),
+                    _ => {
+                        self.groups.remove(key);
+                    }
+                }
                 self.refresh(env, &BTreeSet::from([key.to_owned()]));
-                if action == "clear" {
-                    self.report_status(env);
-                }
             }
             "before" | "after" | "afterMarkdown" => {
                 let target = if action == "before" { index } else { index + 1 };
-                self.structure_changed();
+                self.confirmation = None;
                 let kind = if action == "afterMarkdown" {
                     "markdown"
                 } else {
@@ -1183,28 +1319,38 @@ impl Page {
                 };
                 if let Ok(new) = self.book_mut().insert_cell(target, kind, "") {
                     if kind == "markdown" {
-                        self.editing.insert(new);
+                        self.editing.insert(new.clone());
                     }
                     let start = self.start;
                     self.show_or_fail(env, start, false, Some(target));
+                    self.go(new, true);
                 }
+            }
+            "undoDelete" | "undoClear" => {
+                let at = self.removed.iter().rposition(|item| match item {
+                    Removed::Cell(..) => action == "undoDelete",
+                    Removed::Outputs(cells) => {
+                        action == "undoClear" && cells.iter().any(|c| c.cell.key == key)
+                    }
+                });
+                let item = at.map(|at| self.removed.remove(at));
+                self.restore(env, item);
             }
             "delete" => {
                 if self.session.running.contains(key) {
                     env.notice("waiting");
                     return;
                 }
-                self.session.forget(key);
-                self.structure_changed();
-                self.serial += 1;
-                let name = self.name(key, &format!("undo{}", self.serial));
+                self.confirmation = None;
                 if let Some(cell) = self.book_mut().delete_cell(key) {
-                    self.deleted = Some((name, index, cell));
+                    let kept = self.keep(cell);
+                    self.removed.push(Removed::Cell(index, Box::new(kept)));
                 }
                 self.editing.remove(key);
                 self.groups.remove(key);
                 let start = self.start;
-                self.show_or_fail(env, start, false, None);
+                let last = self.book().cells.len().saturating_sub(1);
+                self.show_or_fail(env, start, false, Some(index.min(last)));
             }
             "up" | "down" => {
                 let target = if action == "down" {
@@ -1213,7 +1359,7 @@ impl Page {
                     index.wrapping_sub(1)
                 };
                 if target < self.book().cells.len() {
-                    self.structure_changed();
+                    self.confirmation = None;
                     let _ = self.book_mut().move_cell(key, target);
                     let start = self.start.min(target);
                     self.show_or_fail(env, start, false, Some(target));
@@ -1252,7 +1398,7 @@ impl Page {
     fn begin_jump(&mut self, env: &mut Env) {
         let id = env.request(
             "winc/showInput",
-            json!({"title": tr("jump")}),
+            json!({"title": tr("jump"), "placeholder": format!("1–{}", self.book().cells.len())}),
             Cont::Jump(self.tab),
         );
         self.jumping = Some(id);
@@ -1271,11 +1417,15 @@ impl Page {
                     && value.chars().all(|c| c.is_ascii_digit())
                     && value.len() < 10
                     && let Ok(n) = value.parse::<usize>()
-                    && (1..=total).contains(&n)
                 {
+                    let n = n.clamp(1, total.max(1));
                     self.show_or_fail(env, n - 1, false, Some(n - 1));
+                    if let Some(cell) = self.book().cells.get(n - 1) {
+                        self.go(cell.key.clone(), false);
+                    }
                 }
             }
+            Answer::Failure(-32008) => env.notice("pickerBusy"),
             _ => self.fail(env),
         }
     }
@@ -1286,23 +1436,13 @@ impl Page {
         if !self.visible.contains(&target.key) {
             return;
         }
-        let params = json!({"page": "notebook", "tab": self.tab});
-        if env.caps.navigation.contains("winc/reveal") {
-            let card = self.name(&target.key, "cell");
-            let mut p = params;
-            p["id"] = json!(card);
-            let id = env.request("winc/reveal", p, Cont::Navigate(self.tab));
-            self.navigating = Some(Navigation {
-                target,
-                step: NavStep::Reveal(id),
-            });
-            return;
-        }
+        let mut params = json!({"page": "notebook", "tab": self.tab});
+        params["id"] = json!(self.name(&target.key, "cell"));
+        let id = env.request("winc/reveal", params, Cont::Navigate(self.tab));
         self.navigating = Some(Navigation {
             target,
-            step: NavStep::Reveal(0),
+            step: NavStep::Reveal(id),
         });
-        self.navigation_step(env, true);
     }
 
     /// 发送进行中目标的聚焦请求，仍适用时发送，否则结束该目标。
@@ -1313,18 +1453,17 @@ impl Page {
         if !after_reveal {
             return;
         }
-        let editor = self.name(&nav.target.key, "src");
-        if env.caps.navigation.contains("winc/focus") && self.actions.contains_key(&editor) {
-            let cell_source_empty = self
-                .book()
-                .cell(&nav.target.key)
-                .is_none_or(|c| c.source.is_empty());
-            let at = if nav.target.at_end || !cell_source_empty {
-                "end"
-            } else {
-                "start"
-            };
-            let params = json!({"page": "notebook", "tab": self.tab, "id": editor, "at": at});
+        let asked = (self.question.as_ref())
+            .filter(|q| q.key == nav.target.key)
+            .map(|q| q.name.clone());
+        let editor = asked.or_else(|| {
+            let name = self.name(&nav.target.key, "src");
+            self.actions.contains_key(&name).then_some(name)
+        });
+        if nav.target.focus
+            && let Some(editor) = editor
+        {
+            let params = json!({"page": "notebook", "tab": self.tab, "id": editor, "at": "end"});
             let id = env.request("winc/focus", params, Cont::Navigate(self.tab));
             self.navigating = Some(Navigation {
                 target: nav.target,
@@ -1419,7 +1558,15 @@ impl Page {
     /// 内核无法启动。返回 false。
     fn ensure_failed(&mut self, env: &mut Env) -> bool {
         self.status(env, "dead");
-        env.notice("unavailable");
+        if self
+            .specs
+            .get(&self.kernel)
+            .is_none_or(|info| info.language.eq_ignore_ascii_case("python"))
+        {
+            env.notice("unavailable");
+        } else {
+            env.say("startFailed", &[("kernel", self.kernel_title())]);
+        }
         self.preparing = false;
         false
     }
@@ -1427,6 +1574,7 @@ impl Page {
     /// 内核在任务等待的启动或重启之后作出了应答。
     fn kernel_ready(&mut self, env: &mut Env, job: u64, restart: bool) {
         if restart {
+            self.keep_partial();
             let changed = self.session.reset_live();
             self.changed(changed);
         }
@@ -1594,7 +1742,18 @@ impl Page {
             session.iopub(&mut doc.book, msg)
         };
         if !changed.is_empty() {
+            for key in &changed {
+                if !self.session.running.contains(key) && !self.grown.contains(key) {
+                    self.opening.insert(key.clone());
+                }
+            }
             self.changed(changed);
+        }
+        if state.as_deref() == Some("idle")
+            && let Some(parent) = &msg.parent_id
+            && let Some(key) = self.session.end_callback(parent)
+        {
+            self.changed(BTreeSet::from([key]));
         }
         if state.as_deref() == Some("idle")
             && let Some(parent) = &msg.parent_id
@@ -1624,7 +1783,7 @@ impl Page {
             match result {
                 Ok(reply) => {
                     if reply["status"] != "ok" {
-                        env.notice("setupFailed");
+                        eprintln!("setup: {}", reply["evalue"]);
                     }
                     self.ensure_finished(env, job);
                 }
@@ -1635,12 +1794,7 @@ impl Page {
             }
             return;
         }
-        let Some(Phase::Run {
-            key,
-            source,
-            collector,
-            ..
-        }) = self
+        let Some(Phase::Run { key, collector, .. }) = self
             .jobs
             .iter_mut()
             .find(|j| j.id == job)
@@ -1648,6 +1802,9 @@ impl Page {
         else {
             return;
         };
+        if self.question.as_ref().is_some_and(|q| q.key == key) {
+            self.cancel_input(env);
+        }
         match result {
             Ok(reply) => {
                 let Self { session, doc, .. } = self;
@@ -1655,12 +1812,11 @@ impl Page {
                 if current {
                     self.changed(BTreeSet::from([key.clone()]));
                 }
-                self.run_replied(env, job, &key, &source, Some(reply));
+                self.run_replied(env, job, &key, Some(reply));
             }
             Err(Died) => {
                 if self.session.collector_id(&key) == Some(collector) {
-                    self.session.forget(&key);
-                    self.changed(BTreeSet::from([key]));
+                    self.abandon(key, collector);
                 }
                 if self.state != "dead" {
                     self.kernel_status(env, "dead");
@@ -1673,7 +1829,6 @@ impl Page {
     // 队列
 
     pub fn stop_queue(&mut self, env: &mut Env) {
-        self.stop = true;
         self.cancel_input(env);
         if self.queue.is_some() {
             let visible: BTreeSet<String> = self
@@ -1683,8 +1838,6 @@ impl Page {
                 .collect();
             self.pending.extend(visible);
             self.queue = None;
-            self.outcome(env, Some(tr("interrupted").to_owned()), None, 0);
-            self.update_toolbar(env);
             self.flush(env);
         }
     }
@@ -1692,49 +1845,29 @@ impl Page {
     /// 把单元格加入执行队列。
     pub fn run(&mut self, env: &mut Env, cells: &[(String, String)], advance: bool, run_all: bool) {
         if cells.is_empty() {
-            if run_all && self.queue.is_none() {
-                self.outcome(env, Some(tr("completed").to_owned()), None, 0);
-            }
             return;
         }
-        let mut starting: Option<String> = None;
         if self.queue.is_none() {
-            if self.result.as_deref().is_some_and(|r| !r.is_empty()) {
-                self.outcome(env, None, None, 0);
-            }
             let previous = self.job.filter(|j| self.jobs.iter().any(|x| x.id == *j));
-            if previous.is_none() && self.session.kernel.is_some() && self.state == "idle" {
-                starting = Some(cells[0].0.clone());
-            }
             self.queue_serial += 1;
             self.queue = Some(RunQueue::default());
             let id = self.new_job(env, JobKind::Execute(self.queue_serial), previous);
             self.job = Some(id);
         }
-        let mut added = self
+        let added = self
             .queue
             .as_mut()
             .map(|q| q.append(cells, run_all))
             .unwrap_or_default();
         if advance {
-            // 切换卡片时，已提交单元格的提示符和菜单也要更新。
-            if self.is_compact(env)
-                && let Some(selected) = &self.selected
-            {
-                added.remove(selected);
-            }
             let last = &cells[cells.len() - 1].0;
-            let target = self.book().index(last).map_or(0, |i| i + 1);
+            let target = self.book().index(last).map_or(0, |i| self.following(i));
             if target == self.book().cells.len() {
-                self.structure_changed();
                 let _ = self.book_mut().insert_cell(target, "code", "");
             }
-            self.advance(env, target, starting.as_deref());
-            if !env.caps.navigation.is_empty()
-                && let Some(cell) = self.book().cells.get(target)
-            {
-                let key = cell.key.clone();
-                self.navigation.push_back(Reveal { key, at_end: false });
+            self.advance(env, target);
+            if let Some(cell) = self.book().cells.get(target) {
+                self.go(cell.key.clone(), true);
             }
         }
         self.prompts(env, &added);
@@ -1746,7 +1879,6 @@ impl Page {
         for key in refresh {
             self.refresh_menu(env, &key);
         }
-        self.update_toolbar(env);
     }
 
     // 任务
@@ -1806,7 +1938,6 @@ impl Page {
                     self.finish_execute(env, id);
                     return;
                 }
-                self.stop = false;
                 match self.ensure_kernel(env, false) {
                     Some(true) => self.run_next(env, id),
                     Some(false) => self.finish_execute(env, id),
@@ -1857,8 +1988,7 @@ impl Page {
             Phase::Run { key, collector, .. } => {
                 let (key, collector) = (key.clone(), *collector);
                 if self.session.collector_id(&key) == Some(collector) {
-                    self.session.forget(&key);
-                    self.changed(BTreeSet::from([key]));
+                    self.abandon(key, collector);
                 }
             }
             Phase::Ensure(_) => {
@@ -1870,10 +2000,7 @@ impl Page {
                 self.preparing = false;
             }
         }
-        if let Some(q) = queue {
-            if !self.closed && self.queue.is_some() && self.queue_serial == q {
-                self.outcome(env, Some(tr("interrupted").to_owned()), None, 0);
-            }
+        if queue.is_some() {
             self.finish_execute(env, id);
         } else {
             self.finish_job(env, id);
@@ -1902,9 +2029,8 @@ impl Page {
             self.pending.extend(visible);
             self.queue = None;
         }
-        self.update_toolbar(env);
         self.flush(env);
-        self.report_status(env);
+        self.dirty(env, false);
         self.finish_job(env, id);
     }
 
@@ -1919,48 +2045,45 @@ impl Page {
         }
         let Some((key, source)) = self.queue.as_mut().and_then(|queue| queue.jobs.pop_front())
         else {
-            if self.queue.as_ref().is_some_and(|queue| queue.run_all) {
-                self.outcome(env, Some(tr("completed").to_owned()), None, 0);
+            self.finish_execute(env, id);
+            return;
+        };
+        // 等待期间删除或改变了类型的单元格不再执行。
+        if self.book().cell(&key).is_none_or(|c| c.kind != "code") {
+            if let Some(queue) = self.queue.as_mut() {
+                queue.finish(&key);
             }
-            self.finish_execute(env, id);
-            return;
-        };
-        let Some((cell_source, cell_kind)) = self
-            .book()
-            .cell(&key)
-            .map(|c| (c.source.clone(), c.kind.clone()))
-        else {
-            self.outcome(env, Some(tr("queueRemoved").to_owned()), None, 0);
-            self.finish_execute(env, id);
-            return;
-        };
-        if cell_source != source || cell_kind != "code" {
-            let number = (self.book().index(&key).unwrap_or(0) + 1).to_string();
-            self.outcome(
-                env,
-                Some(trf("queueChanged", &[("number", &number)])),
-                None,
-                0,
-            );
-            self.finish_execute(env, id);
+            self.run_next(env, id);
             return;
         }
-        self.groups.remove(&key);
+        if self.groups.get(&key).is_some_and(|page| *page > 0) {
+            self.groups.remove(&key);
+        }
         self.expanded.remove(&key);
-        let code = cell_source;
         let sent = self
             .session
             .kernel
             .as_mut()
-            .map(|k| k.execute(&code, false, true, true));
+            .map(|k| k.execute(&source, false, true, true));
         match sent {
             Some(Ok(msg_id)) => {
+                let edited = self.submitted.get(&key).is_some_and(|s| *s != source);
+                if edited || !self.heights.contains_key(&key) {
+                    self.growing.insert(key.clone());
+                    self.grown.remove(&key);
+                    self.asked.remove(&key);
+                }
+                self.opening.remove(&key);
+                match self.submitted.insert(key.clone(), source.clone()) {
+                    Some(before) => self.previous.insert(key.clone(), before),
+                    None => self.previous.remove(&key),
+                };
                 let collector = self.session.bind(&key, &msg_id);
+                self.acknowledge(env, None);
                 self.changed(BTreeSet::from([key.clone()]));
                 if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
                     job.phase = Phase::Run {
                         key,
-                        source,
                         msg_id,
                         collector,
                     };
@@ -1979,14 +2102,7 @@ impl Page {
     }
 
     /// 单元格的应答到达。
-    fn run_replied(
-        &mut self,
-        env: &mut Env,
-        id: u64,
-        key: &str,
-        source: &str,
-        reply: Option<Value>,
-    ) {
+    fn run_replied(&mut self, env: &mut Env, id: u64, key: &str, reply: Option<Value>) {
         let Some(q) = self.queue_of(id) else {
             return;
         };
@@ -1994,9 +2110,6 @@ impl Page {
             && self.queue_serial == q
         {
             queue.finish(key);
-        }
-        if self.session.has_collector(key) {
-            self.submitted.insert(key.to_owned(), source.to_owned());
         }
         if self.queue.is_none() || self.queue_serial != q {
             self.finish_execute(env, id);
@@ -2014,12 +2127,7 @@ impl Page {
                     .and_then(|r| r["ename"].as_str())
                     .filter(|e| !e.is_empty())
                     .map_or_else(|| tr("failed").to_owned(), str::to_owned);
-                self.outcome(
-                    env,
-                    Some(error),
-                    Some(key.to_owned()),
-                    if run_all { 0 } else { left },
-                );
+                self.failed(env, key, &error);
             }
             self.finish_execute(env, id);
             return;
@@ -2086,7 +2194,6 @@ impl Page {
                             .unwrap_or_default();
                         self.kernel = name;
                         self.state = "off";
-                        self.update_toolbar(env);
                         let start = self.start;
                         self.show_or_fail(env, start, false, None);
                     }

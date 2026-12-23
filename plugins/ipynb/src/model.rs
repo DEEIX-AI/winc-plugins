@@ -269,6 +269,15 @@ impl Notebook {
             .map(str::to_owned)
     }
 
+    /// `kernelspec.display_name`。
+    pub fn kernel_title(&self) -> Option<&str> {
+        self.metadata
+            .get("kernelspec")
+            .and_then(|v| v.get("display_name"))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    }
+
     /// 状态是否与上次读取或保存时不同。
     pub fn dirty(&self) -> bool {
         self.rev() != self.saved_rev
@@ -492,6 +501,19 @@ impl Notebook {
             .collect();
         if !before.is_empty() {
             self.apply(Op::ClearOutputs { before }, None);
+        }
+    }
+
+    /// 放回单元格 `old` 的输出和执行计数，其余内容保持现状。
+    pub fn restore_outputs(&mut self, old: &Cell) {
+        let Some(index) = self.index(&old.key) else {
+            return;
+        };
+        if self.cells[index].kind == "code"
+            && let Some(mut cell) = self.delete_cell(&old.key)
+        {
+            cell.copy_outputs(old);
+            let _ = self.restore_cell(index, cell);
         }
     }
 

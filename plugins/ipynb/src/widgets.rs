@@ -192,6 +192,11 @@ impl WidgetManager {
     /// 处理一个用户操作并返回发给内核的消息。`name` 是 `click` 或 `change`，播放控件还有 `playing`
     /// 或 `repeat`。`change` 的值取节点的形式：滑块是数字或 `[low, high]`，输入框是文本，复选框是布
     /// 尔值，选择控件是一个序号或序号列表，标签页是一个序号。
+    /// 模型的种类，如 `Tab`。
+    pub fn kind(&self, model_id: &str) -> Option<String> {
+        self.models.get(model_id).map(|model| model.kind())
+    }
+
     pub fn event(&mut self, model_id: &str, name: &str, value: &Value) -> Vec<CommMessage> {
         let Some(model) = self.models.get(model_id) else {
             return Vec::new();

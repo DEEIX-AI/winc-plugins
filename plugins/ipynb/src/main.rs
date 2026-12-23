@@ -12,6 +12,7 @@ mod kernel;
 mod lang;
 mod link;
 mod markup;
+mod measure;
 mod model;
 mod msg;
 mod native;

@@ -144,15 +144,13 @@ impl Kernel {
         comm_id: &str,
         data: &Value,
         buffers: &[Vec<u8>],
-    ) -> Result<(), Died> {
+    ) -> Result<String, Died> {
         self.check_usable()?;
-        self.transport
-            .send_shell(
-                "comm_msg",
-                &json!({"comm_id": comm_id, "data": data}),
-                buffers,
-            )
-            .map(drop)
+        self.transport.send_shell(
+            "comm_msg",
+            &json!({"comm_id": comm_id, "data": data}),
+            buffers,
+        )
     }
 
     pub fn send_input_reply(&mut self, value: &str) {

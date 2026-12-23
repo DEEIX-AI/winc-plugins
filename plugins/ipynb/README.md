@@ -20,28 +20,28 @@ notebook, or use **Open With** to switch between the notebook page and the text 
 
 ## Work with a notebook
 
-- Type directly in code and raw cells. Use **Edit** and **Preview** for Markdown. Winc handles undo and redo in the editor. Finish composing text with your input method before saving or closing the tab.
-- On supported versions of Winc, double-click a Markdown cell to edit it.
-- Use the current cell’s toolbar to move, insert or delete cells. Older versions of Winc
-  put these actions in **More**. Undo a deletion before the next structural edit.
-  Changing type asks for confirmation if it would remove output, an execution count or attachments.
-  Append cells with **+ Code** or **+ Markdown** at the end.
-- The ▶ button queues one cell. **Run and advance** selects the next cell immediately and adds
-  a code cell at the end if needed. Shift+Enter and Cmd+Enter (Ctrl+Enter outside macOS) also
-  advance. Winc can focus the next editor or reveal a Markdown preview. On older versions,
-  click the editor to move the caret. Submitting Markdown returns to preview.
-- Code prompts show the execution count, [ ] for unrun cells or [*] while queued or running.
-  The card border marks the current cell. Saving after an edit during execution keeps the new code
-  alongside the previous code’s output. Rerun to bring them into line.
-- **Run all** queues every code cell except those running or waiting. Cells that have already
-  finished run again. If a cell fails, the queue stops. Use **Show cell** to find the failure.
-  Waiting cells keep their earlier results after a failure, **Interrupt** or **Restart**.
-  **Restart** also clears variables and disconnects live widgets.
-- Select the kernel name to choose another local kernel for this tab. The file’s kernel
+- The buttons between the tab and the page run all cells, interrupt the kernel, restart it and
+  clear all outputs. Restarting also clears variables and disconnects live widgets.
+- The button to the left of a cell runs it, stops it while it runs, or switches Markdown between
+  editing and preview. The highlighted button marks the current cell. Double-clicking a Markdown
+  cell also edits it.
+- The number under the button is the execution count. `*` means queued or running, red means the
+  cell failed, and an amber dot means the code changed after this output.
+- Shift+Enter or Cmd+Enter (Ctrl+Enter outside macOS) runs the cell and moves on to the next one.
+  A code cell is added at the end if needed.
+- The menu to the right of a cell adds, moves, converts or deletes cells, and copies, collapses or
+  clears output. Deleted cells and cleared outputs can be restored from the menu or below the last
+  cell. Changing the type asks first if it would remove output or attachments.
+- Outputs have a fixed height. The first output of a cell sets it, later runs of the same code keep
+  it, and longer results scroll inside. The button beside the output shows all of it.
+- **Run all** skips cells that are already waiting. The queue stops when a cell fails and the page
+  scrolls to that cell. Waiting cells keep their earlier results.
+- Click the kernel in the status bar to choose another local kernel for this tab. The file’s kernel
   metadata stays intact. SSH notebooks run locally without automatic access to remote files.
-- Answer prompts below the running cell’s output. The page shows your reply unless it is a
-  password. Only output produced by the kernel is saved, including any reply your code prints.
-- Use Winc’s **Save**, **Save As** and discard controls. A conflicting write leaves edits pending. Unchanged file ranges keep their original bytes. Save after execution finishes to include the final outputs.
+- Answer prompts below the running cell. The page shows your reply unless it is a password. Only
+  output produced by the kernel is saved, including any reply your code prints.
+- Use Winc’s **Save**, **Save As** and discard controls. A conflicting write leaves edits pending.
+  Unchanged file ranges keep their original bytes. Saving during a run stores the output so far.
 - Winc displays Markdown, LaTeX, ANSI text and errors, images, SVG, simple HTML tables, supported Plotly and Vega-Lite charts, frame animations and live ipywidgets. Hold Shift and use the mouse wheel to scroll a wide table sideways.
 
 **Only run code you trust.** A kernel has your account’s permissions. The browser button for saved HTML shows escaped source with scripts blocked. For HTML produced by a live execution, the button opens the actual page, which can run scripts and load external resources. Opening a notebook alone never launches the browser.
@@ -63,18 +63,14 @@ If labels appear as boxes, install a listed font, restart the kernel and rerun t
 ## Limits and recovery
 
 - Winc limits reads and writes to **16 MiB**, including chunked transfers. An oversized file opens with an error and cannot be saved from that tab. Clear large outputs or split the notebook in Jupyter before reopening it. If a run takes the file over the limit, clear large outputs before saving. For invalid JSON, open the file as text and repair the syntax or restore a backup.
-- On supported versions, scrolling near the end loads more cells until the page is full.
-  Use **Previous**, **Next** or **Go to cell** to change pages.
-- Tall outputs scroll inside the cell. On supported versions, output ending in stdout or stderr
-  follows new lines. Scroll up to pause following and return to the bottom to resume.
-  Charts, tables and errors open at the top.
-  Some saved media starts collapsed. Text over 2,000 lines or the page budget shows the last
-  40 lines. Older versions fold after 40 lines. **Show all** expands retained text within page
-  limits. **More** offers **Copy output** for all retained plain text, including folded lines.
+- Scrolling near the end loads more cells until the page is full. Longer notebooks show the range of
+  cells at the top. Click it to go to a cell.
+- Text output follows new lines. Scroll up to pause following and return to the bottom to resume.
+  Text over 2,000 lines or the page budget shows the last 40 lines and can be expanded.
+  **Copy output** includes all retained plain text.
 - Source over 100,000 characters or containing unsupported controls is protected from truncated edits. Use the text editor for those cells. Preview limits leave stored outputs intact.
-- Each live stream keeps up to 32,768 characters, dropping earlier lines first. Only retained
-  results are saved. Execution retains up to 128 outputs and 12 MiB per cell, with 16 MiB
-  shared across live collectors. Winc limits bitmaps to 3,000,000 bytes and 16 million pixels,
-  SVG to 2 MiB and animations to 500 frames.
+- Each live stream keeps up to 262,144 characters, dropping earlier lines first. A cell keeps up to
+  1,000 outputs and 12 MiB. Only retained results are saved. Winc limits bitmaps to 3,000,000 bytes
+  and 16 million pixels, SVG to 2 MiB and animations to 500 frames.
 - Live widgets require their kernel. Saved widget state is not replayed. Unsupported or
   oversized outputs can show a fallback or a limit notice.

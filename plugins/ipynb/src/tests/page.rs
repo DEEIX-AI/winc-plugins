@@ -72,12 +72,11 @@ fn a_failed_dependency_stops_the_queue_and_run_all_repeats_finished_cells() {
     );
     page.pump(&mut env);
     assert_eq!(sent.borrow().code, ["准备"]);
-    assert_eq!(page.prompt(page.book().cell("x").unwrap()), "[1]");
+    assert_eq!(page.prompt(page.book().cell("x").unwrap()), "1");
     assert_eq!(
         page.book().cell("x").unwrap().outputs[0]["text"],
         "原始输出"
     );
-    assert_eq!(page.failed_cell.as_deref(), Some(first.as_str()));
     assert!(!page.has_queue());
 
     page.run(
@@ -101,7 +100,7 @@ fn a_failed_dependency_stops_the_queue_and_run_all_repeats_finished_cells() {
     );
     page.pump(&mut env);
     // 依赖的单元格运行期间，全部运行只请求那些尚未处于等待的单元格。
-    page.command(&mut env, "all");
+    page.command(&mut env, "run-all");
     page.pump(&mut env);
     finish(
         &mut page,
@@ -118,7 +117,7 @@ fn a_failed_dependency_stops_the_queue_and_run_all_repeats_finished_cells() {
     );
     page.pump(&mut env);
     assert_eq!(sent.borrow().code, ["准备", "准备", "初始值", "准备"]);
-    assert_eq!(page.result.as_deref(), Some(tr("completed")));
+    assert!(!page.has_queue());
 }
 
 #[test]
@@ -142,9 +141,9 @@ fn a_cancelled_queue_keeps_waiting_outputs_and_execution_counts() {
             false,
             false,
         );
-        assert_eq!(page.prompt(page.book().cell("x").unwrap()), "[*]");
+        assert_eq!(page.prompt(page.book().cell("x").unwrap()), "*");
         page.command(&mut env, action);
-        assert_eq!(page.prompt(page.book().cell("x").unwrap()), "[1]");
+        assert_eq!(page.prompt(page.book().cell("x").unwrap()), "1");
         page.pump(&mut env);
         if action == "restart" {
             let serial = page.kernel_serial;
@@ -230,7 +229,10 @@ fn an_edit_during_a_run_keeps_both_versions_of_the_work() {
     assert_eq!(saved["cells"][0]["source"], "print(99)");
     assert_eq!(saved["cells"][0]["outputs"][0]["text"], json!(["2\n"]));
     let output = page.output(&mut env, "x");
-    assert_eq!(output["children"][0]["muted"], true);
+    assert_eq!(
+        output["children"][0]["hotspots"][0]["tooltip"],
+        tr("oldOutput")
+    );
 }
 
 #[test]
@@ -238,21 +240,10 @@ fn undoing_a_deletion_keeps_outputs_and_the_edit_in_between() {
     let mut page = page(RAW);
     let (mut env, rec) = env_with(json!({}));
     page.show(&mut env, 0, true, false, None).unwrap();
-    page.outcome(&env, Some("ValueError".to_owned()), Some("x".to_owned()), 0);
-    let failure = page.result_node();
     choose(&mut page, &mut env, "x", "delete", 1);
-    let roots = rec.last_render();
-    assert_eq!(find(&roots, "result").unwrap()["children"], json!([]));
-    let cells = roots.iter().find(|n| n["id"] == "cells").unwrap();
-    let undo = cells["children"][0]["children"][1]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    assert!(find(&rec.last_render(), "undo").is_some());
     page.book_mut().set_source("y", "修改");
-    page.event(&mut env, "winc/click", &json!({"id": undo, "version": 2}));
-    assert_eq!(page.result_node(), failure);
-    page.selected = Some("y".to_owned());
-    page.command(&mut env, "showCell");
+    page.event(&mut env, "winc/click", &json!({"id": "undo", "version": 2}));
     assert_eq!(page.selected.as_deref(), Some("x"));
     let restored = saved_bytes(&mut page);
     let expected = RAW.replace("标题", "修改");
@@ -264,12 +255,7 @@ fn a_lossy_conversion_needs_the_current_confirmation() {
     let mut page = page(RAW);
     let (mut env, _) = env_with(json!({}));
     page.show(&mut env, 0, true, false, None).unwrap();
-    let name = page.name("x", "kind");
-    page.event(
-        &mut env,
-        "winc/change",
-        &json!({"id": name, "value": 1, "version": 1}),
-    );
+    choose(&mut page, &mut env, "x", "toMarkdown", 1);
     let confirm = |page: &Page| {
         page.actions
             .iter()
@@ -278,14 +264,10 @@ fn a_lossy_conversion_needs_the_current_confirmation() {
             .unwrap()
     };
     let old = confirm(&page);
-    page.event(
-        &mut env,
-        "winc/change",
-        &json!({"id": name, "value": 2, "version": 2}),
-    );
+    choose(&mut page, &mut env, "x", "toRaw", 2);
     page.event(&mut env, "winc/click", &json!({"id": old, "version": 3}));
     assert_eq!(saved_bytes(&mut page), RAW.as_bytes());
-    let card = page.cell(&mut env, "x", 0, false);
+    let card = page.cell(&mut env, "x", 0);
     let ids: Vec<&str> = card["children"]
         .as_array()
         .unwrap()
@@ -362,13 +344,9 @@ fn an_echoed_input_stays_in_the_running_cell_and_out_of_the_saved_stream() {
     );
     page.kernel_event(&mut env, serial, KernelEvent::Stdin(ask));
     let output = page.output(&mut env, "x");
-    let prompt = output["children"]
-        .as_array()
-        .unwrap()
-        .last()
+    let prompt = find(std::slice::from_ref(&output), "stdin")
         .unwrap()
         .clone();
-    assert_eq!(prompt["id"], "stdin");
     assert!(!page.output(&mut env, &other).to_string().contains("stdin"));
     let field = prompt["children"][1]["children"][0]["id"]
         .as_str()

@@ -33,6 +33,36 @@
     ],
     "fileIcons": [
       { "icon": "icons/notebook.svg", "extensions": ["ipynb"] }
+    ],
+    "buttons": [
+      {
+        "command": "main:winc.ipynb.clear-all",
+        "where": "toolbar",
+        "title": "%clearAll%",
+        "icon": "winc:clean",
+        "when": { "extensions": ["ipynb"] }
+      },
+      {
+        "command": "main:winc.ipynb.restart",
+        "where": "toolbar",
+        "title": "%restart%",
+        "icon": "winc:restart",
+        "when": { "extensions": ["ipynb"] }
+      },
+      {
+        "command": "main:winc.ipynb.interrupt",
+        "where": "toolbar",
+        "title": "%interrupt%",
+        "icon": "winc:stop",
+        "when": { "extensions": ["ipynb"] }
+      },
+      {
+        "command": "main:winc.ipynb.run-all",
+        "where": "toolbar",
+        "title": "%all%",
+        "icon": "winc:run",
+        "when": { "extensions": ["ipynb"] }
+      }
     ]
   }
 }

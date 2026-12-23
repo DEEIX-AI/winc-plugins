@@ -18,6 +18,8 @@ use crate::page::{Location, Page};
 use crate::util;
 
 const SAVE_TIMEOUT: Duration = Duration::from_secs(59);
+/// Winc 没有告知页面宽度时采用的宽度（逻辑像素）。
+const WIDTH: f64 = 1264.0;
 
 /// 带有插件协议错误码的失败。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +68,8 @@ struct Save {
 pub struct Server {
     pub env: Env,
     pub pages: HashMap<u64, Page>,
+    /// 各标签页的宽度（逻辑像素）。
+    widths: HashMap<u64, f64>,
     opening: HashMap<u64, Open>,
     reading: Option<u64>,
     read_queue: VecDeque<u64>,
@@ -78,6 +82,7 @@ impl Server {
         Self {
             env,
             pages: HashMap::new(),
+            widths: HashMap::new(),
             opening: HashMap::new(),
             reading: None,
             read_queue: VecDeque::new(),
@@ -129,8 +134,7 @@ impl Server {
     fn status(&self) {
         let item = match self.env.active.and_then(|t| self.pages.get(&t)) {
             Some(page) => {
-                json!({"id": "kernel", "text": crate::util::clip(&page.status_text(), 48),
-                "tooltip": page.state_node()["text"]})
+                json!({"id": "kernel", "text": page.status_text(), "tooltip": tr("choose")})
             }
             None => json!({"id": "kernel", "text": null}),
         };
@@ -302,11 +306,21 @@ impl Server {
             if let Some(page) = self.env.active.and_then(|t| self.pages.get_mut(&t)) {
                 page.command(&mut self.env, "choose");
             }
+        } else if method == "winc/action" {
+            let context = &p["context"];
+            let page = context["tab"].as_u64().and_then(|t| self.pages.get_mut(&t));
+            if let Some(page) = page {
+                page.action(&mut self.env, p);
+            } else if context.get("page").is_none() && context["path"].is_string() {
+                self.env
+                    .send("winc/openFile", json!({"path": context["path"]}));
+            }
         } else if p["page"] == "notebook" && tab.is_some() {
             let tab = tab.unwrap_or_default();
             let has_page = self.pages.contains_key(&tab);
             match method {
                 "winc/pageClosed" => {
+                    self.widths.remove(&tab);
                     self.cancel_open(tab);
                     if let Some(mut page) = self.pages.remove(&tab) {
                         page.close(&mut self.env);
@@ -316,6 +330,8 @@ impl Server {
                     }
                 }
                 "winc/pageOpened" if !has_page && !self.opening.contains_key(&tab) => {
+                    self.widths
+                        .insert(tab, p["width"].as_f64().unwrap_or(WIDTH));
                     self.start_open(tab, p);
                 }
                 "winc/pageMoved" => {
@@ -334,19 +350,26 @@ impl Server {
                 "winc/save" | "winc/revert" if token.is_some() => {
                     self.file_request(method, p, token.expect("a token"), tab)?;
                 }
-                "winc/focused" if has_page && self.env.caps.focused => {
+                "winc/focused" if has_page => {
                     if let Some(page) = self.pages.get_mut(&tab) {
                         page.focused(&mut self.env, &p["id"]);
                     }
                 }
-                "winc/activate" if has_page && self.env.caps.activate => {
+                "winc/activate" if has_page => {
                     if let Some(page) = self.pages.get_mut(&tab) {
                         page.activate(&mut self.env, &p["id"]);
                     }
                 }
-                "winc/scrolled" if has_page && self.env.caps.scrolled => {
+                "winc/scrolled" if has_page => {
                     if let Some(page) = self.pages.get_mut(&tab) {
                         page.scrolled(&mut self.env, &p["nearEnd"]);
+                    }
+                }
+                "winc/pageResized" => {
+                    self.widths
+                        .insert(tab, p["width"].as_f64().unwrap_or(WIDTH));
+                    if let Some(page) = self.pages.get_mut(&tab) {
+                        page.width = self.widths[&tab];
                     }
                 }
                 "winc/click" | "winc/change" | "winc/input" | "winc/submit" if has_page => {
@@ -523,6 +546,7 @@ impl Server {
             }
             Ok(doc) => {
                 let mut page = Page::new(tab, target, doc, 0);
+                page.width = self.widths.get(&tab).copied().unwrap_or(WIDTH);
                 match page.show(&mut self.env, 0, true, false, None) {
                     Ok(()) => {
                         self.pages.insert(tab, page);
@@ -584,6 +608,8 @@ impl Server {
                 self.error(token, -32602, "save");
                 return Ok(());
             };
+            page.keep_partial();
+            page.revision = page.book().rev();
             let snapshot = match page.doc.snapshot() {
                 Ok(s) => s,
                 Err(_) => {
@@ -643,6 +669,7 @@ impl Server {
             old.close(&mut self.env);
         }
         let mut fresh = Page::new(tab, location, doc, version);
+        fresh.width = self.widths.get(&tab).copied().unwrap_or(WIDTH);
         let shown = fresh.show(&mut self.env, 0, true, false, None);
         if shown.is_err() {
             self.error(token, -32603, "save");

@@ -940,8 +940,7 @@ fn unsupported(id: String, s: &Map<String, Value>) -> Node {
             n
         }
     };
-    let title = name.strip_suffix("Model").unwrap_or(&name).to_owned();
-    let mut parts = vec![title];
+    let mut parts = Vec::new();
     let description = description(s);
     if !description.is_empty() {
         parts.push(description);
@@ -952,9 +951,10 @@ fn unsupported(id: String, s: &Map<String, Value>) -> Node {
     {
         parts.push(show(value));
     }
+    parts.push(tr("unsupportedWidget").to_owned());
     Node::UnsupportedWidget(UnsupportedWidget {
         model_id: id,
         model_name: name,
-        text: parts.join(" "),
+        text: parts.join(" · "),
     })
 }

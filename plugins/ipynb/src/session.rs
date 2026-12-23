@@ -26,6 +26,8 @@ pub struct Session {
     /// 执行尚未结束的单元格。
     pub running: BTreeSet<String>,
     parents: HashMap<String, String>,
+    /// 尚未处理完的控件消息和显示该控件的单元格。
+    callbacks: HashMap<String, String>,
     /// 视图中的单元格。没有值时表示全部单元格。
     pub visible: Option<HashSet<String>>,
 }
@@ -40,6 +42,7 @@ impl Session {
             by_key: HashMap::new(),
             running: BTreeSet::new(),
             parents: HashMap::new(),
+            callbacks: HashMap::new(),
             visible: None,
         }
     }
@@ -47,14 +50,6 @@ impl Session {
     /// 单元格最近一次执行的收集器。
     pub fn collector_id(&self, key: &str) -> Option<CollectorId> {
         self.by_key.get(key).copied()
-    }
-
-    pub fn has_collector(&self, key: &str) -> bool {
-        self.by_key.contains_key(key)
-    }
-
-    pub fn collector_keys(&self) -> Vec<String> {
-        self.by_key.keys().cloned().collect()
     }
 
     /// 收集器 `id` 所属的单元格。
@@ -78,12 +73,11 @@ impl Session {
         let mut changed: BTreeSet<String> = self.by_key.keys().cloned().collect();
         changed.extend(self.running.iter().cloned());
         self.widgets.reset();
-        for (_, id) in self.by_key.drain() {
-            self.collectors.reset(id);
-            self.collectors.remove(id);
-        }
+        self.by_key.clear();
+        self.collectors.discard();
         self.running.clear();
         self.parents.clear();
+        self.callbacks.clear();
         changed
     }
 
@@ -95,6 +89,38 @@ impl Session {
             self.parents.retain(|_, k| k != key);
         }
         self.running.remove(key);
+    }
+
+    /// 取下单元格的收集器，之后可以用 [`Session::attach`] 放回。
+    pub fn detach(&mut self, key: &str) -> Option<CollectorId> {
+        self.by_key.remove(key)
+    }
+
+    /// 丢弃取下后不再需要的收集器。
+    pub fn release(&mut self, id: Option<CollectorId>) {
+        if let Some(id) = id {
+            self.collectors.reset(id);
+            self.collectors.remove(id);
+        }
+    }
+
+    /// 放回取下的收集器，并把它的输出写入文档。内核重启后收集器已不存在，此时不改变什么。
+    pub fn attach(&mut self, book: &mut Notebook, key: &str, id: CollectorId) {
+        if self.collectors.get(id).is_some() {
+            self.forget(key);
+            self.by_key.insert(key.to_owned(), id);
+            self.commit(book, key, id);
+        }
+    }
+
+    /// 单元格是否有尚未处理完的控件消息。
+    pub fn in_callback(&self, key: &str) -> bool {
+        self.callbacks.values().any(|k| k == key)
+    }
+
+    /// 内核处理完控件消息 `msg_id`。返回显示该控件的单元格。
+    pub fn end_callback(&mut self, msg_id: &str) -> Option<String> {
+        self.callbacks.remove(msg_id)
     }
 
     /// 开始为单元格收集请求 `msg_id` 的输出。
@@ -156,12 +182,21 @@ impl Session {
         value: &Value,
     ) -> BTreeSet<String> {
         let messages = self.widgets.event(model_id, name, value);
+        let keys = self.cells_showing(book, &BTreeSet::from([model_id.to_owned()]));
         if let Some(kernel) = self.kernel.as_mut() {
             for message in messages {
-                let _ = kernel.send_comm_msg(&message.comm_id, &message.data, &message.buffers);
+                let sent = kernel.send_comm_msg(&message.comm_id, &message.data, &message.buffers);
+                // 控件回调的输出归显示该控件的单元格。
+                if let (Ok(id), Some(key)) = (sent, keys.first())
+                    && let Some(collector) = self.by_key.get(key)
+                {
+                    self.collectors.bind(*collector, &id);
+                    self.callbacks.insert(id.clone(), key.clone());
+                    self.parents.insert(id, key.clone());
+                }
             }
         }
-        self.cells_showing(book, &BTreeSet::from([model_id.to_owned()]))
+        keys
     }
 
     /// 处理一条 iopub 消息。返回需要重绘的单元格。

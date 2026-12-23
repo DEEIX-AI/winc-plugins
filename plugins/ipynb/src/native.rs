@@ -13,8 +13,10 @@ use winc_plugin::wire;
 
 use crate::lang::{tr, trf};
 use crate::link::Link;
-use crate::nodes::{Node, Span, WebCard};
+use crate::measure;
+use crate::nodes::{ErrorOutput, Image, Node, Span, WebCard};
 use crate::util::{self, clip};
+use crate::view::drawing;
 
 static DATA: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"data:(image/(?:png|jpeg|gif|webp|svg\+xml));base64,([\w+/=]+)")
@@ -225,6 +227,28 @@ pub enum Target {
     Card(Rc<WebCard>),
 }
 
+/// 图片的显示尺寸，缺少的一边按数据中的比例补上。
+fn shown_size(image: &Image) -> (Option<i64>, Option<i64>) {
+    let given = |v: Option<i64>| v.filter(|n| *n > 0);
+    let (width, height) = (given(image.width), given(image.height));
+    if width.is_some() && height.is_some() {
+        return (width, height);
+    }
+    let bytes = wire::decode(&image.data);
+    let Some((w, h)) = bytes
+        .as_deref()
+        .and_then(measure::pixels)
+        .filter(|s| s.0 > 0 && s.1 > 0)
+    else {
+        return (width, height);
+    };
+    match (width, height) {
+        (Some(width), _) => (Some(width), Some(h * width / w)),
+        (_, Some(height)) => (Some(w * height / h), Some(height)),
+        _ => (Some(w), Some(h)),
+    }
+}
+
 /// 一个单元格输出的转换，以及它已经用掉的资源。
 #[derive(Clone)]
 pub struct Native {
@@ -348,12 +372,55 @@ impl Native {
             }
             _ => return Err(Limit),
         };
+        let (width, height) = match node {
+            Node::Image(image) => shown_size(image),
+            Node::Svg(svg) if width.is_none() || height.is_none() => {
+                measure::svg_size(&svg.source).map_or((width, height), |(w, h)| (Some(w), Some(h)))
+            }
+            _ => (width, height),
+        };
         for (name, value) in [("width", width), ("height", height)] {
             if let Some(value) = value.filter(|v| *v != 0) {
                 result.set(name, value.min(4096));
             }
         }
         Ok(result)
+    }
+
+    /// 错误的名称和说明加上去掉重复内容的调用栈。
+    fn traceback(error: &ErrorOutput) -> Vec<Span> {
+        let summary = trf("detail", &[("label", &error.name), ("value", &error.value)]);
+        let whole: String = error.traceback.iter().map(|s| s.text.as_str()).collect();
+        let mut start = 0;
+        for line in whole.split_inclusive('\n').take(2) {
+            let rule = !line.trim().is_empty() && line.trim().chars().all(|c| c == '-');
+            if !rule && !line.contains("Traceback (most recent call last)") {
+                break;
+            }
+            start += line.len();
+        }
+        let body = whole.trim_end();
+        let end = body.strip_suffix(&summary).unwrap_or(body).trim_end().len();
+        let mut spans = vec![Span {
+            bold: Some(true),
+            fg: Some("ansi:red".to_owned()),
+            ..Span::plain(summary)
+        }];
+        if start < end {
+            spans.push(Span::plain("\n"));
+        }
+        let mut at = 0;
+        for span in &error.traceback {
+            let (from, to) = (at.max(start), (at + span.text.len()).min(end));
+            if from < to {
+                spans.push(Span {
+                    text: span.text[from - at..to - at].to_owned(),
+                    ..span.clone()
+                });
+            }
+            at += span.text.len();
+        }
+        spans
     }
 
     pub fn convert(&mut self, images: &mut Images, node: &Node, depth: usize) -> Res<Value> {
@@ -371,26 +438,16 @@ impl Native {
         }
         match node {
             Node::Text(_) | Node::ErrorOutput(_) => {
-                let (spans, tone, error): (Vec<Span>, bool, bool) = match node {
-                    Node::ErrorOutput(e) => {
-                        let summary = trf("detail", &[("label", &e.name), ("value", &e.value)]);
-                        let mut spans = vec![Span {
-                            bold: Some(true),
-                            ..Span::plain(format!(
-                                "{summary}{}",
-                                if e.traceback.is_empty() { "" } else { "\n" }
-                            ))
-                        }];
-                        spans.extend(e.traceback.iter().cloned());
-                        (spans, true, true)
-                    }
-                    Node::Text(t) => (
-                        t.spans.clone(),
-                        t.stream.as_deref() == Some("stderr"),
-                        false,
-                    ),
+                let mut spans = match node {
+                    Node::ErrorOutput(e) => Self::traceback(e),
+                    Node::Text(t) => t.spans.clone(),
                     _ => unreachable!("the pattern lists text and error"),
                 };
+                if let Some(last) = spans.last_mut()
+                    && let Some(text) = last.text.strip_suffix('\n')
+                {
+                    last.text = text.to_owned();
+                }
                 self.spans += spans.len();
                 if self.spans > 1800 {
                     return Err(Limit);
@@ -414,11 +471,7 @@ impl Native {
                         }
                     })
                     .collect();
-                let mut result = json!({"type": "text", "mono": true, "spans": pieces});
-                if tone || error {
-                    result.set("tone", "error");
-                }
-                Ok(result)
+                Ok(json!({"type": "text", "mono": true, "spans": pieces}))
             }
             Node::CodeBlock(block) => {
                 if util::chars(&block.text) > 2000 {
@@ -671,6 +724,15 @@ impl Native {
         self.events
             .insert(name.clone(), Target::Model(model.clone()));
         result.set("id", name);
+        if matches!(node, Node::Checkbox(_))
+            && depth <= 2
+            && let Some(label) = result["label"].as_str().filter(|l| !l.is_empty())
+        {
+            // 上方的空白使文字与控件居中对齐。
+            let label = boxed(vec![drawing(1, 1, ""), text(label)]).with("gap", 3);
+            result.set("label", "");
+            return Ok(boxed(vec![result, label]).with("direction", "row"));
+        }
         Ok(result)
     }
 }

@@ -9,10 +9,9 @@ use crate::ansi::{apply_control, stream_suffix};
 use crate::msg::Msg;
 use crate::util;
 
-pub const STREAM: usize = 32768;
-pub const MAX_OUTPUTS: usize = 128;
+pub const STREAM: usize = 262_144;
+pub const MAX_OUTPUTS: usize = 1000;
 pub const MAX_CELL_BYTES: usize = 12 << 20;
-pub const MAX_SESSION_BYTES: usize = 16 << 20;
 
 pub type CollectorId = u64;
 
@@ -101,7 +100,7 @@ type Echo = (usize, Option<usize>, String);
 #[derive(Debug, Default)]
 pub struct OutputCollector {
     pub layout: u64,
-    outputs: Vec<Value>,
+    pub outputs: Vec<Value>,
     echoes: VecDeque<Echo>,
     fragments: Vec<String>,
     length: usize,
@@ -109,7 +108,6 @@ pub struct OutputCollector {
     pub execution_count: Value,
     bound: BTreeSet<String>,
     pub truncated: bool,
-    pub dropped: usize,
     pub size: usize,
     clear_pending: bool,
 }
@@ -119,8 +117,6 @@ pub struct OutputCollector {
 #[derive(Debug, Default)]
 pub struct Collectors {
     items: HashMap<CollectorId, OutputCollector>,
-    /// 所有收集器保留的输出字节数。
-    pub retained: usize,
     entries: HashMap<String, Vec<(CollectorId, usize)>>,
     next: CollectorId,
 }
@@ -130,6 +126,12 @@ impl Collectors {
         self.next += 1;
         self.items.insert(self.next, OutputCollector::default());
         self.next
+    }
+
+    /// 丢弃所有收集器，编号不再使用。
+    pub fn discard(&mut self) {
+        self.items.clear();
+        self.entries.clear();
     }
 
     pub fn get(&self, id: CollectorId) -> Option<&OutputCollector> {
@@ -226,11 +228,10 @@ impl Collectors {
             c.outputs[last]["text"].as_str().unwrap_or_default(),
             &joined,
         );
-        c.dropped += dropped;
         c.truncated |= dropped > 0;
         c.fragments.clear();
         c.length = 0;
-        if accept(c, &mut self.retained, last, value.len()) {
+        if accept(c, last, value.len()) {
             c.outputs[last]["text"] = Value::String(value);
             if dropped > 0 {
                 let total = c.outputs.len();
@@ -300,12 +301,12 @@ impl Collectors {
             let (text, dropped) = merge_stream("", output["text"].as_str().unwrap_or_default());
             output["text"] = Value::String(text);
             let c = self.items.get_mut(&id).expect("the collector exists");
-            c.dropped += dropped;
             c.truncated |= dropped > 0;
         }
         self.flush(id);
         let c = self.items.get_mut(&id).expect("the collector exists");
-        if c.outputs.len() >= MAX_OUTPUTS {
+        let error = output["output_type"] == "error";
+        if c.outputs.len() >= MAX_OUTPUTS && !error {
             c.truncated = true;
             return changed;
         }
@@ -315,7 +316,7 @@ impl Collectors {
             json_len(&output)
         };
         let index = c.outputs.len();
-        if !accept(c, &mut self.retained, index, size) {
+        if !accept(c, index, size) && !error {
             changed.insert(id);
             return changed;
         }
@@ -354,7 +355,7 @@ impl Collectors {
                 continue;
             };
             changed.insert(id);
-            if !accept(c, &mut self.retained, index, size) {
+            if !accept(c, index, size) {
                 continue;
             }
             c.layout += 1;
@@ -392,10 +393,8 @@ impl Collectors {
         if c.outputs.is_empty() && c.echoes.is_empty() && !c.truncated {
             return changed;
         }
-        self.retained -= c.size;
         c.size = 0;
         c.truncated = false;
-        c.dropped = 0;
         c.fragments.clear();
         c.length = 0;
         c.sizes.clear();
@@ -410,10 +409,8 @@ impl Collectors {
         let Some(c) = self.items.get_mut(&id) else {
             return;
         };
-        self.retained -= c.size;
         c.size = 0;
         c.truncated = false;
-        c.dropped = 0;
         c.fragments.clear();
         c.length = 0;
         c.sizes.clear();
@@ -433,18 +430,14 @@ impl Collectors {
 }
 
 /// 把 `index` 处输出的 `size` 字节计入限额。
-fn accept(c: &mut OutputCollector, retained: &mut usize, index: usize, size: usize) -> bool {
+fn accept(c: &mut OutputCollector, index: usize, size: usize) -> bool {
     let old = c.sizes.get(&index).copied().unwrap_or(0);
-    let new_cell = (c.size + size).checked_sub(old);
-    let new_session = (*retained + size).checked_sub(old);
-    if new_cell.is_none_or(|n| n > MAX_CELL_BYTES)
-        || new_session.is_none_or(|n| n > MAX_SESSION_BYTES)
-    {
+    let total = c.size + size - old;
+    if total > MAX_CELL_BYTES {
         c.truncated = true;
         return false;
     }
-    *retained = new_session.unwrap_or(0);
-    c.size = new_cell.unwrap_or(0);
+    c.size = total;
     c.sizes.insert(index, size);
     true
 }

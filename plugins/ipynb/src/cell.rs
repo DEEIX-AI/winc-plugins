@@ -61,6 +61,13 @@ pub struct Cell {
 }
 
 impl Cell {
+    /// 换成 `other` 的输出和执行计数。
+    pub fn copy_outputs(&mut self, other: &Self) {
+        self.outputs.clone_from(&other.outputs);
+        self.output_raw.clone_from(&other.output_raw);
+        self.execution_count.clone_from(&other.execution_count);
+    }
+
     pub fn new(id: Option<String>, kind: &str, source: &str, key: &str) -> Self {
         Self {
             id,
