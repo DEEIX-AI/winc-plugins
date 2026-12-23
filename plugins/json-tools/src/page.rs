@@ -23,6 +23,8 @@ use winc_plugin::{Call, Fault, Handler, Host, Reply};
 /// How long a document must be left alone before it is read again.
 const SETTLE: Duration = Duration::from_millis(150);
 const FILE_TIMEOUT: Duration = Duration::from_secs(60);
+/// How long a page waits for what the last page of its document keeps.
+const KEPT_TIMEOUT: Duration = Duration::from_secs(1);
 /// The thread of a tab descends into nested values.
 const STACK: usize = 64 << 20;
 /// Rows on the page.
@@ -70,11 +72,27 @@ struct Doc {
 
 type Docs = Arc<Mutex<HashMap<u64, Doc>>>;
 
+/// What a page keeps of a document until it is shown again.
+#[derive(Default)]
+struct Kept {
+    open: HashMap<String, Range<usize>>,
+    selected: Option<Path>,
+    columns: bool,
+}
+
+/// An open page.
+struct Tab {
+    document: u64,
+    events: Sender<(String, Value)>,
+    kept: Receiver<Kept>,
+}
+
 #[derive(Default)]
 struct State {
     docs: Docs,
-    /// The document and the events of each tab.
-    tabs: HashMap<u64, (u64, Sender<(String, Value)>)>,
+    tabs: HashMap<u64, Tab>,
+    /// Where the last closed page of each document sends what it keeps.
+    closed: HashMap<u64, Receiver<Kept>>,
 }
 
 #[derive(Default)]
@@ -148,8 +166,8 @@ impl Handler for Plugin {
                         }
                     }
                 }
-                for (_, events) in state.tabs.values().filter(|(doc, _)| *doc == id) {
-                    let _ = events.send((method.to_owned(), Value::Null));
+                for tab in state.tabs.values().filter(|tab| tab.document == id) {
+                    let _ = tab.events.send((method.to_owned(), Value::Null));
                 }
             }
             "winc/pageOpened" => {
@@ -159,8 +177,15 @@ impl Handler for Plugin {
                     return;
                 };
                 let (events, received) = channel();
-                state.tabs.insert(tab, (document, events));
-                let view = View {
+                let (keep, kept) = channel();
+                let entry = Tab {
+                    document,
+                    events,
+                    kept,
+                };
+                state.tabs.insert(tab, entry);
+                let last = state.closed.remove(&document);
+                let mut view = View {
                     link: Link {
                         host: host.clone(),
                         page: p["page"].as_str().unwrap_or_default().to_owned(),
@@ -183,18 +208,23 @@ impl Handler for Plugin {
                     problem: None,
                     note: None,
                 };
-                let _ = thread::Builder::new()
-                    .stack_size(STACK)
-                    .spawn(move || view.run(received));
+                let _ = thread::Builder::new().stack_size(STACK).spawn(move || {
+                    if let Some(Ok(kept)) = last.map(|last| last.recv_timeout(KEPT_TIMEOUT)) {
+                        view.open = kept.open;
+                        view.selected = kept.selected;
+                        view.columns = kept.columns;
+                    }
+                    let _ = keep.send(view.run(received));
+                });
             }
             "winc/pageClosed" => {
-                if let Some(tab) = p["tab"].as_u64() {
-                    state.tabs.remove(&tab);
+                if let Some(tab) = p["tab"].as_u64().and_then(|tab| state.tabs.remove(&tab)) {
+                    state.closed.insert(tab.document, tab.kept);
                 }
             }
             _ => {
-                if let Some((_, events)) = p["tab"].as_u64().and_then(|t| state.tabs.get(&t)) {
-                    let _ = events.send((method.to_owned(), p));
+                if let Some(tab) = p["tab"].as_u64().and_then(|t| state.tabs.get(&t)) {
+                    let _ = tab.events.send((method.to_owned(), p));
                 }
             }
         }
@@ -482,7 +512,7 @@ fn pattern(query: &str) -> Option<Regex> {
 }
 
 impl View {
-    fn run(mut self, events: Receiver<(String, Value)>) {
+    fn run(mut self, events: Receiver<(String, Value)>) -> Kept {
         let host = self.link.host.clone();
         self.link.render(json!([
             {"type":"box","direction":"row","gap":8,"children":[
@@ -491,7 +521,7 @@ impl View {
                     {"type":"input","id":"find","placeholder":host.tr("find"),
                      "tooltip":host.tr("find.tip"),"keys":["up","down","enter","escape"]},
                 ]},
-                {"type":"select","kind":"buttons","id":"mode","value":0,
+                {"type":"select","kind":"buttons","id":"mode","value":usize::from(self.columns),
                  "options":[host.tr("mode.tree"),host.tr("mode.columns")]},
                 button(&host, "collapse", "winc:layers"),
                 button(&host, "source", "winc:file-code"),
@@ -503,6 +533,7 @@ impl View {
         ]));
         let mut stale = false;
         self.reload();
+        self.scroll();
         let mut queue = VecDeque::new();
         loop {
             if queue.is_empty() {
@@ -513,7 +544,13 @@ impl View {
                         self.reload();
                         continue;
                     }
-                    Err(RecvTimeoutError::Disconnected) => return,
+                    Err(RecvTimeoutError::Disconnected) => {
+                        return Kept {
+                            open: self.open,
+                            selected: self.selected,
+                            columns: self.columns,
+                        };
+                    }
                 }
             }
             queue.extend(events.try_iter());
@@ -558,14 +595,18 @@ impl View {
                 self.problem = repeated.map(|key| (self.describe(&key), true));
                 let first = self.data.root.is_none();
                 self.data.root = Some(root);
-                if first {
+                if first && self.open.is_empty() {
                     self.open_first();
-                    self.selected = (!self.searching()).then(Path::new);
+                }
+                if first && !self.searching() {
+                    self.selected.get_or_insert_default();
                 }
                 self.search();
             }
             Err(problem) if problem.key == "empty" || doc.text.trim().is_empty() => {
                 self.data.root = None;
+                self.open.clear();
+                self.selected = None;
                 self.problem = Some((self.link.host.tr("empty").to_owned(), false));
             }
             Err(problem) => {
