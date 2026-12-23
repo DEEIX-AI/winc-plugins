@@ -210,6 +210,7 @@ fn permission_buttons(ctx: &Ctx, at: usize, options: &[PermissionOption], named:
                 "type": "box",
                 "id": id,
                 "click": true,
+                "activate": true,
                 "selected": primary,
                 "direction": "row",
                 "gap": 8,
