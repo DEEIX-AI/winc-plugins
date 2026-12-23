@@ -1,23 +1,48 @@
 //! Review of editor writes and file changes reported by ACP tools.
 
-use std::collections::hash_map::DefaultHasher;
 use std::fs;
-use std::hash::{Hash, Hasher};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use winc_plugin::Cancel;
 
+use crate::acp::Content;
 use crate::actions::name_of;
 use crate::diffstat::line_stats;
 use crate::page;
+use crate::remote;
 use crate::state::{Confirm, Ctx, Dirty, Item, State, Workspace, workspace_path};
 use crate::text::*;
 use crate::winc::{self, Failure};
 
 // Serialise clicks so a slow comparison cannot replace a later restore.
 static REVIEW: Mutex<()> = Mutex::new(());
+
+/// The most bytes of the texts kept from before the edits of the agent.
+const MAX_KEPT: usize = 32 << 20;
+/// A local file changed this recently may already hold the edit of the tool call that names it.
+const RECENT: Duration = Duration::from_secs(2);
+
+/// What was at a path before the agent edited it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Before {
+    Absent,
+    Text(Arc<str>),
+    /// A file whose text is not known.
+    Unknown,
+}
+
+impl Before {
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Text(text) => text.len(),
+            _ => 0,
+        }
+    }
+}
 
 /// An edit that an agent reported for a file. A text can be the whole file or only the part
 /// that changed. `old` is `None` when the edit created the file.
@@ -29,6 +54,8 @@ struct Edit {
 
 #[derive(Clone)]
 struct Report {
+    /// What was there before the first edit, `None` when it was not looked at in time.
+    before: Option<Before>,
     /// The old text of the first edit.
     original: Option<Arc<str>>,
     /// The new text of the latest edit.
@@ -50,20 +77,68 @@ fn replace_once(text: &str, from: &str, to: &str) -> Option<String> {
     Some(format!("{}{to}{}", &text[..at], &text[at + from.len()..]))
 }
 
+/// `text` with the line ends of `like`.
+fn with_line_ends(text: &str, like: &str) -> String {
+    if like.contains("\r\n") {
+        text.replace("\r\n", "\n").replace('\n', "\r\n")
+    } else {
+        text.to_owned()
+    }
+}
+
+/// Whether an edit with this old text can stand for the whole file.
+fn writes_all(old: Option<&str>) -> bool {
+    old.is_none_or(str::is_empty)
+}
+
 impl Report {
-    /// The text from before the edits, given the text after them. The outer `None` means the
-    /// edits do not fit the text, the inner `None` that the file did not exist.
-    fn undo(&self, current: &str) -> Option<Option<String>> {
-        let mut text = Some(current.to_owned());
-        for edit in self.edits.iter().rev() {
-            let now = text?;
-            text = match &edit.old {
-                Some(old) => Some(replace_once(&now, &edit.new, old)?),
-                None if now == *edit.new => None,
-                None => return None,
+    /// The text that the edits make of the text from before them, with the line ends of `like`.
+    /// `None` when that text is not known or an edit does not fit.
+    fn replay(&self, like: &str) -> Option<String> {
+        let mut text = match self.before.as_ref()? {
+            Before::Absent => String::new(),
+            Before::Text(text) => text.to_string(),
+            Before::Unknown => return None,
+        };
+        for edit in &self.edits {
+            let new = with_line_ends(&edit.new, like);
+            text = match edit.old.as_deref() {
+                Some(old) if !old.is_empty() => {
+                    replace_once(&text, &with_line_ends(old, like), &new)?
+                }
+                _ => new,
             };
         }
         Some(text)
+    }
+
+    /// The text from before the edits, given the text after them. The outer `None` means that it
+    /// cannot be told, the inner `None` that the file did not exist.
+    ///
+    /// The kept text is the answer when the edits lead from it to the present text. Otherwise the
+    /// edits are undone in the present text, which keeps edits of the user in other places.
+    fn undo(&self, current: &str) -> Option<Option<String>> {
+        let kept = match &self.before {
+            Some(Before::Text(text)) => Some(text.to_string()),
+            _ => None,
+        };
+        if self.replay(current).as_deref() == Some(current) {
+            return Some(kept);
+        }
+        let existed = matches!(self.before, Some(Before::Text(_) | Before::Unknown));
+        let mut text = Some(current.to_owned());
+        for edit in self.edits.iter().rev() {
+            let now = text?;
+            let new = with_line_ends(&edit.new, current);
+            text = match &edit.old {
+                Some(old) => Some(replace_once(&now, &new, &with_line_ends(old, current))?),
+                None if now == new && !existed => None,
+                None => return None,
+            };
+        }
+        // An empty old text can mean an insertion or a file whose text was not reported.
+        let unclear = self.edits.iter().any(|e| e.old.as_deref() == Some(""));
+        (!unclear || (kept.is_some() && text == kept)).then_some(text)
     }
 
     /// The lines added and removed by all edits together.
@@ -119,8 +194,13 @@ impl Change {
     }
 
     pub fn created(&self) -> bool {
-        self.winc_created
-            .unwrap_or_else(|| self.report.as_ref().is_some_and(|r| r.original.is_none()))
+        self.winc_created.unwrap_or_else(|| {
+            self.report.as_ref().is_some_and(|r| match r.before {
+                Some(Before::Absent) => writes_all(r.original.as_deref()),
+                Some(_) => false,
+                None => r.original.is_none(),
+            })
+        })
     }
 }
 
@@ -151,50 +231,58 @@ impl State {
         self.changes.last_mut().unwrap()
     }
 
+    /// The path under which the changes of the file at `path` are listed. `new` tells that the
+    /// agent reported no old text.
+    fn tracked(&self, path: &str, new: bool) -> Option<String> {
+        let workspace = self.workspace.as_ref()?;
+        let local = workspace.host.is_none();
+        if local && new && Path::new(path).is_symlink() {
+            return None;
+        }
+        let file = workspace.resolve(path)?;
+        let folder =
+            Path::new(&file) == Path::new(&workspace.path) || (local && Path::new(&file).is_dir());
+        (!folder).then_some(file)
+    }
+
     /// Adds an edit that the agent reported for a file. Its texts may be only the changed part.
-    pub fn record_diff(&mut self, path: &str, old: Option<&str>, new: &str) -> bool {
-        let Some(workspace) = self.workspace.clone() else {
+    /// `before` is what was at the path right before the edit, when known.
+    pub fn record_diff(
+        &mut self,
+        path: &str,
+        old: Option<&str>,
+        new: &str,
+        before: Option<Before>,
+    ) -> bool {
+        let Some(file) = self.tracked(path, old.is_none()) else {
             return false;
         };
-        let root = workspace.path.as_str();
-        let file = if workspace.host.is_some() {
-            if !workspace.contains(path) || path.trim_end_matches('/') == root.trim_end_matches('/')
-            {
-                return false;
-            }
-            path.to_owned()
-        } else {
-            if old.is_none() && Path::new(path).is_symlink() {
-                return false;
-            }
-            let Some(file) = workspace_path(root, path) else {
-                return false;
-            };
-            if file == Path::new(root) || file.is_dir() {
-                return false;
-            }
-            let Some(path) = file.to_str() else {
-                return false;
-            };
-            path.to_owned()
-        };
         let change = self.change_for(&file);
+        let edit = Edit {
+            old: old.map(Arc::from),
+            new: new.into(),
+        };
         match &mut change.report {
             Some(report) if report.covers(old, new) => {}
             Some(report) => {
-                let edit = Edit {
-                    old: old.map(Arc::from),
-                    new: new.into(),
+                let now = match &before {
+                    Some(Before::Text(text)) => Some(&**text),
+                    Some(Before::Absent) => Some(""),
+                    _ => None,
                 };
+                // Somebody else changed the file between the edits, so they do not lead from the
+                // kept text to this one.
+                if report.before.is_some()
+                    && now.is_some_and(|now| report.replay(now).as_deref() != Some(now))
+                {
+                    report.before = Some(Before::Unknown);
+                }
                 report.last = Arc::clone(&edit.new);
                 report.edits.push(edit);
             }
             None => {
-                let edit = Edit {
-                    old: old.map(Arc::from),
-                    new: new.into(),
-                };
                 change.report = Some(Report {
+                    before,
                     original: edit.old.clone(),
                     last: Arc::clone(&edit.new),
                     edits: vec![edit],
@@ -204,13 +292,63 @@ impl State {
         true
     }
 
-    /// The text that the latest reported edit of `path` left in the file.
-    fn last_reported(&self, path: &str) -> Option<Arc<str>> {
-        let change = self
-            .changes
+    /// Adds an edit from the finished tool call `at`. Its first edit of a file takes the kept text.
+    pub fn record_tool_diff(
+        &mut self,
+        at: usize,
+        path: &str,
+        old: Option<&str>,
+        new: &str,
+    ) -> bool {
+        let remote = self.workspace.as_ref().is_some_and(|w| w.host.is_some());
+        let mut before = self
+            .tracked(path, old.is_none())
+            .and_then(|file| self.tools[at].before.remove(&file))
+            .flatten();
+        // The text was read while the agent wrote the file when it is the new text, or on a host
+        // the start of it.
+        if let Some(Before::Text(text)) = &before
+            && writes_all(old)
+        {
+            let (text, new) = (text.replace("\r\n", "\n"), new.replace("\r\n", "\n"));
+            if text == new || (remote && new.starts_with(&text)) {
+                before = Some(Before::Unknown);
+            }
+        }
+        self.record_diff(path, old, new, before)
+    }
+
+    /// The files that the tool call `at` is about to edit and that were not looked at for it. A
+    /// finished call drops its kept texts.
+    pub fn files_to_keep(&mut self, at: usize) -> Vec<String> {
+        match self.tools[at].status.as_str() {
+            "pending" | "in_progress" if !self.replaying => {}
+            "completed" | "failed" => {
+                self.tools[at].before.clear();
+                return Vec::new();
+            }
+            _ => return Vec::new(),
+        }
+        let tool = &self.tools[at];
+        tool.content
             .iter()
-            .find(|c| Path::new(&c.path) == Path::new(path))?;
-        Some(Arc::clone(&change.report.as_ref()?.last))
+            .filter_map(|content| match content {
+                Content::Diff { path, old, .. } => self.tracked(path, old.is_none()),
+                _ => None,
+            })
+            .filter(|file| !tool.before.contains_key(file))
+            .collect()
+    }
+
+    /// The bytes of all kept texts.
+    fn kept_bytes(&self) -> usize {
+        let tools = self.tools.iter().flat_map(|tool| tool.before.values());
+        let reports = self.changes.iter().filter_map(|c| c.report.as_ref());
+        tools
+            .chain(reports.map(|report| &report.before))
+            .flatten()
+            .map(Before::bytes)
+            .sum()
     }
 
     fn set_changes(&mut self, list: Vec<winc::Change>) {
@@ -229,48 +367,62 @@ impl State {
     }
 }
 
-/// A key for a text that does not depend on its line ending style.
-fn text_key(text: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    text.replace("\r\n", "\n").hash(&mut hasher);
-    hasher.finish()
-}
-
-/// Remembers the text that the agent last wrote to `path`, to tell later edits of the user apart.
-pub fn note_written(ctx: &Ctx, workspace: &Workspace, path: &str, content: &str) {
-    let key = if workspace.host.is_some() {
-        Some(path.to_owned())
-    } else {
-        workspace_path(&workspace.path, path).and_then(|file| file.to_str().map(str::to_owned))
-    };
-    if let Some(key) = key {
-        ctx.lock().last_written.insert(key, text_key(content));
+/// Whether nothing exists at `path`. It is `false` when that cannot be told.
+fn missing(place: &Workspace, path: &str) -> bool {
+    match &place.host {
+        Some(host) => remote::absent(host, path),
+        None => fs::symlink_metadata(path).is_err_and(|e| e.kind() == ErrorKind::NotFound),
     }
 }
 
-/// Whether the buffer and the file on disk still hold the text last written by the agent. A file
-/// without a known written text counts as unchanged.
-fn still_written(known: Option<u64>, buffer: Option<&str>, disk: Option<&str>) -> bool {
-    known.is_none_or(|key| {
-        [buffer, disk]
-            .iter()
-            .all(|text| text.is_some_and(|text| text_key(text) == key))
+/// What is on the disk at `path` now. A text of more than `room` bytes is not kept. `None` when
+/// a local file changed so recently that the agent may already have edited it.
+pub fn look(ctx: &Ctx, place: &Workspace, path: &str, room: usize) -> Option<Before> {
+    let text = if place.host.is_some() {
+        winc::read_file(&ctx.host, &Cancel::default(), place, (path, false))
+            .ok()
+            .flatten()
+    } else {
+        let meta = fs::metadata(path).ok();
+        let changed = meta.as_ref().and_then(|meta| meta.modified().ok());
+        if changed.is_some_and(|at| at.elapsed().map_or(true, |age| age < RECENT)) {
+            return None;
+        }
+        meta.filter(|meta| meta.len() <= room as u64)
+            .and_then(|_| fs::read_to_string(path).ok())
+    };
+    Some(match text {
+        Some(text) if text.len() <= room => Before::Text(text.into()),
+        None if missing(place, path) => Before::Absent,
+        _ => Before::Unknown,
     })
 }
 
-/// Records a write to a file on an SSH host. Winc lists the changes of local files only, so
-/// the plugin keeps the whole texts of the writes as edits. The first one starts from the
-/// baseline that Winc kept and the next ones from the text of the write before.
-pub fn record_remote_write(ctx: &Ctx, workspace: &Workspace, path: &str, content: &str) {
-    let known = ctx.lock().last_reported(path);
-    let previous = match known {
-        Some(text) => Some(text.to_string()),
-        None => match winc::baseline(&ctx.host, &Cancel::default(), workspace, path) {
-            Ok(baseline) => baseline,
-            Err(_) => return,
-        },
+/// Keeps the texts of `files` for the tool call `id` that is about to edit them.
+pub fn keep_texts(ctx: &Ctx, id: &str, files: Vec<String>) {
+    for file in files {
+        let room = MAX_KEPT.saturating_sub(ctx.lock().kept_bytes());
+        let before = look(ctx, &workspace(ctx), &file, room);
+        if let Some(tool) = ctx.lock().tools.iter_mut().find(|tool| tool.id == id)
+            && matches!(tool.status.as_str(), "pending" | "in_progress")
+        {
+            tool.before.insert(file, before);
+        }
+    }
+}
+
+/// Records a write to a file on an SSH host with what was there before. Winc lists the changes
+/// of local files only, so the plugin keeps the whole texts of the writes as edits.
+pub fn record_remote_write(ctx: &Ctx, path: &str, before: Before, content: &str) {
+    let old = match &before {
+        Before::Absent => None,
+        Before::Text(text) => Some(Arc::clone(text)),
+        Before::Unknown => return,
     };
-    if ctx.lock().record_diff(path, previous.as_deref(), content) {
+    if ctx
+        .lock()
+        .record_diff(path, old.as_deref(), content, Some(before))
+    {
         page::touch(ctx, &[Dirty::Review]);
     }
 }
@@ -330,9 +482,8 @@ fn winc_counts(ctx: &Ctx, path: &str) -> Option<(usize, usize)> {
 }
 
 fn report(ctx: &Ctx, error: Failure) {
-    let text = ctx.format(ERROR_REQUEST, &[("message", &error.message)]);
     ctx.lock().items.push(Item::Notice {
-        text,
+        text: error.message,
         tone: "error",
     });
     page::touch(ctx, &[Dirty::Chat]);
@@ -342,11 +493,30 @@ fn workspace(ctx: &Ctx) -> Workspace {
     ctx.lock().workspace.clone().unwrap_or(Workspace::local(""))
 }
 
-fn current_text(ctx: &Ctx, path: &str) -> Result<String, Failure> {
-    let place = workspace(ctx);
-    winc::read_file(&ctx.host, &Cancel::default(), &place, (path, true))?.ok_or_else(|| Failure {
-        message: ctx.format(ERROR_NOT_TEXT, &[("path", path)]),
-    })
+/// The refusal to reject a change.
+fn refused(ctx: &Ctx, change: &Change) -> Failure {
+    Failure::new(ctx.format(ERROR_FILE_CHANGED, &[("path", &change.shown)]))
+}
+
+/// The present text of a changed file, `None` when it is not text. A deleted file has an empty
+/// text when the agent reported that nothing is left of it.
+fn present(
+    ctx: &Ctx,
+    place: &Workspace,
+    change: &Change,
+    unsaved: bool,
+) -> Result<Option<String>, Failure> {
+    let emptied = change.report.as_ref().is_some_and(|r| r.last.is_empty());
+    if emptied && missing(place, &change.path) {
+        return Ok(Some(String::new()));
+    }
+    let file = (change.path.as_str(), unsaved);
+    winc::read_file(&ctx.host, &Cancel::default(), place, file)
+}
+
+fn current_text(ctx: &Ctx, change: &Change) -> Result<String, Failure> {
+    present(ctx, &workspace(ctx), change, true)?
+        .ok_or_else(|| Failure::new(ctx.format(ERROR_NOT_TEXT, &[("path", &change.path)])))
 }
 
 fn show(
@@ -390,16 +560,14 @@ fn reconstruct(
     report: &Report,
     place: &Workspace,
 ) -> Result<(Option<String>, String), Failure> {
-    let now = winc::read_file(&ctx.host, &Cancel::default(), place, (&change.path, true))?;
-    now.and_then(|now| Some((report.undo(&now)?, now)))
-        .ok_or_else(|| Failure {
-            message: ctx.format(ERROR_FILE_CHANGED, &[("path", &change.shown)]),
-        })
+    present(ctx, place, change, true)?
+        .and_then(|now| Some((report.undo(&now)?, now)))
+        .ok_or_else(|| refused(ctx, change))
 }
 
 fn compare(ctx: &Ctx, change: &Change) -> Result<(), Failure> {
     let path = &change.path;
-    let now = current_text(ctx, path)?;
+    let now = current_text(ctx, change)?;
     let (left, right) = match (&change.report, change.winc_created) {
         (Some(report), None) => match report.undo(&now) {
             Some(before) => (before.unwrap_or_default(), now),
@@ -476,10 +644,10 @@ fn unchanged(root: &str, path: &str, buffer: Option<&str>, expected: &str) -> bo
 }
 
 /// Whether the file on an SSH host still holds `expected`, in the open buffer and on the host.
-fn remote_unchanged(ctx: &Ctx, place: &Workspace, path: &str, expected: &str) -> bool {
-    let cancel = Cancel::default();
-    let read = |unsaved| winc::read_file(&ctx.host, &cancel, place, (path, unsaved));
-    let in_git = path
+fn remote_unchanged(ctx: &Ctx, place: &Workspace, change: &Change, expected: &str) -> bool {
+    let read = |unsaved| present(ctx, place, change, unsaved);
+    let in_git = change
+        .path
         .split('/')
         .any(|part| part.eq_ignore_ascii_case(".git"));
     !in_git
@@ -536,16 +704,17 @@ fn apply_remote(
     let Some(report) = change.report.as_ref().filter(|_| reject) else {
         return Ok(());
     };
-    match reconstruct(ctx, change, report, place)? {
-        (Some(old), _) => winc::write_file(&ctx.host, &Cancel::default(), place, path, &old),
-        (None, now) => {
-            if !remote_unchanged(ctx, place, path, &now) {
-                return Err(Failure {
-                    message: ctx.format(ERROR_FILE_CHANGED, &[("path", &change.shown)]),
-                });
-            }
+    let (before, now) = reconstruct(ctx, change, report, place)?;
+    // Files on the host are deleted for good, so the plugin must have seen that there was none.
+    let deletable = report.before == Some(Before::Absent);
+    if (before.is_none() && !deletable) || !remote_unchanged(ctx, place, change, &now) {
+        return Err(refused(ctx, change));
+    }
+    match before {
+        Some(old) => winc::write_file(&ctx.host, &Cancel::default(), place, path, &old),
+        None => {
             let host = place.host.clone().unwrap_or_default();
-            crate::remote::delete(ctx, &host, path).map_err(|message| Failure { message })
+            remote::delete(ctx, &host, path).map_err(Failure::new)
         }
     }
 }
@@ -558,36 +727,20 @@ fn apply(ctx: &Ctx, change: &Change, reject: bool) -> Result<(), Failure> {
     }
     let path = &change.path;
     let paths = Some(std::slice::from_ref(path));
-    if !reject {
+    let gone = change.created() && missing(&place, path);
+    if !reject || gone {
         if change.winc_created.is_some() {
             winc::keep_changes(&ctx.host, &cancel, paths)?;
         }
         return Ok(());
     }
-    if change.winc_created.is_some() {
-        let buffer = winc::read_file(&ctx.host, &cancel, &place, (path, true))?;
-        let unmodified = match &change.report {
-            Some(report) if change.created() => {
-                unchanged(&place.path, path, buffer.as_deref(), &report.last)
-            }
-            _ => {
-                let known = ctx.lock().last_written.get(path.as_str()).copied();
-                let disk = known
-                    .map(|_| winc::read_file(&ctx.host, &cancel, &place, (path, false)))
-                    .transpose()?
-                    .flatten();
-                still_written(known, buffer.as_deref(), disk.as_deref())
-            }
-        };
-        if !unmodified {
-            return Err(Failure {
-                message: ctx.format(ERROR_FILE_CHANGED, &[("path", &change.shown)]),
-            });
-        }
-        return winc::reject_changes(&ctx.host, &cancel, paths);
-    }
-    let Some(report) = &change.report else {
-        return winc::reject_changes(&ctx.host, &cancel, paths);
+    let Some(report) = change
+        .report
+        .as_ref()
+        .filter(|_| change.winc_created.is_none())
+    else {
+        return winc::reject_changes(&ctx.host, &cancel, paths)
+            .map_err(|error| Failure::new(format!("{}: {}", change.shown, error.message)));
     };
     match reconstruct(ctx, change, report, &place)? {
         (Some(old), _) => {
@@ -596,13 +749,9 @@ fn apply(ctx: &Ctx, change: &Change, reject: bool) -> Result<(), Failure> {
         }
         (None, now) => {
             if !unchanged(&place.path, path, Some(&now), &now) {
-                return Err(Failure {
-                    message: ctx.format(ERROR_FILE_CHANGED, &[("path", &change.shown)]),
-                });
+                return Err(refused(ctx, change));
             }
-            trash(path).map_err(|e| Failure {
-                message: format!("{}: {e}", change.shown),
-            })
+            trash(path).map_err(|e| Failure::new(format!("{}: {e}", change.shown)))
         }
     }
 }
@@ -636,14 +785,21 @@ fn settle(ctx: &Ctx, id: Option<u64>, reject: bool) {
                         _ => false,
                     }
             });
-            state.last_written.remove(&change.path);
+            if reject {
+                // A running tool call read the text that has just been replaced.
+                for tool in &mut state.tools {
+                    if let Some(before) = tool.before.get_mut(&change.path) {
+                        *before = Some(Before::Unknown);
+                    }
+                }
+            }
             state.open_diffs.contains_key(Path::new(&change.path))
         };
         if open {
             let text = if reject && change.created() {
                 Ok(String::new())
             } else {
-                current_text(ctx, &change.path)
+                current_text(ctx, &change)
             };
             let key = Path::new(&change.path);
             if let Err(error) = text
@@ -674,12 +830,12 @@ mod tests {
         let created = concat!(env!("CARGO_MANIFEST_DIR"), "/added.rs");
         let mut state = State::new();
         state.workspace = Some(Workspace::local(root));
-        assert!(!state.record_diff("relative.rs", None, "x"));
-        assert!(!state.record_diff(&format!("{root}-sibling/file.rs"), None, "x"));
-        state.record_diff(edited, Some("original"), "first");
-        state.record_diff(edited, Some("first"), "second");
-        state.record_diff(created, None, "one");
-        state.record_diff(created, Some("one"), "two");
+        assert!(!state.record_diff("relative.rs", None, "x", None));
+        assert!(!state.record_diff(&format!("{root}-sibling/file.rs"), None, "x", None));
+        state.record_diff(edited, Some("original"), "first", None);
+        state.record_diff(edited, Some("first"), "second", None);
+        state.record_diff(created, None, "one", None);
+        state.record_diff(created, Some("one"), "two", None);
         state.set_changes(vec![]);
         assert_eq!(state.changes.len(), 2);
         let edit = &state.changes[0];
@@ -714,19 +870,6 @@ mod tests {
         assert!(!unchanged(&format!("{root}/src"), path, Some(&disk), &disk));
     }
 
-    #[test]
-    fn a_file_edited_after_the_agent_is_not_restored() {
-        let key = Some(text_key("one\ntwo\n"));
-        assert!(still_written(
-            key,
-            Some("one\ntwo\n"),
-            Some("one\r\ntwo\r\n")
-        ));
-        assert!(!still_written(key, Some("one\ntwo!\n"), Some("one\ntwo\n")));
-        assert!(!still_written(key, Some("one\ntwo\n"), Some("one\n")));
-        assert!(still_written(None, Some("anything"), None));
-    }
-
     fn report(edits: &[(Option<&str>, &str)]) -> Report {
         let edits: Vec<Edit> = edits
             .iter()
@@ -736,6 +879,7 @@ mod tests {
             })
             .collect();
         Report {
+            before: None,
             original: edits[0].old.clone(),
             last: Arc::clone(&edits.last().unwrap().new),
             edits,

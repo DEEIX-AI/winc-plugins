@@ -15,7 +15,7 @@ use crate::acp::{
 };
 use crate::agents::{AgentInfo, DEFAULT_AGENT};
 use crate::pictures::{Pic, Pictures};
-use crate::review::Change;
+use crate::review::{Before, Change};
 use crate::store::Memory;
 use crate::winc::Position;
 
@@ -153,6 +153,9 @@ pub struct Tool {
     pub open: bool,
     /// Whether the diffs of the finished call have been recorded as changes.
     pub recorded: bool,
+    /// What was at the paths of the diffs when the call named them, by path. `None` when that
+    /// cannot be told apart from the edit of the call.
+    pub before: HashMap<String, Option<Before>>,
     /// The raw input of the tool as indented JSON.
     pub input: Option<String>,
     /// The command line among the raw input.
@@ -409,8 +412,6 @@ pub struct State {
     pub stop_sent: Option<Instant>,
     /// The action that waits for a confirmation.
     pub confirm: Option<Confirm>,
-    /// The key of the last text the agent wrote to each file, by path.
-    pub last_written: HashMap<String, u64>,
     pub next_id: u64,
     pub dirty: Vec<Dirty>,
     pub flushing: bool,
@@ -480,7 +481,6 @@ impl State {
             paused: false,
             stop_sent: None,
             confirm: None,
-            last_written: HashMap::new(),
             next_id: 0,
             dirty: Vec::new(),
             flushing: false,
@@ -579,6 +579,7 @@ impl State {
                 kind: String::new(),
                 open: false,
                 recorded: false,
+                before: HashMap::new(),
                 input: None,
                 command: None,
             });

@@ -18,6 +18,13 @@ pub struct Failure {
     pub message: String,
 }
 
+impl Failure {
+    /// A failure of the plugin itself.
+    pub fn new(message: String) -> Self {
+        Self { message }
+    }
+}
+
 fn failure(host: &Host, error: RpcError) -> Failure {
     let value = error.to_value(host.messages());
     Failure {
@@ -260,9 +267,9 @@ pub fn open_terminal(host: &Host, cancel: &Cancel, launch: &Launch) -> Result<u6
         "show": launch.show,
     });
     let reply = call(host, "winc/openTerminal", params, TIMEOUT, cancel)?;
-    reply["id"].as_u64().ok_or_else(|| Failure {
-        message: "Winc did not return a terminal id.".to_owned(),
-    })
+    reply["id"]
+        .as_u64()
+        .ok_or_else(|| Failure::new("Winc did not return a terminal id.".to_owned()))
 }
 
 /// The text of a terminal and how its program ended.

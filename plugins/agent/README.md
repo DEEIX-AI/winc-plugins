@@ -157,15 +157,12 @@ the host as well. API key files are read on this machine, and the key reaches th
 standard input of the connection, not through a command line. Programs on the host are found with
 the `PATH` of its login shell.
 
-File reads of the agent use the files on the host, so the unsaved text of open documents is
-included. Winc applies writes through the editor to folders on this machine only, so a request of
-the agent to write a file on the host fails with an error and changes nothing. Agents that edit
-the files themselves on the host work as usual. Winc lists the changes of local files only, so
-for a host the plugin keeps its own list from the diffs that the agent reports on its tool calls.
-**Diff** compares the reported texts with the file on the host. **Keep** removes a row. **Reject**
-removes a file that the agent created with `rm` on the host when it has not changed since. It
-cannot write the earlier text of an edited file back, so for those files **Reject** shows an error
-and leaves the file and the row in place. Commands of the agent run in terminal tabs that start
+File reads of the agent use the files on the host and include the unsaved text of open documents.
+Writes of the agent go to the file on the host. Winc lists the changes of local files only, so for
+a host the plugin keeps its own list from these writes and from the diffs that the agent reports
+on its tool calls. **Diff**, **Keep** and **Reject** work as for a folder on this machine, with one
+difference. **Reject** deletes a file that the agent created for good, with `rm` on the host, and
+only when the plugin saw that the file did not exist before and it has not changed since. Commands of the agent run in terminal tabs that start
 `ssh` and run the command in the folder on the host. If the connection to the host is lost or
 stalls, the agent ends and the chat shows the error with a **Reconnect** button.
 
@@ -267,20 +264,22 @@ files with the same name apart. The changes belong to the files in the folder, s
 when you start a new chat, open a past chat or switch agents, and it is cleared when the folder
 changes. A tool diff counts when the tool call finishes, so a file waiting for
 permission or a denied edit is not listed. The plugin treats the texts of a tool diff as parts of
-the file, not as the whole file.
+the file, not as the whole file, unless the diff has no old text.
 
 Shell edits such as `sed -i` stay untracked when the agent reports no diff.
 
 - **Diff** opens the text from before the agent first changed the file and the text now, side by
-  side in a tab. For a file the agent created, the left side is empty. For a change tracked only
-  through tool diffs, the earlier text is rebuilt by undoing the reported edits in the current
-  text. If they no longer fit, the tab shows the reported texts instead.
+  side in a tab. For a file the agent created, the
+  left side is empty. For a change tracked only through tool diffs, the plugin reads the file when
+  a tool call announces its edit, and shows that text when the reported edits lead from it to the
+  current text. Otherwise it undoes the reported edits in the current text. If they no longer fit,
+  the tab shows the reported texts instead.
 - **Keep** accepts the file and removes it from the list.
 - **Reject** puts the file back as it was before the agent changed it. A file the agent created is
   moved to the trash or deleted if no trash command is available. For a change tracked only
-  through tool diffs, the plugin rebuilds the earlier text by undoing the reported edits in the
-  current text. If an edit no longer fits the text, or a created file differs in the saved or
-  unsaved text, the plugin leaves the file in place and warns you.
+  through tool diffs, the plugin finds the earlier text as **Diff** does. If it cannot tell that
+  text safely, or a created file differs in the saved or unsaved text, the plugin leaves the file
+  in place and tells you.
 - **Keep all** and **Reject all** sit below the rows of several files and do the same for every
   file in the list. **Reject all** first asks, in the list, whether to reject the changes to that
   many files. Rejecting never restores a file over later edits: when the text of a file that

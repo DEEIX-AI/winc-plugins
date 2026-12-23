@@ -74,7 +74,7 @@
   "error.signIn": "Sign in failed: {message}",
   "error.request": "The request failed: {message}",
   "error.terminal": "Cannot open a terminal: {message}",
-  "error.fileChanged": "Left {path} in place because its contents changed.",
+  "error.fileChanged": "Left {path} as it is because the changes cannot be undone safely.",
   "error.notText": "Cannot read {path} as text.",
   "ui.filter": "Search agents",
   "ui.custom": "Custom",

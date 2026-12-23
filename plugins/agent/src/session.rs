@@ -1276,6 +1276,7 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
     let mut dirty = Vec::new();
     let mut shown = Vec::new();
     let mut thinking = false;
+    let mut edits = None;
     {
         let mut state = ctx.lock();
         if state.generation != generation {
@@ -1354,11 +1355,12 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
                         })
                         .collect();
                     for (path, old, new) in diffs {
-                        if state.record_diff(&path, old.as_deref(), &new) {
+                        if state.record_tool_diff(at, &path, old.as_deref(), &new) {
                             dirty.push(Dirty::Review);
                         }
                     }
                 }
+                edits = Some((state.tools[at].id.clone(), state.files_to_keep(at)));
                 shown.extend(
                     state.tools[at]
                         .content
@@ -1404,6 +1406,9 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
         }
     }
     page::touch(ctx, &dirty);
+    if let Some((id, files)) = edits {
+        review::keep_texts(ctx, &id, files);
+    }
     if thinking {
         start_ticker(ctx);
     }
@@ -1422,7 +1427,7 @@ fn permission(ctx: &Ctx, params: &Value) -> Result<Value, AcpError> {
         ));
     };
     let (answer, choice) = channel();
-    let dirty = {
+    let (dirty, id, files) = {
         let mut state = ctx.lock();
         if state.session.as_deref() != params["sessionId"].as_str() {
             return Err(AcpError::new(acp::INVALID_PARAMS, "Unknown session."));
@@ -1430,12 +1435,15 @@ fn permission(ctx: &Ctx, params: &Value) -> Result<Value, AcpError> {
         let (at, created) = state.report_tool(report);
         state.tools[at].prompt = Some(Prompt { options, answer });
         state.last_activity = Instant::now();
-        if std::mem::take(&mut state.quiet) || created {
+        let dirty = if std::mem::take(&mut state.quiet) || created {
             Dirty::Chat
         } else {
             Dirty::Tool(at)
-        }
+        };
+        let id = state.tools[at].id.clone();
+        (dirty, id, state.files_to_keep(at))
     };
+    review::keep_texts(ctx, &id, files);
     page::touch(ctx, &[dirty, Dirty::Status]);
     let outcome = match choice.recv() {
         Ok(Some(id)) => json!({"outcome": "selected", "optionId": id}),

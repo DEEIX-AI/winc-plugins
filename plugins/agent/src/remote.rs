@@ -335,6 +335,16 @@ fn probe(ctx: &Ctx, host: &str) -> Result<Platform, String> {
     })
 }
 
+/// Whether nothing exists at `path` on the host. It is `false` when the check fails.
+pub fn absent(host: &str, path: &str) -> bool {
+    let path = sq(path);
+    exec(
+        host,
+        &format!("[ -e {path} ] || [ -L {path} ] || echo absent"),
+    )
+    .is_ok_and(|ended| ended.code == 0 && ended.out.trim() == "absent")
+}
+
 /// Removes the file `path` on the host.
 pub fn delete(ctx: &Ctx, host: &str, path: &str) -> Result<(), String> {
     let ended = exec(host, &format!("rm -f -- {}", sq(path)))

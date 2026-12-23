@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use winc_plugin::Cancel;
 
 use crate::acp::{AcpError, INTERNAL, INVALID_PARAMS, NOT_FOUND};
+use crate::review;
 use crate::state::{Ctx, Workspace};
 use crate::winc;
 
@@ -75,14 +76,15 @@ pub fn write(ctx: &Ctx, params: &Value) -> Result<Value, AcpError> {
     let Some(content) = params["content"].as_str() else {
         return Err(AcpError::new(INVALID_PARAMS, "content must be a string."));
     };
-    winc::write_file(&ctx.host, &Cancel::default(), &workspace, &path, content)
-        .map(|()| json!({}))
-        .map_err(|error| {
-            AcpError::new(INTERNAL, format!("Cannot write {path}: {}", error.message))
-        })?;
-    crate::review::note_written(ctx, &workspace, &path, content);
-    if workspace.host.is_some() {
-        crate::review::record_remote_write(ctx, &workspace, &path, content);
+    let before = workspace
+        .host
+        .as_ref()
+        .and_then(|_| review::look(ctx, &workspace, &path, usize::MAX));
+    winc::write_file(&ctx.host, &Cancel::default(), &workspace, &path, content).map_err(
+        |error| AcpError::new(INTERNAL, format!("Cannot write {path}: {}", error.message)),
+    )?;
+    if let Some(before) = before {
+        review::record_remote_write(ctx, &path, before, content);
     }
     Ok(json!({}))
 }

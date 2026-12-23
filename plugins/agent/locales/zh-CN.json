@@ -74,7 +74,7 @@
   "error.signIn": "登录失败：{message}",
   "error.request": "请求失败：{message}",
   "error.terminal": "无法打开终端：{message}",
-  "error.fileChanged": "{path} 的内容已更改，文件未删除。",
+  "error.fileChanged": "{path} 保持不变，因为无法安全撤销其中的修改。",
   "error.notText": "无法以文本形式读取 {path}。",
   "ui.filter": "搜索智能体",
   "ui.custom": "自定义",
