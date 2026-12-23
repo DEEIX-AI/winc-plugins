@@ -9,9 +9,13 @@ use crate::agents::{AgentInfo, CUSTOM, FALLBACK_ICON};
 
 /// The size of a small icon in the thread. The extra height centres it on a line of text.
 const SMALL: (u32, u32) = (16, 20);
+/// The width of the disclosure chevron.
+pub const CHEVRON: u32 = 12;
 /// The size of the faded icon in the empty chat and its opacity.
 const BACKGROUND: u32 = 96;
 const FADE: &str = "0.2";
+/// The opacity of the parts of a tool row that need no attention.
+const CALM: &str = "0.55";
 /// The colour of agents without a brand colour of their own.
 const NEUTRAL: &str = "#8b8f98";
 
@@ -77,17 +81,27 @@ fn status_body(status: &str) -> &'static str {
     }
 }
 
+/// `body` at a reduced opacity.
+fn calm(body: &str) -> String {
+    format!(r#"<g opacity="{CALM}">{body}</g>"#)
+}
+
 /// A small icon node. A hotspot over the whole icon gives it a tooltip and, with `click`, a
 /// click id.
 fn small(body: &str, tip: &str, click: Option<&str>) -> Value {
-    let (w, h) = SMALL;
+    icon(wrap(body), SMALL.0, tip, click)
+}
+
+/// A drawing `w` pixels wide and as high as a line of text, with the hotspot of a small icon.
+fn icon(source: String, w: u32, tip: &str, click: Option<&str>) -> Value {
+    let h = SMALL.1;
     let mut spot = json!({"x": 0, "y": 0, "w": w, "h": h, "tooltip": tip});
     if let Some(id) = click {
         spot["id"] = json!(id);
     }
     json!({
         "type": "svg",
-        "source": wrap(body),
+        "source": source,
         "width": w,
         "height": h,
         "alt": tip,
@@ -96,11 +110,17 @@ fn small(body: &str, tip: &str, click: Option<&str>) -> Value {
 }
 
 pub fn kind(kind: &str, tip: &str, click: Option<&str>) -> Value {
-    small(kind_body(kind), tip, click)
+    small(&calm(kind_body(kind)), tip, click)
 }
 
+/// The status of a tool call or of an entry of the plan. Only a finished one is faded.
 pub fn status(status: &str, tip: &str, click: Option<&str>) -> Value {
-    small(status_body(status), tip, click)
+    let body = status_body(status);
+    if status == "completed" {
+        small(&calm(body), tip, click)
+    } else {
+        small(body, tip, click)
+    }
 }
 
 /// The icon of an agent at the size of a line of text. A drawing made here fills the height of
@@ -129,12 +149,12 @@ pub fn check(alt: &str) -> Value {
     })
 }
 
-/// A transparent node that is `height` pixels tall and one pixel wide.
-pub fn spacer(height: u32) -> Value {
+/// A transparent node of `width` by `height` pixels.
+pub fn spacer(width: u32, height: u32) -> Value {
     json!({
         "type": "svg",
-        "source": format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="{height}"/>"#),
-        "width": 1,
+        "source": format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"/>"#),
+        "width": width,
         "height": height,
         "alt": "",
     })
@@ -145,9 +165,10 @@ pub fn chevron(open: bool, tip: &str, click: Option<&str>) -> Value {
     let body = if open {
         r#"<path d="M4 6.5l4 4 4-4"/>"#
     } else {
-        r#"<path d="M6.5 4l4 4-4 4"/>"#
+        r#"<path d="M6 4l4 4-4 4"/>"#
     };
-    small(body, tip, click)
+    let source = wrap(&calm(body)).replace("0 -2 16 20", "2 -2 12 20");
+    icon(source, CHEVRON, tip, click)
 }
 
 /// A fixed-width indicator with the full connection status on hover.

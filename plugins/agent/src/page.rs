@@ -25,7 +25,7 @@ use crate::text::*;
 use crate::winc;
 
 pub use self::chat::{animating, tick_node};
-use self::chat::{backdrop, center_shown, chat_compact, chat_empty, chat_node, text_node};
+use self::chat::{center_shown, chat_compact, chat_empty, chat_node, text_node};
 pub use self::chat::{show_earlier, show_latest};
 pub use self::composer::composer_open;
 use self::composer::{actions_node, composer_node, input_look, input_node};
@@ -43,7 +43,7 @@ pub const CUSTOM_COMMAND: &str = "customcmd";
 pub const CUSTOM_ARGS: &str = "customargs";
 pub const THINKING: &str = "thinking";
 pub const ERROR_DETAILS: &str = "errdetails";
-const HISTORY: &str = "history";
+const HISTORY: &str = "historylist";
 const HEAD: &str = "head";
 const CENTER: &str = "center";
 const CHAT: &str = "chat";
@@ -51,22 +51,27 @@ const LIST: &str = "agentlist";
 const CUSTOM_ENTRY: &str = "customentry";
 const DOCK: &str = "dock";
 const PLAN: &str = "plan";
-const REVIEW: &str = "review";
 const COMPOSER: &str = "composer";
 const ACTIONS: &str = "actions";
-const SELECTS: &str = "selects";
 const ATTACHMENTS: &str = "attachments";
 const SAVE: &str = "customsave";
 const VIEW: &str = "view";
+const CHANGES: &str = "cb";
+const CLOSE_ICON: &str = "icons/close.svg";
 /// The link at the end of an earlier part of the chat.
 const LATEST: &str = "latest";
-/// The gap between the parts of the chat view.
-const VIEW_GAP: u32 = 12;
+/// The gap between the parts of the chat view. The dock and the list of commands bring it
+/// themselves, so an empty one takes no room.
+pub const VIEW_GAP: u32 = 12;
+const DOCK_GAP: u32 = 6;
 
 /// Limits of the rendered conversation, below the limits Winc puts on a page.
 const MAX_BYTES: usize = 150_000;
 const MAX_LINES: usize = 1500;
 const MAX_ITEMS: usize = 120;
+/// The most characters of a text node and the most bytes of a Markdown node.
+const MAX_TEXT: usize = 100_000;
+const MAX_REPLY: usize = 256 * 1024;
 const MAX_TOOL_TEXT: usize = 360;
 /// The lines that an image counts for when the visible part of the chat is chosen.
 const IMAGE_LINES: usize = 12;
@@ -79,11 +84,14 @@ const MAX_REASON: usize = 120;
 const MAX_CHANGES: usize = 500;
 const REVIEW_HEIGHT: u32 = 150;
 const PLAN_HEIGHT: u32 = 160;
+/// The height of the text and of the input on a permission request. A longer one scrolls.
+const REQUEST_HEIGHT: u32 = 240;
 /// The lines of terminal output shown on a tool call.
 const TAIL_LINES: usize = 4;
-/// Display width in text columns of the title of a collapsed tool call and of a changed file.
-const TOOL_WIDTH: usize = 26;
-const FILE_WIDTH: usize = 26;
+/// Display width in text columns of the title of a tool call with its line counts, and of the
+/// name of a changed file.
+const TOOL_WIDTH: usize = 44;
+const FILE_WIDTH: usize = 34;
 /// How long changes are collected before the page is updated.
 const FLUSH_DELAY: Duration = Duration::from_millis(50);
 /// The categories of session options that get a control.
@@ -105,9 +113,7 @@ pub fn render(ctx: &Ctx) {
             state.input_look = input_look(ctx, &state);
             state.shown_commands = slash::shown(&state);
             state.compact_seen = chat_compact(&state);
-            let shown = backdrop(&state);
-            state.backdrop_seen = shown.as_ref().map(Value::to_string);
-            let mut view = json!({
+            json!([{
                 "type": "box",
                 "id": VIEW,
                 "grow": true,
@@ -115,15 +121,13 @@ pub fn render(ctx: &Ctx) {
                 "children": [
                     head_node(ctx, &state),
                     chat_node(ctx, &state),
-                    dock_node(ctx, &state),
-                    slash::node(ctx, &state),
-                    composer_node(ctx, &state),
+                    {"type": "box", "gap": 0, "children": [
+                        dock_node(ctx, &state),
+                        slash::node(ctx, &state),
+                        composer_node(ctx, &state),
+                    ]},
                 ],
-            });
-            if let Some(shown) = shown {
-                view["backdrop"] = shown;
-            }
-            json!([view])
+            }])
         }
     };
     winc::render(&ctx.host, nodes);
@@ -200,22 +204,6 @@ fn flush(ctx: &Ctx) {
 }
 
 fn flush_nodes(ctx: &Ctx) {
-    let redraw = {
-        let mut state = ctx.lock();
-        let due = state.opened
-            && !overlay(&state)
-            && (state.dirty.contains(&Dirty::Chat) || state.dirty.contains(&Dirty::Status))
-            && backdrop(&state).map(|node| node.to_string()) != state.backdrop_seen;
-        if due {
-            state.flushing = false;
-            state.dirty.clear();
-        }
-        due
-    };
-    if redraw {
-        render(ctx);
-        return;
-    }
     let updates = {
         let mut state = ctx.lock();
         state.flushing = false;
@@ -353,6 +341,31 @@ fn file_row(children: Vec<Value>) -> Value {
     json!({"type": "box", "direction": "row", "gap": 4, "children": children})
 }
 
+/// A text node moved down to the middle of the buttons beside it.
+fn lowered(text: Value) -> Value {
+    json!({"type": "box", "gap": 0, "children": [icons::spacer(1, 4), text]})
+}
+
+/// A node moved to the right by `width` pixels.
+fn inset(width: u32, node: Value) -> Value {
+    json!({"type": "box", "direction": "row", "gap": 0, "children": [icons::spacer(width, 1), node]})
+}
+
+/// At most `max` bytes of `text`. A text that is cut ends with a mark.
+fn cut(text: &str, max: usize) -> String {
+    let shown = clip(text, max - '…'.len_utf8());
+    if text.len() <= max {
+        text.to_owned()
+    } else {
+        format!("{shown}…")
+    }
+}
+
+/// A line or block of monospaced text.
+fn mono(text: &str) -> Value {
+    json!({"type": "text", "mono": true, "text": cut(text, MAX_TEXT)})
+}
+
 fn span(text: impl Into<String>, color: Option<&str>) -> Value {
     match color {
         Some(color) => json!({"text": text.into(), "fg": color}),
@@ -360,13 +373,17 @@ fn span(text: impl Into<String>, color: Option<&str>) -> Value {
     }
 }
 
-/// The spans of the counts of added and removed lines, such as `+3 -1`.
+/// The spans of the counts of added and removed lines behind a name, such as `  +3 -1`. A count
+/// of zero is left out.
 fn count_spans(added: usize, removed: usize) -> Vec<Value> {
-    vec![
-        span(format!("+{added}"), Some("ansi:green")),
-        span(" ", None),
-        span(format!("-{removed}"), Some("ansi:red")),
-    ]
+    let mut spans = Vec::new();
+    for (count, sign, color) in [(added, '+', "ansi:green"), (removed, '-', "ansi:red")] {
+        if count > 0 {
+            spans.push(span(if spans.is_empty() { "  " } else { " " }, None));
+            spans.push(span(format!("{sign}{count}"), Some(color)));
+        }
+    }
+    spans
 }
 
 /// The first line of the first message of the user.

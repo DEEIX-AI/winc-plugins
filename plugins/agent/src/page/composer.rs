@@ -3,8 +3,9 @@
 
 use super::*;
 
-/// The dropdowns for the choices the agent offers: model, thinking level, then mode. Each is
-/// a compact select with its name and value as the tooltip. A choice without values is left out.
+/// The dropdowns for the choices the agent offers: model, thinking level,
+/// then mode. Each is a compact select with its name and value as the tooltip. A choice without
+/// values is left out. They wrap inside their own box, so Send stays at the right end.
 fn selects_node(state: &State) -> Value {
     let mut controls: Vec<Value> = Vec::new();
     if state.phase == Phase::Ready {
@@ -21,7 +22,7 @@ fn selects_node(state: &State) -> Value {
             );
         }
     }
-    json!({"type": "box", "id": SELECTS, "direction": "row", "gap": SELECT_GAP, "children": controls})
+    json!({"type": "box", "direction": "row", "gap": SELECT_GAP, "children": controls})
 }
 
 fn select_node(at: usize, choice: &Choice) -> Value {
@@ -47,8 +48,8 @@ fn select_node(at: usize, choice: &Choice) -> Value {
     })
 }
 
-/// Whether the composer takes text: the agent is ready, or it is not running and the next
-/// message starts it.
+/// Whether the composer takes text: the agent is ready or starting, or it is not running and the
+/// next message starts it.
 pub fn composer_open(state: &State) -> bool {
     // Without a folder the agent cannot start, so a message would wait for nothing.
     if state.workspace.is_none() {
@@ -56,8 +57,8 @@ pub fn composer_open(state: &State) -> bool {
     }
     match state.phase {
         Phase::Ready => true,
-        Phase::Idle | Phase::Failed(_) => !custom_setup_shown(state),
-        Phase::Working(_) | Phase::NeedAuth => false,
+        Phase::Idle | Phase::Failed(_) | Phase::Working(_) => !custom_setup_shown(state),
+        Phase::NeedAuth => false,
     }
 }
 
@@ -65,8 +66,12 @@ pub fn composer_open(state: &State) -> bool {
 fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
     let agent = agents::find(&state.agents, &state.provider);
     if composer_open(state) {
-        let key = if state.prompting {
+        let key = if state.prompting && state.waiting_approval() {
+            STATUS_APPROVAL
+        } else if state.prompting {
             UI_PLACEHOLDER_QUEUE
+        } else if matches!(state.phase, Phase::Working(_)) {
+            UI_PLACEHOLDER_CONNECTING
         } else if state.commands.is_empty() {
             UI_PLACEHOLDER
         } else {
@@ -78,10 +83,7 @@ fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
     } else if state.phase == Phase::NeedAuth {
         (true, ctx.tr(STATUS_AUTH))
     } else {
-        (
-            true,
-            ctx.format(UI_PLACEHOLDER_CONNECTING, &[("agent", &agent.name)]),
-        )
+        (true, ctx.tr(ERROR_CUSTOM))
     }
 }
 
@@ -121,30 +123,30 @@ pub(super) fn input_node(ctx: &Ctx, state: &State) -> Value {
     node
 }
 
+/// The row under the input. The boxes around the input bring their own distance to it, so a box
+/// without content takes no room.
 pub(super) fn actions_node(ctx: &Ctx, state: &State) -> Value {
-    let mut children = Vec::new();
-    if composer_open(state) {
-        if state.phase == Phase::Ready && state.caps.image {
-            let full = state.attachments.len() >= crate::attach::MAX_ATTACHED;
-            children.push(disabled(
-                icon_button("attach", ctx.tr(UI_ATTACH), "winc:upload", false),
-                full,
-            ));
-        }
-        children.push(selects_node(state));
-        children.push(if state.prompting {
-            icon_button("stop", ctx.tr(UI_STOP), "winc:stop", false)
-        } else {
-            icon_button("send", ctx.tr(UI_SEND), "winc:send", true)
-        });
+    if !composer_open(state) {
+        return json!({"type": "box", "id": ACTIONS, "children": []});
     }
-    json!({
-        "type": "box",
-        "id": ACTIONS,
-        "direction": "row",
-        "gap": 8,
-        "children": children,
-    })
+    let mut children = Vec::new();
+    if state.phase == Phase::Ready && state.caps.image {
+        let full = state.attachments.len() >= crate::attach::MAX_ATTACHED;
+        children.push(disabled(
+            icon_button("attach", ctx.tr(UI_ATTACH), "icons/attach.svg", false),
+            full,
+        ));
+    }
+    children.push(selects_node(state));
+    children.push(if state.prompting {
+        icon_button("stop", ctx.tr(UI_STOP), "winc:stop", false)
+    } else {
+        icon_button("send", ctx.tr(UI_SEND), "winc:send", true)
+    });
+    json!({"type": "box", "id": ACTIONS, "gap": 0, "children": [
+        icons::spacer(1, 8),
+        {"type": "box", "direction": "row", "gap": 0, "children": children},
+    ]})
 }
 
 pub(super) fn composer_node(ctx: &Ctx, state: &State) -> Value {
@@ -152,7 +154,7 @@ pub(super) fn composer_node(ctx: &Ctx, state: &State) -> Value {
         "type": "box",
         "id": COMPOSER,
         "style": "card",
-        "gap": 4,
+        "gap": 0,
         "children": [
             attachments_node(ctx, state),
             input_node(ctx, state),
@@ -161,14 +163,16 @@ pub(super) fn composer_node(ctx: &Ctx, state: &State) -> Value {
     })
 }
 
-/// A message typed during a turn, with links to send it at once or to remove it.
+/// A message that is not sent yet, with a line that says when it is sent and links to send it at
+/// once or to remove it.
 pub(super) fn queued_node(ctx: &Ctx, state: &State, queued: &Queued) -> Value {
-    let note = if state.paused && !state.prompting {
-        UI_QUEUED_PAUSED
-    } else {
-        UI_QUEUED
+    let note = match state.phase {
+        _ if state.paused => UI_QUEUED_PAUSED,
+        Phase::Ready if state.prompting => UI_QUEUED,
+        Phase::Working(_) => UI_QUEUED_CONNECTING,
+        _ => UI_QUEUED_PAUSED,
     };
-    let mut links = vec![muted(ctx.tr(note))];
+    let mut links = Vec::new();
     if state.phase == Phase::Ready {
         let send = if state.prompting {
             UI_STOP_AND_SEND
@@ -188,13 +192,13 @@ pub(super) fn queued_node(ctx: &Ctx, state: &State, queued: &Queued) -> Value {
     }));
     let mut children = Vec::new();
     if !queued.text.is_empty() {
-        children
-            .push(json!({"type": "text", "muted": true, "text": clip(&queued.text, MAX_BYTES)}));
+        children.push(json!({"type": "text", "text": clip(&queued.text, MAX_TEXT)}));
     }
     if !queued.context.is_empty() {
         children.push(muted(labels(&queued.context)));
     }
     children.extend(queued_images(ctx, state, queued));
+    children.push(muted(ctx.tr(note)));
     children.push(json!({"type": "box", "direction": "row", "gap": 12, "children": links}));
     json!({"type": "box", "style": "card", "gap": 4, "children": children})
 }

@@ -111,14 +111,29 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
     }
     let items = &state.items[first..end];
     let mut at = 0;
+    // Whether the last child is a box of tool calls, which holds the calls that follow too.
+    let mut calls = false;
     while let Some(item) = items.get(at) {
         at += 1;
+        if let Item::Tool(at) = item {
+            let Some(tool) = state.tools.get(*at) else {
+                continue;
+            };
+            let node = tool_node(ctx, state, *at, tool);
+            let known = children.last_mut().filter(|_| calls);
+            match known.and_then(|calls| calls["children"].as_array_mut()) {
+                Some(rows) => rows.push(node),
+                None => children.push(json!({"type": "box", "gap": 0, "children": [node]})),
+            }
+            calls = true;
+            continue;
+        }
         children.push(match item {
             Item::User(_) | Item::Context(_) | Item::Image { user: true, .. } => {
                 let mut inside = Vec::new();
                 if let Item::User(text) = item {
                     if !text.is_empty() {
-                        inside.push(json!({"type": "text", "text": clip(text, MAX_BYTES)}));
+                        inside.push(json!({"type": "text", "text": clip(text, MAX_TEXT)}));
                     }
                 } else {
                     at -= 1;
@@ -142,19 +157,20 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
                 Some(node) => node,
                 None => continue,
             },
-            Item::Tool(at) => match state.tools.get(*at) {
-                Some(tool) => tool_node(ctx, state, *at, tool),
-                None => continue,
-            },
             Item::Image { pic, .. } => message_image(ctx, state, pic, false),
-            Item::Plan(_) => continue,
+            Item::Tool(_) | Item::Plan(_) => continue,
+            Item::Notice {
+                text,
+                tone: "muted",
+            } => muted(text.as_str()),
             Item::Notice { text, tone } => json!({"type": "text", "tone": tone, "text": text}),
             Item::Boundary(text) => json!({
                 "type": "box",
-                "gap": 2,
+                "gap": 6,
                 "children": [{"type": "separator"}, muted(text.as_str())],
             }),
         });
+        calls = false;
     }
     if end < state.items.len() {
         children.push(json!({"type": "link", "id": LATEST, "text": ctx.tr(UI_LATEST_MESSAGES)}));
@@ -179,17 +195,10 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
         "gap": 10,
         "children": children,
     });
-    if chat_empty(state) && !chat_compact(state) {
+    if chat_empty(state) && !chat_compact(state) && !custom_setup_shown(state) {
         node["align"] = json!("center");
     }
     node
-}
-
-/// The faded icon of the agent behind the chat view, except in the setup view of the custom
-/// agent.
-pub(super) fn backdrop(state: &State) -> Option<Value> {
-    (!custom_setup_shown(state))
-        .then(|| icons::background(&agents::find(&state.agents, &state.provider)))
 }
 
 /// The id of the thought that is still streaming: the last entry of the chat while a turn runs.
@@ -240,7 +249,7 @@ pub(super) fn text_node(ctx: &Ctx, state: &State, id: u64) -> Option<Value> {
         Item::Agent { id: at, text, .. } if *at == id => Some(json!({
             "type": "markdown",
             "id": format!("a{id}"),
-            "source": clip(text, MAX_BYTES),
+            "source": clip(text, MAX_REPLY),
         })),
         Item::Thought {
             id: at, text, open, ..
@@ -250,7 +259,7 @@ pub(super) fn text_node(ctx: &Ctx, state: &State, id: u64) -> Option<Value> {
             "id": format!("t{id}"),
             "titles": [thought_title(ctx, state, id)],
             "selected": open.then_some(0),
-            "children": [muted(clip(text, MAX_BYTES))],
+            "children": [muted(clip(text, MAX_TEXT))],
         })),
         _ => None,
     })

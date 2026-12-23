@@ -1,11 +1,13 @@
 //! The top bar and the view that stands in for the chat while the agent is not ready.
 
 use super::*;
+use crate::actions::name_of;
 
 pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
     let agent = agents::find(&state.agents, &state.provider);
     let (colour, status) = match &state.phase {
         Phase::Idle => ("#90959e", ctx.tr(STATUS_IDLE)),
+        Phase::Failed(message) if state.workspace.is_none() => ("#90959e", message.clone()),
         Phase::Failed(message) => ("#e05b60", message.clone()),
         Phase::Working(step) => ("#d59a32", step.clone()),
         Phase::NeedAuth => ("#d59a32", ctx.tr(STATUS_AUTH)),
@@ -57,48 +59,37 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
     json!({"type": "box", "id": HEAD, "direction": "row", "gap": 4, "children": children})
 }
 
-fn auth_nodes(ctx: &Ctx, state: &State) -> Vec<Value> {
+/// The sign in methods: a button for each with its description below. A method that runs in a
+/// terminal also shows its command, with the whole command as the tooltip.
+fn auth_nodes(ctx: &Ctx, state: &State, agent: &AgentInfo) -> Vec<Value> {
     let mut children = Vec::new();
     for (at, method) in state.auth.iter().enumerate() {
-        match &method.kind {
-            AuthKind::Agent => {
-                let mut node = button(format!("auth:{at}"), method.name.clone(), false);
-                if !method.description.is_empty() {
-                    node["tooltip"] = json!(method.description);
-                }
-                children.push(json!({"type": "box", "children": [node]}));
-            }
-            AuthKind::Terminal { args, env } => {
-                let mut lines = vec![json!({"type": "text", "text": method.name})];
-                if !method.description.is_empty() {
-                    lines.push(muted(method.description.clone()));
-                }
-                lines.push(muted(ctx.tr(AUTH_TERMINAL)));
-                if let Some(launch) = &state.launch {
-                    lines.push(json!({
-                        "type": "text",
-                        "mono": true,
-                        "text": command_line(launch, args),
-                    }));
-                }
-                if !env.is_empty() {
-                    let pairs: Vec<String> = env.iter().map(|(k, v)| format!("{k}={v}")).collect();
-                    let list = pairs.join(" ");
-                    lines.push(json!({
-                        "type": "text",
-                        "mono": true,
-                        "text": ctx.format(AUTH_ENV, &[("env", &list)]),
-                    }));
-                }
-                lines.push(button(format!("authrun:{at}"), ctx.tr(AUTH_RUN), false));
-                children.push(json!({
-                    "type": "box",
-                    "style": "card",
-                    "gap": 6,
-                    "children": lines,
-                }));
-            }
+        let mut lines = Vec::new();
+        if !method.description.is_empty() {
+            lines.push(muted(method.description.clone()));
         }
+        let open = match &method.kind {
+            AuthKind::Agent => button(format!("auth:{at}"), method.name.clone(), false),
+            AuthKind::Terminal { args, .. } => {
+                let mut open = button(format!("authrun:{at}"), method.name.clone(), false);
+                open["icon"] = json!("winc:terminal");
+                if let Some(launch) = &state.launch {
+                    let whole = command_line(launch, args);
+                    open["tooltip"] = json!(clip(&whole, 500));
+                    let short = Launch {
+                        program: name_of(&launch.program),
+                        ..launch.clone()
+                    };
+                    lines.push(muted(command_line(&short, args)));
+                }
+                open
+            }
+        };
+        lines.insert(0, open);
+        children.push(json!({"type": "box", "gap": 4, "children": lines}));
+    }
+    if agent.family.is_some() {
+        children.push(muted(ctx.tr(AUTH_KEY_FILE)));
     }
     children
 }
@@ -158,21 +149,16 @@ fn custom_command_line(state: &State) -> Value {
         env: Vec::new(),
         input: String::new(),
     };
-    let command = command_line(&launch, &[]);
-    json!({"type": "text", "mono": true, "spans": [{"text": command, "dim": true}]})
+    muted(command_line(&launch, &[]))
 }
 
-/// The reason of a failure in a few words: its first line, cut at the end of the first sentence.
+/// The reason of a failure: its first line, cut when it is long.
 fn reason(message: &str) -> String {
     let line = message
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or_default();
-    let line = match line.find(". ") {
-        Some(at) => &line[..=at],
-        None => line,
-    };
     if line.chars().count() > MAX_REASON {
         line.chars().take(MAX_REASON).collect::<String>() + "…"
     } else {
@@ -180,16 +166,16 @@ fn reason(message: &str) -> String {
     }
 }
 
-/// A failure: what failed, its short reason and the whole text under Show details.
+/// A failure: what failed, its short reason, the button that connects again and the whole text
+/// under Show details.
 fn failure_nodes(ctx: &Ctx, state: &State, agent: &AgentInfo, message: &str) -> Vec<Value> {
     let short = reason(message);
-    let mut nodes = vec![tone(
-        "error",
-        ctx.format(UI_CONNECT_FAILED, &[("agent", &agent.name)]),
-    )];
+    let title = ctx.format(UI_CONNECT_FAILED, &[("agent", &agent.name)]);
+    let mut nodes = vec![json!({"type": "text", "text": title})];
     if !short.is_empty() {
         nodes.push(muted(short.clone()));
     }
+    nodes.push(button("retry".to_owned(), ctx.tr(UI_RECONNECT), true));
     if message.trim() != short {
         nodes.push(json!({
             "type": "tabs",
@@ -203,151 +189,61 @@ fn failure_nodes(ctx: &Ctx, state: &State, agent: &AgentInfo, message: &str) -> 
     nodes
 }
 
-/// The gap between the nodes of the centre view.
-const CENTER_GAP: u32 = 8;
-/// The height of a line of text, a button and the extra room of a text on a tinted background.
-const LINE_HEIGHT: u32 = 20;
-const BUTTON_HEIGHT: u32 = 28;
-const TONE_EXTRA: u32 = 8;
-/// The characters of a line of text, which sets where text wraps.
-const LINE_CHARS: usize = 55;
-/// The padding of a card on both sides.
-const CARD_EXTRA: u32 = 24;
-/// The height of the top bar, and of the composer with and without its row of controls.
-const HEAD_HEIGHT: u32 = 28;
-const COMPOSER_WITH_CONTROLS: u32 = 120;
-const COMPOSER_WITHOUT_CONTROLS: u32 = 92;
-/// The size of the faded icon and the room left between it and the centre view.
-const BACKDROP_SIZE: u32 = 96;
-const BACKDROP_MARGIN: u32 = 12;
-
-/// The height of a node of the centre view in logical pixels.
-fn node_height(node: &Value) -> u32 {
-    let stacked = |node: &Value| -> u32 {
-        let heights: Vec<u32> = node["children"]
-            .as_array()
-            .map(|children| children.iter().map(node_height).collect())
-            .unwrap_or_default();
-        let gap = node["gap"].as_u64().unwrap_or(u64::from(CENTER_GAP)) as u32;
-        heights.iter().sum::<u32>() + gap * heights.len().saturating_sub(1) as u32
-    };
-    match node["type"].as_str() {
-        Some("text") => {
-            let chars = node["text"].as_str().map_or_else(
-                || {
-                    node["spans"].as_array().map_or(0, |spans| {
-                        spans
-                            .iter()
-                            .map(|span| span["text"].as_str().or(span.as_str()).map_or(0, str::len))
-                            .sum()
-                    })
-                },
-                str::len,
-            );
-            let lines = chars.div_ceil(LINE_CHARS).max(1) as u32;
-            lines * LINE_HEIGHT
-                + if node["tone"].is_string() {
-                    TONE_EXTRA
-                } else {
-                    0
-                }
-        }
-        Some("button") => BUTTON_HEIGHT,
-        Some("tabs") => BUTTON_HEIGHT,
-        Some("svg") => node["height"].as_u64().unwrap_or_default() as u32,
-        Some("box") if node["direction"] == "row" => node["children"]
-            .as_array()
-            .and_then(|children| children.iter().map(node_height).max())
-            .unwrap_or_default(),
-        Some("box") => {
-            stacked(node)
-                + if node["style"] == "card" {
-                    CARD_EXTRA
-                } else {
-                    0
-                }
-        }
-        _ => LINE_HEIGHT,
-    }
-}
-
-/// A transparent node that lets the centre view start below the faded icon. The icon sits in
-/// the middle of the whole view. The chat lies between the top bar and the composer, so the
-/// middle of the chat is above it by half the difference of the heights below and above the
-/// chat. The centre view is centred in the chat, spacer and content together.
-fn spacer(state: &State, content: u32) -> Value {
-    let composer = if composer_open(state) {
-        COMPOSER_WITH_CONTROLS
-    } else {
-        COMPOSER_WITHOUT_CONTROLS
-    };
-    let above = HEAD_HEIGHT + VIEW_GAP;
-    let below = 3 * VIEW_GAP + composer;
-    let top = (below.saturating_sub(above)) / 2 + BACKDROP_SIZE / 2 + BACKDROP_MARGIN;
-    icons::spacer((2 * top + content).saturating_sub(CENTER_GAP))
-}
-
 /// What the thread area shows when the agent is not ready for a chat. The sentence of an empty
 /// chat sits here too.
 pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
-    let agent = agents::find(&state.agents, &state.provider);
-    let saved = agent.id == agents::CUSTOM && !state.memory.custom_command.trim().is_empty();
-    let mut children = Vec::new();
     if custom_setup_shown(state) {
-        children.extend(custom_setup_nodes(ctx, state));
-    } else {
-        match &state.phase {
-            Phase::Ready => {
-                if chat_empty(state) {
-                    children.push(muted(ctx.tr(UI_EMPTY)));
-                    if saved {
-                        children.push(custom_command_line(state));
-                    }
+        let form = custom_setup_nodes(ctx, state);
+        return json!({"type": "box", "id": CENTER, "gap": 8, "children": form});
+    }
+    let agent = agents::find(&state.agents, &state.provider);
+    let saved = agent.id == agents::CUSTOM;
+    let mut children = Vec::new();
+    if chat_empty(state) && !chat_compact(state) {
+        children.push(icons::background(&agent));
+    }
+    match &state.phase {
+        Phase::Ready => {
+            if chat_empty(state) {
+                children.push(muted(ctx.tr(UI_EMPTY)));
+                if saved {
+                    children.push(custom_command_line(state));
                 }
             }
-            Phase::Idle | Phase::Failed(_) => {
-                match &state.phase {
-                    Phase::Failed(message) => {
-                        children.extend(failure_nodes(ctx, state, &agent, message));
-                    }
-                    _ => children.push(muted(ctx.tr(UI_RECONNECT_HINT))),
-                }
-                if saved {
-                    children.push(file_row(vec![
-                        custom_command_line(state),
-                        icon_button(
-                            "customedit",
-                            ctx.tr(UI_CUSTOM_EDIT),
-                            "winc:configure",
-                            false,
-                        ),
-                    ]));
-                }
-                // Without a folder the agent cannot start, so there is nothing to retry.
+        }
+        Phase::Failed(message) if state.workspace.is_none() => {
+            children.push(muted(message.clone()));
+        }
+        Phase::Idle | Phase::Failed(_) => {
+            if let Phase::Failed(message) = &state.phase {
+                children.extend(failure_nodes(ctx, state, &agent, message));
+            } else {
+                children.push(muted(ctx.tr(UI_RECONNECT_HINT)));
                 if state.workspace.is_some() {
                     children.push(button("retry".to_owned(), ctx.tr(UI_RECONNECT), false));
                 }
             }
-            Phase::Working(step) => {
-                children.push(json!({"type": "text", "text": step}));
-                children.push(button("cancel".to_owned(), ctx.tr(UI_CANCEL), false));
+            if saved {
+                children.push(custom_command_line(state));
+                let mut edit = button("customedit".to_owned(), ctx.tr(UI_CUSTOM_EDIT), false);
+                edit["icon"] = json!("winc:configure");
+                children.push(edit);
             }
-            Phase::NeedAuth => {
-                if state.auth_run.is_some() {
-                    children.push(muted(ctx.tr(AUTH_RUNNING)));
-                } else {
-                    let title = ctx.format(UI_SIGN_IN_TITLE, &[("agent", &agent.name)]);
-                    children.push(json!({"type": "text", "text": title}));
-                    children.push(muted(ctx.tr(UI_SIGN_IN_HINT)));
-                    children.extend(auth_nodes(ctx, state));
-                }
+        }
+        Phase::Working(step) => {
+            children.push(json!({"type": "text", "text": step}));
+            children.push(button("cancel".to_owned(), ctx.tr(UI_CANCEL), false));
+        }
+        Phase::NeedAuth => {
+            if state.auth_run.is_some() {
+                children.push(muted(ctx.tr(AUTH_RUNNING)));
+            } else {
+                let title = ctx.format(UI_SIGN_IN_TITLE, &[("agent", &agent.name)]);
+                children.push(json!({"type": "text", "text": title}));
+                children.push(muted(ctx.tr(UI_SIGN_IN_HINT)));
+                children.extend(auth_nodes(ctx, state, &agent));
             }
         }
     }
-    if chat_empty(state) && !custom_setup_shown(state) && !chat_compact(state) {
-        let content = children.iter().map(node_height).sum::<u32>()
-            + CENTER_GAP * children.len().saturating_sub(1) as u32;
-        children.insert(0, spacer(state, content));
-    }
-    json!({"type": "box", "id": CENTER, "gap": CENTER_GAP, "align": "center", "children": children})
+    json!({"type": "box", "id": CENTER, "gap": 12, "align": "center", "children": children})
 }

@@ -31,6 +31,7 @@ pub const UI_AGO_MINUTES: &str = "ui.agoMinutes";
 pub const UI_AGO_HOURS: &str = "ui.agoHours";
 pub const UI_AGO_DAYS: &str = "ui.agoDays";
 pub const UI_QUEUED: &str = "ui.queued";
+pub const UI_QUEUED_CONNECTING: &str = "ui.queuedConnecting";
 pub const UI_SEND_NOW: &str = "ui.sendNow";
 pub const UI_REMOVE: &str = "ui.remove";
 pub const UI_AGENT: &str = "ui.agent";
@@ -97,9 +98,7 @@ pub const STEP_REMOTE: &str = "step.remote";
 pub const STEP_SESSION: &str = "step.session";
 pub const STEP_SIGN_IN: &str = "step.signIn";
 
-pub const AUTH_TERMINAL: &str = "auth.terminal";
-pub const AUTH_ENV: &str = "auth.env";
-pub const AUTH_RUN: &str = "auth.run";
+pub const AUTH_KEY_FILE: &str = "auth.keyFile";
 pub const AUTH_RUNNING: &str = "auth.running";
 
 pub const TOOL_PENDING: &str = "tool.pending";

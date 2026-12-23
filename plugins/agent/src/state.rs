@@ -353,8 +353,6 @@ pub struct State {
     pub changes_open: bool,
     /// What the input box was last drawn with: disabled flag and placeholder.
     pub input_look: String,
-    /// The faded icon the chat view was last drawn with, as text. `None` when it had none.
-    pub backdrop_seen: Option<String>,
     /// The index after the last entry of the part of the chat that is shown. `None` for the
     /// newest part.
     pub shown_end: Option<usize>,
@@ -451,7 +449,6 @@ impl State {
             plan_open: false,
             changes_open: false,
             input_look: String::new(),
-            backdrop_seen: None,
             shown_end: None,
             waiting_shown: false,
             compact_seen: false,

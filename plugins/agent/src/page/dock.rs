@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
+use super::tools::status_name;
 use super::*;
+use crate::review::Change;
 
 fn plan_node(ctx: &Ctx, state: &State) -> Option<Value> {
     let entries: &[PlanEntry] = state.items.iter().find_map(|item| match item {
@@ -20,16 +22,16 @@ fn plan_node(ctx: &Ctx, state: &State) -> Option<Value> {
             ("total", &entries.len().to_string()),
         ],
     );
-    let items: Vec<String> = entries
+    let rows: Vec<Value> = entries
         .iter()
         .take(100)
         .map(|entry| {
-            let mark = match entry.status.as_str() {
-                "completed" => "[x]",
-                "in_progress" => "[~]",
-                _ => "[ ]",
-            };
-            format!("{mark} {}", clip(&entry.text, 300))
+            let text = clip(&entry.text, 300);
+            let dim = entry.status == "completed";
+            json!({"type": "box", "direction": "row", "gap": 4, "children": [
+                icons::status(&entry.status, &status_name(ctx, &entry.status), None),
+                {"type": "text", "spans": [{"text": text, "dim": dim}]},
+            ]})
         })
         .collect();
     Some(json!({
@@ -42,7 +44,7 @@ fn plan_node(ctx: &Ctx, state: &State) -> Option<Value> {
             "type": "box",
             "id": "planlist",
             "maxHeight": PLAN_HEIGHT,
-            "children": [{"type": "list", "items": items}],
+            "children": [inset(4, json!({"type": "box", "gap": 4, "children": rows}))],
         }],
     }))
 }
@@ -136,132 +138,98 @@ fn labels(paths: &[&str]) -> Vec<String> {
     }
 }
 
-/// The name of a changed file with a mark for a new one.
-fn file_label(ctx: &Ctx, name: &str, created: bool) -> String {
-    if created {
-        format!(
-            "{} ({})",
-            short_name(name, FILE_WIDTH - 6),
-            ctx.tr(UI_NEW_FILE)
-        )
-    } else {
-        short_name(name, FILE_WIDTH)
+/// A changed file: its name with a mark for a new one and its line counts, which open the diff,
+/// and the buttons that keep and reject it.
+fn change_row(ctx: &Ctx, change: &Change, name: &str) -> Value {
+    let mut spans = vec![span(short_name(name, FILE_WIDTH), None)];
+    if change.created() {
+        spans.push(json!({"text": format!("  {}", ctx.tr(UI_NEW_FILE)), "dim": true}));
     }
+    if let Some((added, removed)) = change.counts() {
+        spans.extend(count_spans(added, removed));
+    }
+    let action = |prefix: &str, key: &str, icon: &str| {
+        compact(
+            format!("{prefix}:{}", change.id),
+            ctx.tr(key),
+            icon,
+            &change.shown,
+        )
+    };
+    file_row(vec![
+        icons::spacer(2, 1),
+        json!({
+            "type": "box",
+            "id": format!("rn:{}", change.id),
+            "click": true,
+            "activate": true,
+            "children": [{"type": "text", "spans": spans}],
+        }),
+        action("rk", UI_KEEP, "winc:check"),
+        action("rr", UI_REJECT, CLOSE_ICON),
+    ])
 }
 
+/// The changed files: one row for a single file, else an accordion that lists them.
 fn review_node(ctx: &Ctx, state: &State) -> Option<Value> {
-    if state.changes.is_empty() {
-        return None;
-    }
     let count = state.changes.len();
     let listed = &state.changes[..count.min(MAX_CHANGES)];
     let shown: Vec<&str> = listed.iter().map(|change| change.shown.as_str()).collect();
-    let names = labels(&shown);
-    let summary = if count == 1 {
-        let change = &listed[0];
-        let mut spans = vec![json!({
-            "text": file_label(ctx, &names[0], change.created()),
-            "bold": true,
-        })];
-        if let Some((added, removed)) = change.counts() {
-            spans.push(span("  ", None));
-            spans.extend(count_spans(added, removed));
-        }
-        file_row(vec![
-            json!({"type": "box", "children": [{"type": "text", "spans": spans}]}),
-            compact(
-                format!("rd:{}", change.id),
-                ctx.tr(UI_DIFF),
-                "winc:diff",
-                &change.shown,
-            ),
-            compact(
-                format!("rk:{}", change.id),
-                ctx.tr(UI_KEEP),
-                "winc:check",
-                &change.shown,
-            ),
-            compact(
-                format!("rr:{}", change.id),
-                ctx.tr(UI_REJECT),
-                "winc:restart",
-                &change.shown,
-            ),
-        ])
-    } else {
-        let mark = if state.changes_open { "▾" } else { "▸" };
-        let text = ctx.format(UI_CHANGES, &[("count", &count.to_string())]);
-        file_row(vec![json!({"type": "box", "children": [
-            {"type": "link", "id": "cb", "text": format!("{mark} {text}")}
-        ]})])
+    let mut rows: Vec<Value> = match count {
+        0 => return None,
+        2.. if !state.changes_open => Vec::new(),
+        _ => labels(&shown)
+            .iter()
+            .zip(listed)
+            .map(|(name, change)| change_row(ctx, change, name))
+            .collect(),
     };
-    let mut children = vec![json!({"type": "separator"}), summary];
-    if count > 1 && state.changes_open {
-        let mut files = Vec::new();
-        for (change, name) in listed.iter().zip(&names) {
-            files.push(file_row(vec![
-                json!({
-                    "type": "link",
-                    "id": format!("rn:{}", change.id),
-                    "text": file_label(ctx, name, change.created()),
-                }),
-                compact(
-                    format!("rd:{}", change.id),
-                    ctx.tr(UI_DIFF),
-                    "winc:diff",
-                    &change.shown,
-                ),
-                compact(
-                    format!("rk:{}", change.id),
-                    ctx.tr(UI_KEEP),
-                    "winc:check",
-                    &change.shown,
-                ),
-                compact(
-                    format!("rr:{}", change.id),
-                    ctx.tr(UI_REJECT),
-                    "winc:restart",
-                    &change.shown,
-                ),
-            ]));
-        }
+    if count == 1 {
+        return rows.pop();
+    }
+    let mut children = Vec::new();
+    if state.changes_open {
         if count > MAX_CHANGES {
             let more = (count - MAX_CHANGES).to_string();
-            files.push(muted(ctx.format(UI_MORE_CHANGES, &[("count", &more)])));
+            rows.push(muted(ctx.format(UI_MORE_CHANGES, &[("count", &more)])));
         }
-        children.push(json!({"type": "box", "id": "files", "maxHeight": REVIEW_HEIGHT, "gap": 4, "children": files}));
-        {
-            children.push(if state.confirm == Some(Confirm::RejectAll) {
-                let text = ctx.format(CONFIRM_REJECT_ALL, &[("count", &count.to_string())]);
-                question(
-                    vec![json!({"type": "text", "text": text})],
-                    (ctx.tr(UI_REJECT), true),
-                    ctx.tr(UI_CANCEL),
-                )
-            } else {
-                file_row(vec![
-                    json!({
-                        "type": "button",
-                        "id": "keepall",
-                        "text": ctx.tr(UI_KEEP_ALL),
-                        "icon": "winc:check",
-                    }),
-                    json!({
-                        "type": "button",
-                        "id": "rejectall",
-                        "text": ctx.tr(UI_REJECT_ALL),
-                        "icon": "winc:restart",
-                    }),
-                ])
-            });
-        }
+        children.push(json!({
+            "type": "box",
+            "id": "files",
+            "maxHeight": REVIEW_HEIGHT,
+            "gap": 2,
+            "children": rows,
+        }));
+        children.push(if state.confirm == Some(Confirm::RejectAll) {
+            let text = ctx.format(CONFIRM_REJECT_ALL, &[("count", &count.to_string())]);
+            question(
+                vec![json!({"type": "text", "text": text})],
+                (ctx.tr(UI_REJECT), false),
+                ctx.tr(UI_CANCEL),
+            )
+        } else {
+            let all = |id: &str, key: &str, icon: &str| {
+                json!({"type": "button", "id": id, "text": ctx.tr(key), "icon": icon})
+            };
+            file_row(vec![
+                all("keepall", UI_KEEP_ALL, "winc:check"),
+                all("rejectall", UI_REJECT_ALL, CLOSE_ICON),
+            ])
+        });
     }
-    Some(json!({"type": "box", "id": REVIEW, "gap": 4, "children": children}))
+    Some(json!({
+        "type": "tabs",
+        "kind": "accordion",
+        "id": CHANGES,
+        "titles": [ctx.format(UI_CHANGES, &[("count", &count.to_string())])],
+        "selected": state.changes_open.then_some(0),
+        "children": [{"type": "box", "gap": 8, "children": children}],
+    }))
 }
 
 /// The plan, the confirmation and the changed files, above the composer.
 pub(super) fn dock_node(ctx: &Ctx, state: &State) -> Value {
-    let children: Vec<Value> = [
+    let mut children: Vec<Value> = [
         plan_node(ctx, state),
         confirm_node(ctx, state),
         review_node(ctx, state),
@@ -269,5 +237,8 @@ pub(super) fn dock_node(ctx: &Ctx, state: &State) -> Value {
     .into_iter()
     .flatten()
     .collect();
-    json!({"type": "box", "id": DOCK, "gap": 6, "children": children})
+    if !children.is_empty() {
+        children.push(icons::spacer(1, VIEW_GAP - DOCK_GAP));
+    }
+    json!({"type": "box", "id": DOCK, "gap": DOCK_GAP, "children": children})
 }

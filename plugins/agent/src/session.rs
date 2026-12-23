@@ -56,7 +56,7 @@ pub fn connect(ctx: &Ctx) {
         }
         if state.provider == agents::CUSTOM && state.memory.custom_command.trim().is_empty() {
             drop(state);
-            page::touch(ctx, &[Dirty::Chat]);
+            page::touch(ctx, &Dirty::ALL);
             return;
         }
         if state.memory.provider.is_none() {
@@ -472,7 +472,7 @@ pub fn edit_custom(ctx: &Ctx) {
 /// Leaves the setup view of the custom agent and keeps the stored command.
 pub fn cancel_custom(ctx: &Ctx) {
     ctx.lock().editing_custom = false;
-    page::render(ctx);
+    page::touch(ctx, &Dirty::ALL);
 }
 
 /// Stores the command and arguments typed in the setup view of the custom agent and connects.
@@ -1126,7 +1126,7 @@ fn finish_turn(
                     Some("refusal") => Some((NOTICE_REFUSAL, "warning")),
                     Some("max_tokens") => Some((NOTICE_MAX_TOKENS, "warning")),
                     Some("max_turn_requests") => Some((NOTICE_MAX_REQUESTS, "warning")),
-                    Some("cancelled") => Some((NOTICE_STOPPED, "warning")),
+                    Some("cancelled") => Some((NOTICE_STOPPED, "muted")),
                     _ => None,
                 };
                 if let Some((key, tone)) = key {

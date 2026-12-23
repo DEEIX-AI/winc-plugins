@@ -104,7 +104,7 @@ fn history_node(ctx: &Ctx, state: &State) -> Value {
 /// The title of the picker and the button that closes it, at the right edge.
 fn picker_header(ctx: &Ctx) -> Value {
     json!({"type": "box", "direction": "row", "gap": 8, "children": [
-        {"type": "box", "gap": 0, "children": [icons::spacer(4), bold(ctx.tr(UI_AGENT))]},
+        {"type": "box", "gap": 0, "children": [icons::spacer(1, 4), bold(ctx.tr(UI_AGENT))]},
         icon_button("backchat", ctx.tr(UI_BACK_TO_CHAT), "icons/close.svg", false),
     ]})
 }
