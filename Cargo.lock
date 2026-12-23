@@ -4455,6 +4455,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "winc-pull-requests"
+version = "1.0.0"
+dependencies = [
+ "jiff",
+ "serde_json",
+ "winc-plugin",
+]
+
+[[package]]
 name = "winc-typst"
 version = "1.0.0"
 dependencies = [

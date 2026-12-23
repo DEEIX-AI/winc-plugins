@@ -25,6 +25,7 @@ env:
     ipynb winc-ipynb
     database winc-database
     json-tools winc-json-tools
+    pull-requests winc-pull-requests
     agent winc-agent
 
 jobs:
@@ -183,7 +184,7 @@ jobs:
             case "$folder" in
               typst) set -- --selftest samples/report.typ ;;
               image-annotator) set -- --selftest samples/sample.png ;;
-              ipynb | database | json-tools | agent) continue ;;
+              ipynb | database | json-tools | pull-requests | agent) continue ;;
               *) set -- --selftest ;;
             esac
             echo "::group::$folder"

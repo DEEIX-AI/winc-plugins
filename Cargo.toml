@@ -9,6 +9,7 @@ members = [
     "plugins/ipynb/charts",
     "plugins/json-tools",
     "plugins/pdfium",
+    "plugins/pull-requests",
     "plugins/typst",
 ]
 
