@@ -3,11 +3,17 @@
 use super::*;
 use crate::history::{self, Day};
 
-/// A heading with the button that goes back to the chat.
+/// The room that Winc leaves around the content of a click target.
+const ROW_PAD: u32 = 6;
+/// The distance from the left edge of an entry of the picker to its name.
+const NAME_INDENT: u32 = 30;
+
+/// The title of a view and the button that closes it, at the right edge.
 fn heading(ctx: &Ctx, title: String) -> Value {
     file_row(vec![
-        json!({"type": "box", "children": [bold(title)]}),
-        button("backchat".to_owned(), ctx.tr(UI_BACK_TO_CHAT), false),
+        icons::spacer(2, 1),
+        lowered(bold(title)),
+        icon_button("backchat", ctx.tr(UI_BACK_TO_CHAT), CLOSE_ICON, false),
     ])
 }
 
@@ -39,29 +45,28 @@ fn entry_title(ctx: &Ctx, title: &str) -> String {
     }
 }
 
-/// A past session: its title, which opens it, and when it was, with a mark for the open one.
+/// A past session: its title with the time below, which open it, and a check on the open one.
 fn entry_node(ctx: &Ctx, state: &State, at: usize) -> Value {
     let entry = &state.history[at];
     let title = entry_title(ctx, &entry.title);
-    let mut meta = Vec::new();
+    let mut lines = vec![json!({"type": "text", "text": clip(&title, 300)})];
     let ago = history::ago(ctx, entry.time);
     if !ago.is_empty() {
-        meta.push(json!({"text": ago, "dim": true}));
+        lines.push(muted(ago));
     }
+    let mut children = vec![json!({"type": "box", "gap": 0, "children": lines})];
     if state.session.as_deref() == Some(entry.id.as_str()) {
-        if !meta.is_empty() {
-            meta.push(span("  ", None));
-        }
-        meta.push(json!({"text": ctx.tr(UI_CURRENT_CHAT), "bold": true}));
+        children.push(icons::check(&ctx.tr(UI_CURRENT_CHAT)));
     }
-    let mut children = vec![json!({
-        "type": "text",
-        "spans": [{"text": clip(&title, 300), "link": format!("hs:{at}")}],
-    })];
-    if !meta.is_empty() {
-        children.push(json!({"type": "text", "spans": meta}));
-    }
-    json!({"type": "box", "gap": 0, "children": children})
+    json!({
+        "type": "box",
+        "id": format!("hs:{at}"),
+        "click": true,
+        "activate": true,
+        "direction": "row",
+        "gap": 8,
+        "children": children,
+    })
 }
 
 fn history_node(ctx: &Ctx, state: &State) -> Value {
@@ -77,9 +82,9 @@ fn history_node(ctx: &Ctx, state: &State) -> Value {
             "children": [{"type": "text", "text": entry_title(ctx, &entry.title)}],
         }));
     } else if state.history_loading {
-        children.push(muted(ctx.tr(UI_LOADING)));
+        children.push(inset(ROW_PAD, muted(ctx.tr(UI_LOADING))));
     } else if state.history.is_empty() {
-        children.push(muted(ctx.tr(UI_NO_HISTORY)));
+        children.push(inset(ROW_PAD, muted(ctx.tr(UI_NO_HISTORY))));
     } else {
         let now = history::now();
         let offset = history::local_offset();
@@ -94,26 +99,18 @@ fn history_node(ctx: &Ctx, state: &State) -> Value {
             if members.is_empty() {
                 continue;
             }
-            children.push(muted(ctx.tr(key)));
+            children.push(inset(ROW_PAD, muted(ctx.tr(key))));
             children.extend(members.into_iter().map(|at| entry_node(ctx, state, at)));
         }
     }
     json!({"type": "box", "id": HISTORY, "grow": true, "gap": 6, "children": children})
 }
 
-/// The title of the picker and the button that closes it, at the right edge.
-fn picker_header(ctx: &Ctx) -> Value {
-    json!({"type": "box", "direction": "row", "gap": 8, "children": [
-        {"type": "box", "gap": 0, "children": [icons::spacer(1, 4), bold(ctx.tr(UI_AGENT))]},
-        icon_button("backchat", ctx.tr(UI_BACK_TO_CHAT), "icons/close.svg", false),
-    ]})
-}
-
 /// What an entry of the picker shows.
 struct Entry<'a> {
     agent: &'a AgentInfo,
     label: String,
-    /// The muted line under the label. It is empty for an agent that needs no remark.
+    /// The dim text behind the label. It is empty for an agent that needs no remark.
     note: String,
     /// Whether a check marks the entry as the current agent.
     check: bool,
@@ -123,7 +120,7 @@ struct Entry<'a> {
 }
 
 /// An agent of the picker. The row is one click target of equal height: the icon, the name with
-/// a muted line under it and at the right the controls. Without box clicks it is a button.
+/// its remark and at the right the controls. Without box clicks it is a button.
 fn agent_row(ctx: &Ctx, entry: Entry) -> Value {
     let Entry {
         agent,
@@ -143,12 +140,14 @@ fn agent_row(ctx: &Ctx, entry: Entry) -> Value {
         children.extend(trailing);
         return json!({"type": "box", "direction": "row", "gap": 6, "children": children});
     }
-    let note = if note.is_empty() {
-        "\u{a0}".to_owned()
-    } else {
-        note
-    };
-    let mut children = vec![icons::agent_small(agent), name_and_note(label, note)];
+    let mut spans = vec![span(label, None)];
+    if !note.is_empty() {
+        spans.push(json!({"text": format!("  {note}"), "dim": true}));
+    }
+    let mut children = vec![
+        icons::agent_small(agent),
+        json!({"type": "text", "spans": spans}),
+    ];
     if check {
         children.push(icons::check(&ctx.tr(UI_CURRENT)));
     }
@@ -164,30 +163,18 @@ fn agent_row(ctx: &Ctx, entry: Entry) -> Value {
     })
 }
 
-/// The name of an agent with its remark below, or the name alone when there is no remark.
-fn name_and_note(label: String, note: String) -> Value {
-    let mut children = vec![json!({"type": "text", "text": label})];
-    if !note.is_empty() {
-        children.push(muted(note));
-    }
-    json!({"type": "box", "gap": 0, "children": children})
-}
-
-/// The remark under the name of an agent. Only what this machine can know is said: the cache of
+/// The remark behind the name of an agent. Only what this machine can know is said: the cache of
 /// the agents is on the host for an SSH folder, so nothing is said there.
 fn remark(ctx: &Ctx, state: &State, agent: &AgentInfo) -> String {
-    if state.chosen(&agent.id) {
-        return ctx.tr(UI_CURRENT);
-    }
     let remote = state
         .workspace
         .as_ref()
         .is_some_and(|place| place.host.is_some());
     match agent.readiness().filter(|_| !remote) {
-        Some(Readiness::Downloads) => ctx.tr(UI_DOWNLOADS),
+        _ if state.provider == agent.id => String::new(),
         Some(Readiness::NeedsNode) => ctx.tr(UI_NEEDS_NODE),
         Some(Readiness::Cached) => ctx.tr(UI_INSTALLED),
-        None => String::new(),
+        Some(Readiness::Downloads) | None => String::new(),
     }
 }
 
@@ -217,7 +204,7 @@ fn picker_list(ctx: &Ctx, state: &State) -> Value {
         })
         .collect();
     if rows.is_empty() {
-        rows.push(muted(ctx.tr(UI_NO_MATCHES)));
+        rows.push(inset(ROW_PAD, muted(ctx.tr(UI_NO_MATCHES))));
     }
     json!({"type": "box", "id": LIST, "grow": true, "gap": 2, "children": rows})
 }
@@ -245,16 +232,19 @@ fn custom_entry(ctx: &Ctx, state: &State) -> Value {
             } else {
                 ctx.tr(UI_CUSTOM_SETUP_ENTRY)
             },
-            note: ctx.tr(UI_CUSTOM_ABOUT),
+            note: String::new(),
             check: current,
             selected: marked(ctx, state, &custom),
             trailing,
             agent: &custom,
         },
     )];
-    if current && state.connection.is_some() {
-        nodes.push(muted(ctx.tr(UI_CUSTOM_RECONNECT_NOTE)));
-    }
+    let note = if current && state.connection.is_some() {
+        UI_CUSTOM_RECONNECT_NOTE
+    } else {
+        UI_CUSTOM_ABOUT
+    };
+    nodes.push(inset(NAME_INDENT, muted(ctx.tr(note))));
     json!({"type": "box", "id": CUSTOM_ENTRY, "gap": 4, "children": nodes})
 }
 
@@ -288,7 +278,7 @@ pub(super) fn picker_nodes(ctx: &Ctx, state: &State) -> Value {
         ctx,
         state,
         vec![
-            picker_header(ctx),
+            heading(ctx, ctx.tr(UI_AGENT)),
             picker_search(ctx, state),
             list.1,
             json!({"type": "separator"}),

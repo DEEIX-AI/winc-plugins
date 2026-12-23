@@ -179,6 +179,5 @@
   "ui.current": "当前",
   "ui.installed": "已安装",
   "ui.needsNode": "需要 Node.js",
-  "ui.downloads": "首次使用时下载",
   "ui.customAbout": "运行您自己的、支持 ACP 的命令。"
 }

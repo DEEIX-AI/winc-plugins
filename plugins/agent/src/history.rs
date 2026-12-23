@@ -414,7 +414,7 @@ fn opened(
                     entry.title.clone()
                 };
                 if !resumed && !state.items.is_empty() {
-                    let text = ctx.format(NOTICE_RESUMED_BOUNDARY, &[("title", &title)]);
+                    let text = ctx.tr(NOTICE_RESUMED_BOUNDARY);
                     state.items.push(Item::Boundary(text));
                 }
                 if resumed {

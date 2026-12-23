@@ -179,6 +179,5 @@
   "ui.current": "Current",
   "ui.installed": "Installed",
   "ui.needsNode": "Needs Node.js",
-  "ui.downloads": "Downloads on first use",
   "ui.customAbout": "Run a command of your own that speaks ACP."
 }
