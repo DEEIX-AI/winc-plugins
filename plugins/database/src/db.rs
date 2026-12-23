@@ -352,7 +352,7 @@ mod tests {
 
     #[test]
     fn opening_leaves_the_database_and_its_folder_unchanged() {
-        let dir = std::env::temp_dir().join(format!("winc-sqlite-viewer {}%", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("winc-database {}%", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("a b%.db");
         let writer = Connection::open(&path).unwrap();

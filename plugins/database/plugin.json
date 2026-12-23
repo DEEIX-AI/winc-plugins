@@ -3,21 +3,21 @@
   "manifestVersion": 1,
   "type": "code",
   "license": "MIT",
-  "id": "winc.sqlite-viewer",
+  "id": "winc.database",
   "name": "%plugin.name%",
   "version": "1.0.0",
   "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "permissions": [
-    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-sqlite-viewer" },
-    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-sqlite-viewer.exe" },
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-database" },
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-database.exe" },
     "file"
   ],
   "main": {
     "command": {
-      "macos": "${plugin:dir}/.winc-bin/winc-sqlite-viewer",
-      "linux": "${plugin:dir}/.winc-bin/winc-sqlite-viewer",
-      "windows": "${plugin:dir}/.winc-bin/winc-sqlite-viewer.exe"
+      "macos": "${plugin:dir}/.winc-bin/winc-database",
+      "linux": "${plugin:dir}/.winc-bin/winc-database",
+      "windows": "${plugin:dir}/.winc-bin/winc-database.exe"
     },
     "platforms": ["macos", "linux", "windows"]
   },

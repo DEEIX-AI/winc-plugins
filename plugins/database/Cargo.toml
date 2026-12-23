@@ -1,11 +1,11 @@
 [package]
-name = "winc-sqlite-viewer"
+name = "winc-database"
 version = "1.0.0"
 edition = "2024"
 publish = false
 
 [[bin]]
-name = "winc-sqlite-viewer"
+name = "winc-database"
 path = "src/main.rs"
 
 [dependencies]

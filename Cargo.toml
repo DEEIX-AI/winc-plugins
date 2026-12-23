@@ -3,11 +3,11 @@ resolver = "3"
 members = [
     "crates/winc-plugin",
     "plugins/agent",
+    "plugins/database",
     "plugins/image-annotator",
     "plugins/ipynb",
     "plugins/ipynb/charts",
     "plugins/pdfium",
-    "plugins/sqlite-viewer",
     "plugins/typst",
 ]
 

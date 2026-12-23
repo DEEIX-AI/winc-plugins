@@ -1,4 +1,4 @@
-# SQLite Viewer
+# Database
 
 [English](README.md) · 简体中文
 
@@ -10,8 +10,8 @@
 
 ## 安装要求
 
-插件在运行 Winc 的计算机上运行原生程序 `.winc-bin/winc-sqlite-viewer`（Windows 上为
-`winc-sqlite-viewer.exe`）。程序内置 SQLite，无需另外安装。通过 SSH 打开项目时，Winc 会先把
+插件在运行 Winc 的计算机上运行原生程序 `.winc-bin/winc-database`（Windows 上为
+`winc-database.exe`）。程序内置 SQLite，无需另外安装。通过 SSH 打开项目时，Winc 会先把
 数据库复制到本机。
 
 ## 浏览

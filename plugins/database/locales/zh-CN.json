@@ -1,9 +1,9 @@
 {
-  "plugin.name": "SQLite 查看器",
+  "plugin.name": "数据库",
   "plugin.description": "以只读方式浏览 SQLite 数据库的表、视图、数据和结构。",
-  "page.database": "SQLite 查看器",
+  "page.database": "数据库",
   "upgrade": "当前 Winc 版本无法显示数据库页面。请更新 Winc，或通过“打开方式”选择其他查看器。",
-  "failed": "SQLite 查看器无法处理此请求。",
+  "failed": "数据库插件无法处理此请求。",
   "nofile": "此页面没有可打开的数据库文件。",
   "notsqlite": "此文件不是 SQLite 3 数据库。请通过“打开方式”用其他查看器打开。",
   "unreadable": "无法读取数据库文件：{reason}",

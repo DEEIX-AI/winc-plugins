@@ -1,9 +1,9 @@
 {
-  "plugin.name": "SQLite Viewer",
+  "plugin.name": "Database",
   "plugin.description": "Browse the tables, views, rows and structure of SQLite databases, read-only.",
-  "page.database": "SQLite Viewer",
+  "page.database": "Database",
   "upgrade": "This Winc build cannot show the database page. Update Winc, or use Open With to choose another viewer.",
-  "failed": "The SQLite viewer cannot handle this request.",
+  "failed": "The Database plugin cannot handle this request.",
   "nofile": "This page has no database file to open.",
   "notsqlite": "This file is not a SQLite 3 database. Use Open With to open it in another viewer.",
   "unreadable": "Cannot read the database file: {reason}",

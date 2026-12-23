@@ -23,7 +23,7 @@ env:
     image-annotator winc-image-annotator
     pdfium winc-pdfium
     ipynb winc-ipynb
-    sqlite-viewer winc-sqlite-viewer
+    database winc-database
     agent winc-agent
 
 jobs:
@@ -182,7 +182,7 @@ jobs:
             case "$folder" in
               typst) set -- --selftest samples/report.typ ;;
               image-annotator) set -- --selftest samples/sample.png ;;
-              ipynb | sqlite-viewer | agent) continue ;;
+              ipynb | database | agent) continue ;;
               *) set -- --selftest ;;
             esac
             echo "::group::$folder"

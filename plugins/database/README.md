@@ -1,4 +1,4 @@
-# SQLite Viewer
+# Database
 
 English · [简体中文](README.zh-CN.md)
 
@@ -10,7 +10,7 @@ The manifest requires Winc `>=0.4.0`.
 
 ## Requirements
 
-The plugin runs the native program `.winc-bin/winc-sqlite-viewer` (`winc-sqlite-viewer.exe`
+The plugin runs the native program `.winc-bin/winc-database` (`winc-database.exe`
 on Windows) on the computer running Winc. SQLite is built into the program, so nothing else
 needs to be installed. For an SSH project, Winc copies the database to this computer first.
 

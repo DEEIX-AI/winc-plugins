@@ -3428,6 +3428,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "winc-database"
+version = "1.0.0"
+dependencies = [
+ "rusqlite",
+ "serde_json",
+ "winc-plugin",
+]
+
+[[package]]
 name = "winc-image-annotator"
 version = "1.0.0"
 dependencies = [
@@ -3488,15 +3497,6 @@ name = "winc-plugin"
 version = "0.1.0"
 dependencies = [
  "serde_json",
-]
-
-[[package]]
-name = "winc-sqlite-viewer"
-version = "1.0.0"
-dependencies = [
- "rusqlite",
- "serde_json",
- "winc-plugin",
 ]
 
 [[package]]
