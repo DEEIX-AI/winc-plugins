@@ -179,35 +179,58 @@ fn action_text(ctx: &Ctx, tool: &Tool) -> String {
     })
 }
 
-/// The buttons of a permission request. Allow once is primary and Deny follows it, then the
-/// other options with the label of the agent. With `named` every option keeps that label.
+/// The answers to a permission request: first Allow once, then Deny, then the other options with
+/// the label of the agent. With `named` every option keeps that label. A label that is too long
+/// for a button gets a row of its own, on which it wraps, and named options are all rows then.
 fn permission_buttons(ctx: &Ctx, at: usize, options: &[PermissionOption], named: bool) -> Value {
-    let (mut once, mut deny) = (None, None);
-    let mut others = Vec::new();
-    for (index, option) in options.iter().enumerate() {
+    let long = |label: &str| cut_columns(label, OPTION_WIDTH) != label;
+    let clicks = winc::supports(&ctx.host, winc::REV_CLICK);
+    let listed = clicks && named && options.iter().any(|option| long(&option.name));
+    let first = |kind: &str| options.iter().position(|option| option.kind == kind);
+    let (once, deny) = (first("allow_once"), first("reject_once"));
+    let main = once.into_iter().chain(deny);
+    let others = (0..options.len()).filter(|index| ![once, deny].contains(&Some(*index)));
+    let (mut buttons, mut rows) = (Vec::new(), Vec::new());
+    for index in main.chain(others) {
+        let option = &options[index];
         let id = format!("perm:{at}:{index}");
-        let label = |key: &str| {
-            if named {
-                option.name.clone()
-            } else {
-                ctx.tr(key)
-            }
+        let primary = once == Some(index);
+        let label = if named {
+            option.name.clone()
+        } else if primary {
+            ctx.tr(PERM_ONCE)
+        } else if deny == Some(index) {
+            ctx.tr(PERM_DENY)
+        } else {
+            option.name.clone()
         };
-        let (place, mut node) = match option.kind.as_str() {
-            "allow_once" if once.is_none() => (Some(&mut once), button(id, label(PERM_ONCE), true)),
-            "reject_once" if deny.is_none() => {
-                (Some(&mut deny), button(id, label(PERM_DENY), false))
-            }
-            _ => (None, button(id, option.name.clone(), false)),
-        };
-        node["tooltip"] = json!(clip(&option.name, 500));
-        match place {
-            Some(place) => *place = Some(node),
-            None => others.push(node),
+        if listed || (clicks && long(&label)) {
+            let allows = option.kind.starts_with("allow");
+            rows.push(json!({
+                "type": "box",
+                "id": id,
+                "click": true,
+                "selected": primary,
+                "direction": "row",
+                "gap": 8,
+                "children": [
+                    icons::mark(if allows { "completed" } else { "failed" }, ""),
+                    {"type": "text", "text": cut(&label, MAX_TEXT)},
+                ],
+            }));
+        } else {
+            let mut node = button(id, label, primary);
+            node["tooltip"] = json!(clip(&option.name, 500));
+            buttons.push(node);
         }
     }
-    let row: Vec<Value> = once.into_iter().chain(deny).chain(others).collect();
-    json!({"type": "box", "direction": "row", "gap": 8, "children": row})
+    if !buttons.is_empty() {
+        rows.insert(
+            0,
+            json!({"type": "box", "direction": "row", "gap": 8, "children": buttons}),
+        );
+    }
+    json!({"type": "box", "gap": 4, "children": rows})
 }
 
 /// The card that asks the user to allow what the agent wants to do. It shows the title and the

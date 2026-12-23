@@ -266,9 +266,10 @@ agent sent it, and the whole text that belongs to the request. When there is not
 the card shows the raw input of the tool. A long text scrolls inside the card. For an edit the card
 lists each file with its added and removed lines and a **Preview changes** button that opens the
 texts of the tool call, never the file on disk. **Allow once** is the main button, **Deny** sits
-next to it, and the other options follow as buttons with the wording of the agent. When the agent
+next to it, and the other options follow with the wording of the agent, a long one on a row of its
+own. When the agent
 asks to change its mode, such as to leave the planning, the card has the title of the request and
-every button keeps the wording of the agent. While a request waits, the status dot, the
+every option keeps the wording of the agent. While a request waits, the status dot, the
 placeholder of the input and an item in the status bar say that the agent waits for approval.
 
 When an agent writes through Winc in a folder on this machine, the editor saves the change as one

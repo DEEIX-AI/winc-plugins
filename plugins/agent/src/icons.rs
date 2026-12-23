@@ -139,12 +139,12 @@ pub fn agent_small(agent: &AgentInfo) -> Value {
     })
 }
 
-/// A check mark that fills a line of text, with a text for screen readers.
-pub fn check(alt: &str) -> Value {
+/// The icon of a status that fills a line of text, with a text for screen readers.
+pub fn mark(status: &str, alt: &str) -> Value {
     let (w, h) = SMALL;
     json!({
         "type": "svg",
-        "source": wrap(status_body("completed")),
+        "source": wrap(status_body(status)),
         "width": w,
         "height": h,
         "alt": alt,

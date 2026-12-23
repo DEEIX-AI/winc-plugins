@@ -63,7 +63,7 @@ fn entry_node(ctx: &Ctx, state: &State, at: usize) -> Value {
     }
     let mut children = vec![json!({"type": "box", "gap": 0, "children": lines})];
     if state.session.as_deref() == Some(entry.id.as_str()) {
-        children.push(icons::check(&ctx.tr(UI_CURRENT_CHAT)));
+        children.push(icons::mark("completed", &ctx.tr(UI_CURRENT_CHAT)));
     }
     json!({
         "type": "box",
@@ -156,7 +156,7 @@ fn agent_row(ctx: &Ctx, entry: Entry) -> Value {
         json!({"type": "text", "spans": spans}),
     ];
     if check {
-        children.push(icons::check(&ctx.tr(UI_CURRENT)));
+        children.push(icons::mark("completed", &ctx.tr(UI_CURRENT)));
     }
     children.extend(trailing);
     json!({
