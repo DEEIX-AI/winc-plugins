@@ -105,6 +105,7 @@ impl Handler for Agent {
                         state.context.clear();
                         state.workspace = workspace;
                         state.link_lost = false;
+                        state.resume = None;
                     }
                     (moved, state.phase != Phase::Idle)
                 };

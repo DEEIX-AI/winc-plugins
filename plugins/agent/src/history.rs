@@ -336,7 +336,10 @@ pub fn open(ctx: &Ctx, entry: HistoryEntry) {
             .take()
             .filter(|old| state.caps.close && *old != entry.id);
         let released = state.retire_terminals();
+        // A message may have been written while the agent of a new tab started.
+        let queue = std::mem::take(&mut state.queue);
         let waiting = state.reset_chat();
+        state.queue = queue;
         state.history_open = false;
         state.replaying = matches!(way, Way::Load);
         state.replay_message = None;

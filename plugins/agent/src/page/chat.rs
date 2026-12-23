@@ -4,7 +4,8 @@ use super::*;
 
 /// Whether the chat has no message, sent or queued. A notice alone leaves it empty.
 pub fn chat_empty(state: &State) -> bool {
-    let notice = |item: &Item| matches!(item, Item::Notice { .. });
+    // The notice of a session that goes on without its messages has the tone "info".
+    let notice = |item: &Item| matches!(item, Item::Notice { tone, .. } if *tone != "info");
     state.items.iter().all(notice) && state.queue.is_empty()
 }
 

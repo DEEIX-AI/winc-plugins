@@ -674,6 +674,7 @@ impl State {
         self.send_now = None;
         self.paused = 0;
         self.confirm = None;
+        self.resume = None;
         waiting
     }
 
