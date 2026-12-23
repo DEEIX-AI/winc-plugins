@@ -42,6 +42,8 @@ const NOBODY: u64 = 0;
 struct Authors {
     /// Whether an agent reported an edit before any write through Winc.
     disk: bool,
+    /// Whether the text that Winc kept holds edits that an agent reported.
+    held: bool,
     /// Whether only the reported edits tell all changes of a chat. This stays until no author is
     /// left.
     shared: bool,
@@ -125,8 +127,16 @@ impl Chats {
 
     /// Notes that the agent of the chat wrote the file through Winc.
     pub fn wrote(&mut self, path: &str, id: u64) {
+        // A chat can be closed while Winc writes its file.
+        let id = match self.position(id) {
+            Some(_) => id,
+            None => self.list.get(self.active).map_or(id, |chat| chat.id),
+        };
         let authors = self.authors.entry(path.to_owned()).or_default();
-        authors.shared |= authors.disk && authors.writers.is_empty();
+        if authors.writers.is_empty() {
+            authors.shared |= authors.disk;
+            authors.held = !authors.reported.is_empty();
+        }
         authors.writers.retain(|writer| *writer != id);
         authors.writers.push(id);
         authors.add(id);
@@ -178,6 +188,10 @@ impl Chats {
         authors.writers.retain(|author| *author != id);
         if rejected {
             authors.newer.retain(|author| *author != id);
+            // The text that Winc kept would bring the rejected edits back.
+            if authors.held {
+                authors.newer.push(NOBODY);
+            }
         } else if let Some(author) = authors.newer.iter_mut().find(|author| **author == id) {
             *author = NOBODY;
         }
@@ -193,6 +207,17 @@ impl Chats {
 
     /// Makes the chat `to` the author of what the chat `from` changed.
     fn hand_over(&mut self, from: u64, to: u64) {
+        for authors in self.authors.values_mut() {
+            let ours = |id: &u64| *id == from || *id == to;
+            let silent = |id: &u64| ours(id) && !authors.reported.contains(id);
+            let mut all = (authors.reported.iter())
+                .chain(&authors.writers)
+                .chain(&authors.newer);
+            // The text that Winc kept tells the changes of both, also those not reported.
+            if !authors.held && authors.writers.iter().any(silent) && all.all(ours) {
+                authors.shared = false;
+            }
+        }
         let lists = self.authors.values_mut().flat_map(|authors| {
             [
                 &mut authors.reported,

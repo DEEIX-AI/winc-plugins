@@ -90,8 +90,11 @@ pub fn write(ctx: &Ctx, params: &Value) -> Result<Value, AcpError> {
         .map_err(|error| {
             AcpError::new(INTERNAL, format!("Cannot write {path}: {}", error.message))
         })?;
-    let chat = ctx.lock().chat;
-    ctx.chats().wrote(&path, chat);
+    // Winc keeps no text when the write changed nothing.
+    if workspace.host.is_none() && winc::baseline(&ctx.host, &cancel, &workspace, &path).is_ok() {
+        let chat = ctx.lock().chat;
+        ctx.chats().wrote(&path, chat);
+    }
     if let Some(before) = before {
         review::record_remote_write(ctx, &path, before, content);
     }

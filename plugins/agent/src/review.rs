@@ -526,11 +526,20 @@ pub fn accept_outside_edit(ctx: &Ctx, place: &Workspace, path: &str) -> bool {
             .ok()
             .flatten()
     };
+    let Ok(old) = winc::baseline(&ctx.host, &cancel, place, path) else {
+        return false;
+    };
     let saved = read(false);
-    let dropped = winc::baseline(&ctx.host, &cancel, place, path).is_ok()
-        && (saved.is_some() || missing(place, path))
-        && read(true) == saved
-        && winc::keep_changes(&ctx.host, &cancel, Some(&[path.to_owned()])).is_ok();
+    if read(true) != saved {
+        return false;
+    }
+    // A deleted file goes back to the disk first, so that Winc keeps its text again.
+    if saved.is_none()
+        && (!missing(place, path) || old.is_some_and(|old| fs::write(path, old).is_err()))
+    {
+        return false;
+    }
+    let dropped = winc::keep_changes(&ctx.host, &cancel, Some(&[path.to_owned()])).is_ok();
     if dropped {
         ctx.chats().dropped(path);
     }
