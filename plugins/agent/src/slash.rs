@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use winc_plugin::Cancel;
 
 use crate::acp::AgentCommand;
+use crate::icons;
 use crate::page;
 use crate::state::{Ctx, Dirty, State};
 use crate::text::UI_MORE_COMMANDS;
@@ -17,7 +18,7 @@ const MAX_SHOWN: usize = 20;
 /// The keys the input handles while the list shows.
 pub const KEYS: [&str; 5] = ["up", "down", "tab", "enter", "escape"];
 /// The height of the list in logical pixels. A longer list scrolls.
-const LIST_HEIGHT: u32 = 170;
+const LIST_HEIGHT: u32 = 240;
 /// The most bytes of a description, as a guard against the size limit of a node.
 const MAX_DESCRIPTION: usize = 1000;
 
@@ -121,16 +122,23 @@ pub fn node(ctx: &Ctx, state: &State) -> Value {
         .enumerate()
         .map(|(n, command)| row(command, click, marked && n == at))
         .collect();
-    let any = !rows.is_empty();
+    if rows.is_empty() {
+        return json!({"type": "box", "id": LIST, "children": []});
+    }
     if matches.len() > MAX_SHOWN {
         rows.push(json!({"type": "text", "muted": true, "text": ctx.tr(UI_MORE_COMMANDS)}));
     }
-    let mut node = json!({"type": "box", "id": LIST, "gap": 4, "children": rows});
-    if any {
-        node["style"] = json!("card");
-        node["maxHeight"] = json!(LIST_HEIGHT);
-    }
-    node
+    json!({"type": "box", "id": LIST, "gap": 0, "children": [
+        {
+            "type": "box",
+            "id": "commandrows",
+            "style": "card",
+            "maxHeight": LIST_HEIGHT,
+            "gap": 0,
+            "children": rows,
+        },
+        icons::spacer(1, page::VIEW_GAP),
+    ]})
 }
 
 /// Whether the input declares keys for the list: it is shown and Winc can send the keys.
