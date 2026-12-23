@@ -502,12 +502,19 @@ pub fn cancel_connect(ctx: &Ctx) {
     page::touch(ctx, &Dirty::ALL);
 }
 
+/// Closes a session that the chat has left. The reply is not awaited.
+pub fn close_session(conn: &Arc<Connection>, session: String) {
+    let conn = conn.clone();
+    thread::spawn(move || conn.request("session/close", json!({"sessionId": session})));
+}
+
 /// Starts a new conversation in a new session.
 pub fn new_chat(ctx: &Ctx) {
     let was_overlay;
-    let (restart, cancel, waiting, released) = {
+    let (restart, cancel, old, waiting, released) = {
         let mut state = ctx.lock();
         let cancel = state.session.clone().filter(|_| state.prompting);
+        let old = state.session.clone().filter(|_| state.caps.close);
         let released = state.retire_terminals();
         let waiting = state.reset_chat();
         was_overlay = page::overlay(&state);
@@ -526,6 +533,7 @@ pub fn new_chat(ctx: &Ctx) {
         (
             restart.map(|conn| (conn, state.generation)),
             cancel,
+            old,
             waiting,
             released,
         )
@@ -542,6 +550,9 @@ pub fn new_chat(ctx: &Ctx) {
         thread::spawn(move || {
             if let Some(session) = cancel {
                 conn.notify("session/cancel", json!({"sessionId": session}));
+            }
+            if let Some(session) = old {
+                close_session(&conn, session);
             }
             if let Err(message) = open_session(&ctx, generation, &conn) {
                 fail(&ctx, generation, message);
