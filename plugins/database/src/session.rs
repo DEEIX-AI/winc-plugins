@@ -1,7 +1,7 @@
 //! An open database: its tables, the rows shown and the queries.
 
 use crate::db::{Cell, Column, Database, MAX_CELL, MAX_COUNT, Object, Output, Query, Result, clip};
-use crate::link::{DATA, Data, Link, QUERY, beside, column, error, icon, lock, muted, row};
+use crate::link::{DATA, Data, Link, QUERY, alarm, beside, column, error, icon, lock, muted, row};
 use crate::server::Server;
 use crate::sqlite::{self, Db, OpenError};
 use serde_json::{Value, json};
@@ -341,10 +341,6 @@ impl Session {
             self.count = None;
             let mut shown = link.shown();
             (shown.data, shown.structure) = (None, None);
-            if self.failed {
-                shown.result.clear();
-                shown.note.clear();
-            }
         }
         if stale || refresh {
             self.list(link)?;
@@ -367,8 +363,10 @@ impl Session {
         if let Err(text) = opened {
             let node = vec![error(&text)];
             let mut shown = link.shown();
-            if shown.view == QUERY {
+            if step == Step::Run {
                 (shown.result, shown.note) = (node.clone(), String::new());
+            } else if shown.view == QUERY {
+                alarm(&link.host, &text);
             }
             shown.data = Some(Data {
                 body: node.clone(),
@@ -433,8 +431,6 @@ impl Session {
             if shown.sql == self.starter && starter != self.starter {
                 shown.sql.clone_from(&starter);
                 shown.sql_id += 1;
-                shown.result.clear();
-                shown.note.clear();
             }
             self.starter = starter;
         } else {
@@ -719,29 +715,25 @@ impl Session {
         let host = &link.host;
         let sql = link.shown().sql.clone();
         let mut note = String::new();
-        let result = if sql.trim().is_empty() {
-            Vec::new()
-        } else {
-            match self.db.run(&sql, MAX_ROWS + 1) {
-                Err(e) => vec![Self::failure(link, number, &e)],
-                Ok(None) => vec![error(host.tr("query.readonly"))],
-                Ok(Some(Output { columns, mut rows })) => {
-                    let shown = columns.len().min(MAX_COLUMNS);
-                    let limit = rows_for(shown);
-                    note = if rows.len() > limit {
-                        (host.messages()).format("rows.first", &[("count", &limit.to_string())])
-                    } else {
-                        rows_note(host, rows.len() as u64)
-                    };
-                    rows.truncate(limit);
-                    if columns.len() > shown {
-                        note.push_str(" · ");
-                        note.push_str(&more(host, "more.columns", shown, columns.len()));
-                        rows.iter_mut().for_each(|row| row.truncate(shown));
-                    }
-                    let head = columns[..shown].iter().map(|c| clip(c, MAX_NAME)).collect();
-                    vec![records(head, rows, MAX_CELL, host)]
+        let result = match self.db.run(&sql, MAX_ROWS + 1) {
+            Err(e) => vec![Self::failure(link, number, &e)],
+            Ok(None) => vec![error(host.tr("query.readonly"))],
+            Ok(Some(Output { columns, mut rows })) => {
+                let shown = columns.len().min(MAX_COLUMNS);
+                let limit = rows_for(shown);
+                note = if rows.len() > limit {
+                    (host.messages()).format("rows.first", &[("count", &limit.to_string())])
+                } else {
+                    rows_note(host, rows.len() as u64)
+                };
+                rows.truncate(limit);
+                if columns.len() > shown {
+                    note.push_str(" · ");
+                    note.push_str(&more(host, "more.columns", shown, columns.len()));
+                    rows.iter_mut().for_each(|row| row.truncate(shown));
                 }
+                let head = columns[..shown].iter().map(|c| clip(c, MAX_NAME)).collect();
+                vec![records(head, rows, MAX_CELL, host)]
             }
         };
         let mut shown = link.shown();
@@ -751,16 +743,14 @@ impl Session {
     /// Puts the SQL of the last used text document into the query field.
     fn load(&mut self, link: &Link) {
         let loaded = editor_text(&link.host);
-        let mut shown = link.shown();
-        shown.note.clear();
-        shown.result = match loaded {
+        match loaded {
             Ok(text) => {
+                let mut shown = link.shown();
                 shown.sql = text;
                 shown.sql_id += 1;
-                Vec::new()
             }
-            Err(text) => vec![error(&text)],
-        };
+            Err(text) => alarm(&link.host, &text),
+        }
     }
 }
 

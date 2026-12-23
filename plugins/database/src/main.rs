@@ -2,6 +2,7 @@ mod db;
 mod form;
 mod link;
 mod mysql;
+mod output;
 mod page;
 mod postgres;
 mod server;

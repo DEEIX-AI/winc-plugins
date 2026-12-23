@@ -11,4 +11,5 @@
 - Connect to PostgreSQL, MySQL and MariaDB servers by URL or from the `.env` files of the project.
 - Run a single read-only SQL statement and cancel it, or take the statement at the cursor of a
   document.
+- See query results in a tab beside the query, which each run refreshes.
 - English and Simplified Chinese interface text.

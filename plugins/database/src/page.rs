@@ -3,6 +3,7 @@
 
 use crate::form::Form;
 use crate::link::{Link, error, lock};
+use crate::output::{self, RESULT};
 use crate::session::{Session, Source};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -60,12 +61,27 @@ fn connect(link: &Link, folder: Option<&Path>, url: String) -> Screen {
     Screen::Connect(form)
 }
 
+/// Whether an event runs the query.
+fn runs(method: &str, p: &Value) -> bool {
+    let id = p["id"].as_str().unwrap_or_default();
+    match method {
+        "winc/click" => id == "run",
+        "winc/submit" => id.starts_with("sql-"),
+        _ => false,
+    }
+}
+
 /// Shows a tab and handles its events until it closes.
 fn run(link: &Arc<Link>, folder: Option<&Path>, params: Value, events: &Receiver<Event>) {
     let mut screen = if link.page == SERVER {
         connect(link, folder, String::new())
     } else {
-        link.busy(0);
+        let path = params["path"]
+            .as_str()
+            .or(params["remote"]["path"].as_str());
+        let name = path.and_then(|p| p.rsplit(['/', '\\']).next());
+        link.shown().title = name.unwrap_or_default().to_owned();
+        link.busy(0, false);
         match Session::open(link, Source::File(params)) {
             Ok(mut session) => {
                 session.render(link, 0);
@@ -82,7 +98,7 @@ fn run(link: &Arc<Link>, folder: Option<&Path>, params: Value, events: &Receiver
             continue;
         }
         if method != "winc/input" {
-            link.busy(number);
+            link.busy(number, runs(&method, &p));
         }
         screen = match screen {
             Screen::Connect(mut form) => match form.event(link, &method, &p) {
@@ -96,6 +112,7 @@ fn run(link: &Arc<Link>, folder: Option<&Path>, params: Value, events: &Receiver
                     match Session::open(link, Source::Server { server, typed }) {
                         Ok(mut session) => {
                             link.send("winc/setTitle", json!({"title":title}));
+                            link.shown().title = title;
                             session.render(link, number);
                             Screen::Browse(Box::new(session))
                         }
@@ -123,7 +140,7 @@ fn run(link: &Arc<Link>, folder: Option<&Path>, params: Value, events: &Receiver
                     // Closing a connection waits for the server, which may not answer any more.
                     thread::spawn(move || drop(session));
                     *lock(&link.stop) = None;
-                    *link.shown() = Default::default();
+                    link.reset();
                     link.send("winc/setTitle", json!({"title":""}));
                     connect(link, folder, url)
                 } else {
@@ -140,6 +157,7 @@ impl Plugin {
     fn opened(&self, host: &Host, page: &'static str, p: Value) {
         let Ok(tab) = number(&p["tab"]) else { return };
         let link = Arc::new(Link::new(host.clone(), page, tab));
+        link.resized(&p);
         let mut state = lock(&self.state);
         if !state.supported {
             return link.render(true, |_| json!([error(host.tr("upgrade"))]));
@@ -178,13 +196,35 @@ impl Handler for Plugin {
             "winc/pageOpened" => match p["page"].as_str() {
                 Some(FILE) => self.opened(host, FILE, p),
                 Some(SERVER) => self.opened(host, SERVER, p),
+                Some(RESULT) => {
+                    let Ok(tab) = number(&p["tab"]) else { return };
+                    let state = lock(&self.state);
+                    match output::source(&p["path"]).and_then(|t| state.tabs.get(&t)) {
+                        Some(source) => source.link.result_opened(tab),
+                        None => output::blank(host, tab),
+                    }
+                }
                 _ => {}
             },
-            "winc/pageClosed" => {
+            "winc/pageResized" => {
                 if let Ok(tab) = number(&p["tab"])
-                    && let Some(tab) = lock(&self.state).tabs.remove(&tab)
+                    && let Some(tab) = lock(&self.state).tabs.get(&tab)
                 {
+                    tab.link.resized(&p);
+                }
+            }
+            "winc/pageClosed" => {
+                let Ok(closed) = number(&p["tab"]) else {
+                    return;
+                };
+                let mut state = lock(&self.state);
+                if let Some(tab) = state.tabs.remove(&closed) {
                     tab.link.cancel(u64::MAX);
+                    tab.link.forget_result();
+                }
+                for tab in state.tabs.values() {
+                    let mut output = lock(&tab.link.output);
+                    *output = output.filter(|t| *t != closed);
                 }
             }
             "winc/change" | "winc/input" | "winc/submit" | "winc/click" | "winc/activate" => {
@@ -204,6 +244,12 @@ impl Handler for Plugin {
                         tab.link.typed(id, &p["value"]);
                     }
                     _ => {}
+                }
+                if runs(method, &p) {
+                    if tab.link.shown().sql.trim().is_empty() {
+                        return;
+                    }
+                    tab.link.open_result(method == "winc/submit");
                 }
                 // Enter on a focused card opens it like a click.
                 let method = match method {

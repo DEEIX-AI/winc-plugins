@@ -6,7 +6,8 @@ Browse SQLite files and PostgreSQL, MySQL and MariaDB servers in Winc and run qu
 changing any data. Once approved, the plugin opens `*.db`, `*.db3`, `*.sqlite`, `*.sqlite3`,
 `*.s3db` and `*.sl3` files. Use **Open With** to open such a file another way. A file that does not
 start with the SQLite 3 header shows a message instead of a table. The plugin asks for access to all
-files so that **Use SQL from Editor** also works on a file outside a project folder.
+files so that **Use SQL from Editor** also works on a file outside a project folder. It runs editor
+commands to place query results beside the query.
 
 Database files and the `-wal`, `-shm` and `-journal` files beside them get icons of their own.
 
@@ -66,7 +67,10 @@ everything again.
 
 ## Queries
 
-The **Query** tab runs one SQL statement and shows up to 100 rows. Press **Run** or Shift+Enter.
+The **Query** tab runs one SQL statement. Press **Run** or Shift+Enter. The result, up to 100 rows,
+opens as its own tab in the next split, or in a new one on the right, and each further run refreshes
+that tab. **Run** also brings it back to the front there.
+
 **Use SQL from Editor** copies the selection in the last used text document, or the statement at the
 cursor. **Cancel** appears while a statement takes longer. Tabs that were read before can be opened
 meanwhile.

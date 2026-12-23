@@ -6,7 +6,7 @@
 
 use crate::db::Stop;
 use serde_json::{Value, json};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -15,10 +15,7 @@ use winc_plugin::Host;
 /// How long an event runs before the tab shows that it is busy.
 const BUSY_AFTER: Duration = Duration::from_millis(300);
 /// The height of a button in logical pixels.
-const BUTTON: u32 = 28;
-/// The height of the query field, which scrolls longer text.
-const EDITOR: u32 = 120;
-const PADDING: u32 = 6;
+pub const BUTTON: u32 = 28;
 
 /// The tabs of a page.
 const TABS: [&str; 3] = ["tab.data", "tab.structure", "tab.query"];
@@ -34,6 +31,14 @@ pub struct Link {
     /// Clicks and entered text with a lower number are dropped.
     skip: AtomicU64,
     shown: Mutex<Shown>,
+    /// The tab of the result page while it is open.
+    pub output: Mutex<Option<u64>>,
+    /// Whether the panes are being arranged for the result page.
+    pub arranging: AtomicBool,
+    /// Whether the result page opens in the only pane.
+    pub single: AtomicBool,
+    /// Whether the query was run from its field.
+    pub typing: AtomicBool,
 }
 
 /// The rows of a table as they are shown.
@@ -72,6 +77,13 @@ pub struct Shown {
     pub sql: String,
     /// Counts the texts put into the query field.
     pub sql_id: u64,
+    /// The width and height of the page, rounded up.
+    size: (u64, u64),
+    /// The name of the open database.
+    pub title: String,
+    /// Whether a query is running.
+    pub running: bool,
+    /// The result of the last query and the line below it.
     pub result: Vec<Value>,
     pub note: String,
 }
@@ -113,15 +125,9 @@ pub fn space(width: u32, height: u32) -> Value {
     json!({"type":"svg","source":source,"width":width,"height":height,"alt":""})
 }
 
-/// The color of a field as a background that is wider than any page. A box with `click` adds
-/// [`PADDING`] above and below its content.
-fn shade() -> Value {
-    let height = EDITOR + 2 * PADDING;
-    let source = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 4000 {height}\">\
-         <rect width=\"4000\" height=\"{height}\" fill=\"currentColor\" fill-opacity=\".05\"/></svg>"
-    );
-    json!({"type":"svg","source":source,"width":4000,"height":height,"alt":""})
+/// Shows `text` as an error outside the page.
+pub fn alarm(host: &Host, text: &str) {
+    host.notify("winc/notify", json!({"message":text,"level":"error"}));
 }
 
 impl Shown {
@@ -140,10 +146,17 @@ impl Shown {
         json!({"type":"box","id":"status","children":children})
     }
 
+    /// The color of a field as a background that covers the page.
+    fn shade(&self) -> Value {
+        let source = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\" \
+                      preserveAspectRatio=\"none\"><rect width=\"1\" height=\"1\" \
+                      fill=\"currentColor\" fill-opacity=\".05\"/></svg>";
+        json!({"type":"svg","source":source,"width":self.size.0,"height":self.size.1,"alt":""})
+    }
+
     fn note(&self) -> &str {
         match (self.view, &self.data) {
             (DATA, Some(data)) => &data.note,
-            (QUERY, _) => &self.note,
             _ => "",
         }
     }
@@ -183,18 +196,10 @@ impl Shown {
                 ));
                 let field = json!({"type":"code","id":format!("sql-{}", self.sql_id),
                     "language":"sql","editable":true,"text":self.sql});
-                let mut editor = row(
-                    0,
-                    json!([
-                        {"type":"box","id":"editor","maxHeight":EDITOR,"children":[field]},
-                        space(1, EDITOR),
-                    ]),
-                );
-                editor["id"] = "below".into();
+                let mut editor = region("below", &[field]);
                 editor["click"] = true.into();
-                editor["backdrop"] = shade();
+                editor["backdrop"] = self.shade();
                 children.push(editor);
-                children.push(region("result", &self.result));
             }
             _ => {
                 let body = self.structure.as_deref().unwrap_or_default();
@@ -237,6 +242,10 @@ impl Link {
             stop: Mutex::default(),
             skip: AtomicU64::default(),
             shown: Mutex::default(),
+            output: Mutex::default(),
+            arranging: AtomicBool::default(),
+            single: AtomicBool::default(),
+            typing: AtomicBool::default(),
         }
     }
 
@@ -258,6 +267,9 @@ impl Link {
     pub fn render(&self, wide: bool, nodes: impl FnOnce(&Shown) -> Value) {
         let mut shown = self.shown();
         (shown.job, shown.working, shown.rendered) = (None, false, true);
+        if std::mem::take(&mut shown.running) {
+            self.show_result(&shown);
+        }
         let mut params = json!({"nodes":nodes(&shown)});
         if wide {
             params["width"] = "wide".into();
@@ -279,7 +291,31 @@ impl Link {
         }
     }
 
-    /// Puts the cursor into the query field after a click below its text.
+    /// Keeps the size of the page from an event.
+    pub fn resized(&self, p: &Value) {
+        let mut shown = self.shown();
+        let side = |key: &str, last: u64| {
+            p[key]
+                .as_f64()
+                .map_or(last, |side| (side as u64 / 200 + 1) * 200)
+        };
+        let size = (side("width", shown.size.0), side("height", shown.size.1));
+        if std::mem::replace(&mut shown.size, size) != size && shown.view == QUERY && shown.rendered
+        {
+            self.update("all", shown.page(self));
+        }
+    }
+
+    /// Forgets everything shown except the size of the page.
+    pub fn reset(&self) {
+        let mut shown = self.shown();
+        *shown = Shown {
+            size: shown.size,
+            ..Default::default()
+        };
+    }
+
+    /// Puts the cursor at the end of the query field.
     pub fn focus(&self) {
         let id = format!("sql-{}", self.shown().sql_id);
         let params = json!({"page":self.page,"tab":self.tab,"id":id,"at":"end"});
@@ -317,9 +353,11 @@ impl Link {
         number < self.skip.load(Ordering::Relaxed)
     }
 
-    /// Marks the tab busy with event `number`.
-    pub fn busy(self: &Arc<Self>, number: u64) {
-        self.shown().job = Some(number);
+    /// Marks the tab busy with event `number`, which runs a query if `running` is set.
+    pub fn busy(self: &Arc<Self>, number: u64, running: bool) {
+        let mut shown = self.shown();
+        (shown.job, shown.running) = (Some(number), running);
+        drop(shown);
         let link = self.clone();
         thread::spawn(move || {
             thread::sleep(BUSY_AFTER);
@@ -328,6 +366,9 @@ impl Link {
                 return;
             }
             shown.working = true;
+            if shown.running {
+                link.show_result(&shown);
+            }
             let status = shown.status(&link, "");
             if shown.rendered {
                 link.update("status", status);
@@ -341,7 +382,7 @@ impl Link {
     /// Ends an event that has not rendered the page.
     pub fn idle(&self) {
         let mut shown = self.shown();
-        shown.job = None;
+        (shown.job, shown.running) = (None, false);
         if std::mem::take(&mut shown.working) {
             let status = shown.status(self, shown.note());
             self.update("status", status);
