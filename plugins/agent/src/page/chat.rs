@@ -2,9 +2,10 @@
 
 use super::*;
 
-/// Whether the chat has no message, sent or queued.
+/// Whether the chat has no message, sent or queued. A notice alone leaves it empty.
 pub(super) fn chat_empty(state: &State) -> bool {
-    state.items.is_empty() && state.queue.is_empty()
+    let notice = |item: &Item| matches!(item, Item::Notice { .. });
+    state.items.iter().all(notice) && state.queue.is_empty()
 }
 
 /// Whether something shows above the composer: a plan, a confirmation, changed files or the

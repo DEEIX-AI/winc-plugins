@@ -26,7 +26,7 @@ fn selects_node(state: &State) -> Value {
 }
 
 fn select_node(at: usize, choice: &Choice) -> Value {
-    let names: Vec<&str> = choice
+    let mut names: Vec<&str> = choice
         .values
         .iter()
         .take(MAX_DROPDOWN)
@@ -37,6 +37,12 @@ fn select_node(at: usize, choice: &Choice) -> Value {
         Some(index) => format!("{}: {}", choice.name, names[index]),
         None => choice.name.clone(),
     };
+    // The chosen value stands without its remark in brackets, so that the controls fit on a line.
+    if let Some(index) = current
+        && let Some((name, _)) = names[index].split_once(" (")
+    {
+        names[index] = name;
+    }
     json!({
         "type": "select",
         "id": format!("cfg:{at}"),

@@ -251,9 +251,9 @@ fn permission_card(
         "id": format!("tool{at}"),
         "gap": 0,
         "children": [
-            icons::spacer(1, 4),
-            {"type": "box", "style": "card", "gap": 8, "children": children},
-            icons::spacer(1, 4),
+            icons::spacer(1, 8),
+            {"type": "box", "style": "card", "gap": 10, "children": children},
+            icons::spacer(1, 8),
         ],
     })
 }
