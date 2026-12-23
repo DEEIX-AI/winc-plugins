@@ -281,8 +281,8 @@ Shell edits such as `sed -i` stay untracked when the agent reports no diff.
   place with a notice.
 
 File requests through the plugin are limited to the workspace and include unsaved text in open
-documents. Each message also tells the agent the active file and the selection range, but not
-the contents.
+documents. Each message that is not a command of the agent also tells the agent the active file and
+the selection range, but not the contents.
 
 ## Terminals
 
