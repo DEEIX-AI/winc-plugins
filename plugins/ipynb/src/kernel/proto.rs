@@ -99,6 +99,13 @@ fn same_bytes(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |diff, (x, y)| diff | (x ^ y)) == 0
 }
 
+/// 解析 JSON，不是 UTF-8 的字节换成替代字符。
+fn parse(bytes: &[u8]) -> Option<Value> {
+    serde_json::from_slice(bytes)
+        .or_else(|_| serde_json::from_str(&String::from_utf8_lossy(bytes)))
+        .ok()
+}
+
 /// 读取一条消息的帧。签名错误或部分格式不正确的消息会被丢弃。
 pub fn unpack(key: &[u8], frames: &[Vec<u8>]) -> Option<Msg> {
     let at = frames.iter().position(|f| f == DELIMITER)?;
@@ -113,10 +120,10 @@ pub fn unpack(key: &[u8], frames: &[Vec<u8>]) -> Option<Msg> {
             return None;
         }
     }
-    let header: Value = serde_json::from_slice(&rest[1]).ok()?;
-    let parent: Value = serde_json::from_slice(&rest[2]).ok()?;
-    let metadata: Value = serde_json::from_slice(&rest[3]).ok()?;
-    let content: Value = serde_json::from_slice(&rest[4]).ok()?;
+    let header = parse(&rest[1])?;
+    let parent = parse(&rest[2])?;
+    let metadata = parse(&rest[3])?;
+    let content = parse(&rest[4])?;
     Some(Msg {
         msg_type: header["msg_type"].as_str().unwrap_or_default().to_owned(),
         parent_id: parent["msg_id"].as_str().map(str::to_owned),

@@ -437,10 +437,17 @@ enum Stop {
 }
 
 impl Supervisor {
+    /// 报告内核可用，除非接下来还要重启。
+    fn ready(&mut self) {
+        if !(self.pending.iter()).any(|c| matches!(c, Internal::Restart)) {
+            (self.emit)(Event::Ready);
+        }
+    }
+
     fn run(mut self) {
         let mut healthy = match self.start() {
             Ok(()) => {
-                (self.emit)(Event::Ready);
+                self.ready();
                 true
             }
             Err(Stop::Failed(reason)) => {
@@ -482,7 +489,7 @@ impl Supervisor {
                     match self.restart() {
                         Ok(()) => {
                             healthy = true;
-                            (self.emit)(Event::Ready);
+                            self.ready();
                         }
                         Err(Stop::Failed(reason)) => {
                             healthy = false;
