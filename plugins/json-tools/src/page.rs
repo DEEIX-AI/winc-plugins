@@ -43,10 +43,14 @@ const MAX_GROUPS: usize = 50;
 const MAX_PLACES: usize = 20;
 /// Bytes of a file sent in one message.
 const CHUNK: usize = 512 << 10;
-/// The most columns side by side, and the characters on a line with one, two and three of them.
+/// Columns side by side, and the characters on a line of one.
 const COLUMNS: usize = 3;
-const NARROW: [usize; COLUMNS] = [72, 36, 22];
-const COLUMN_HEIGHT: usize = 420;
+const NARROW: usize = 40;
+const COLUMN_HEIGHT: usize = 360;
+/// The height of the details, above which they scroll.
+const INFO_HEIGHT: usize = 300;
+/// Characters of the members shown beside a closed container.
+const MAX_PEEK: usize = 60;
 const FORMATS: [&str; 4] = ["JSON", "YAML", "TOML", "CSV"];
 /// Members whose value tells the items of a list apart.
 const TITLES: [&str; 6] = ["name", "title", "label", "id", "key", "type"];
@@ -169,6 +173,7 @@ impl Handler for Plugin {
                     shown: STEP,
                     selected: None,
                     second: false,
+                    section: None,
                     columns: false,
                     group: None,
                     rows: Vec::new(),
@@ -264,8 +269,10 @@ struct View {
     shown: usize,
     /// `None` while the details describe all search results.
     selected: Option<Path>,
-    /// Whether the second tab of the details is open.
+    /// Whether the second tab of the details of a single value is open.
     second: bool,
+    /// The open section of the details of a container.
+    section: Option<u64>,
     /// Whether columns replace the tree.
     columns: bool,
     /// The open group of values of the same field.
@@ -317,7 +324,8 @@ fn cell(node: &Node, max: usize) -> Vec<Value> {
     match &node.kind {
         Kind::Text(text) => {
             if let Some(color) = infer::color(text) {
-                spans.push(json!({"text":"■ ","fg":color}));
+                spans.push(json!({"text":"\u{a0}\u{a0}","bg":color}));
+                spans.push(json!({"text":" "}));
             }
             let quoted = Value::from(clip(text, max)).to_string();
             spans.push(json!({"text":quoted,"fg":"ansi:green"}));
@@ -335,11 +343,35 @@ fn cell(node: &Node, max: usize) -> Vec<Value> {
             });
             if let Some(title) = title {
                 let title = write::plain(title).replace(['\n', '\r'], " ");
-                spans.push(json!({"text":format!("  {}", clip(&title, max.saturating_sub(4).min(40))),"dim":true}));
+                let title = clip(&title, max.saturating_sub(4).min(40));
+                spans.push(json!({"text":format!("  {title}")}));
             }
         }
     }
     spans
+}
+
+/// The first members of the container `node` on one line.
+fn peek(node: &Node) -> String {
+    let mut text = String::new();
+    for (seg, child) in node.children() {
+        if !text.is_empty() {
+            text.push_str(", ");
+        }
+        if let Seg::Key(key) = &seg {
+            text.push_str(&format!("{key}: "));
+        }
+        match &child.kind {
+            Kind::Text(value) => text.push_str(&Value::from(clip(value, 24)).to_string()),
+            Kind::List(items) => text.push_str(&format!("[{}]", items.len())),
+            Kind::Map(members) => text.push_str(&format!("{{{}}}", members.len())),
+            _ => text.push_str(&write::plain(child)),
+        }
+        if text.chars().count() > MAX_PEEK {
+            break;
+        }
+    }
+    clip(&text, MAX_PEEK)
 }
 
 /// Whether the values at `path` can be compared across the items of a list.
@@ -435,15 +467,19 @@ impl View {
         let host = self.link.host.clone();
         self.link.render(json!([
             {"type":"box","direction":"row","gap":8,"children":[
-                {"type":"input","id":"find","placeholder":host.tr("find"),
-                 "tooltip":host.tr("find.tip"),"keys":["up","down","enter","escape"]},
+                {"type":"box","gap":2,"children":[
+                    {"type":"box","children":[]},
+                    {"type":"input","id":"find","placeholder":host.tr("find"),
+                     "tooltip":host.tr("find.tip"),"keys":["up","down","enter","escape"]},
+                ]},
                 {"type":"select","kind":"buttons","id":"mode","value":0,
                  "options":[host.tr("mode.tree"),host.tr("mode.columns")]},
                 button(&host, "collapse", "winc:layers"),
+                button(&host, "source", "winc:file-code"),
+                self.formats(false),
             ]},
             {"type":"box","id":"note","children":[]},
             {"type":"box","id":"tree","grow":true,"children":[]},
-            {"type":"separator"},
             {"type":"box","id":"info","children":[]},
         ]));
         let mut stale = false;
@@ -649,6 +685,7 @@ impl View {
             }
             ("winc/key", "find") => self.key(p["key"].as_str().unwrap_or_default()),
             ("winc/change", "view") => self.second = p["value"] == 1,
+            ("winc/change", "sections") => self.section = p["value"].as_u64(),
             ("winc/change", "mode") => {
                 self.columns = p["value"] == 1;
                 if !self.searching() {
@@ -658,7 +695,7 @@ impl View {
                 }
             }
             ("winc/change", "save") => {
-                self.link.sent.remove("info");
+                self.link.sent.remove("save");
                 if let Some(format) = p["value"].as_u64() {
                     self.save(format as usize);
                 }
@@ -783,6 +820,7 @@ impl View {
         self.rows.clear();
         let mut rows = Vec::new();
         let mut info = Vec::new();
+        let (mut placed, mut whole) = (false, false);
         if let Some(root) = self.data.root.take() {
             if self.searching() {
                 self.results(&root, &mut rows);
@@ -795,15 +833,32 @@ impl View {
                 rows.push(muted(host.tr("rows")));
             }
             info = self.info(&root);
+            let node = self.selected.as_ref().map(|path| root.at_path(path));
+            placed = matches!(node, Some(Some(node)) if node.at.0 > 0);
+            whole = match node {
+                Some(node) => node.is_some_and(Node::is_container),
+                None => self.hits.total > 0,
+            };
             self.data.root = Some(root);
         }
+        let mut source = button(&host, "source", "winc:file-code");
+        source["disabled"] = json!(!(placed && self.saved()));
+        self.link.update("source", source);
+        let mut collapse = button(&host, "collapse", "winc:layers");
+        collapse["disabled"] = json!(self.columns || self.searching());
+        self.link.update("collapse", collapse);
+        self.link.update("save", self.formats(whole));
         let group = |id: &str, gap: u64, children: Vec<Value>| json!({"type":"box","id":id,"gap":gap,"children":children});
         self.link.update("note", group("note", 8, note));
         let mut tree = group("tree", 0, rows);
         tree["grow"] = json!(true);
         self.link.update("tree", tree);
-        let mut details = group("info", 8, info);
-        details["maxHeight"] = json!(360);
+        let shown = !info.is_empty();
+        let mut details = group("info", 10, info);
+        if shown {
+            details["style"] = json!("card");
+            details["maxHeight"] = json!(INFO_HEIGHT);
+        }
         self.link.update("info", details);
     }
 
@@ -835,12 +890,19 @@ impl View {
         };
         let mut spans = vec![json!({"text":format!("{pad}{arrow}"),"dim":true})];
         match path.last() {
-            Some(Seg::Key(key)) => spans.push(json!({"text":clip(key, MAX_CELL),"bold":true})),
+            Some(Seg::Key(key)) => {
+                spans.push(json!({"text":clip(key, MAX_CELL),"bold":node.is_container()}));
+            }
             Some(Seg::Index(i)) => spans.push(json!({"text":i.to_string(),"dim":true})),
-            None => spans.push(json!({"text":"$","bold":true})),
+            None => spans.push(json!({"text":self.data.name,"bold":true})),
         }
         spans.push(json!({"text":"  "}));
-        spans.extend(cell(node, MAX_CELL));
+        if node.len() > 0 && shown.is_none() {
+            spans.extend(cell(node, 0).into_iter().take(1));
+            spans.push(json!({"text":format!("  {}", peek(node)),"dim":true}));
+        } else {
+            spans.extend(cell(node, MAX_CELL));
+        }
         self.row(Row::Value(path.clone()), spans, rows);
         let Some(shown) = shown else { return };
         for (seg, child) in node.children().take(shown) {
@@ -867,18 +929,21 @@ impl View {
             .filter(|(_, node)| node.len() > 0)
             .collect();
         let mut columns = Vec::new();
-        let line = NARROW[levels.len().clamp(1, COLUMNS) - 1];
         for (path, node) in levels.iter().skip(levels.len().saturating_sub(COLUMNS)) {
             let mut column = Vec::new();
             let shown = self.open.get(&show(path)).copied().unwrap_or(STEP);
             for (seg, child) in node.children().take(shown.min(MAX_ROWS / COLUMNS)) {
-                let (name, style) = match &seg {
-                    Seg::Key(key) => (clip(key, line - 8), "bold"),
-                    Seg::Index(i) => (i.to_string(), "dim"),
+                let (name, dim) = match &seg {
+                    Seg::Key(key) => (clip(key, NARROW - 8), false),
+                    Seg::Index(i) => (i.to_string(), true),
                 };
                 let used = name.chars().map(width).sum::<usize>() + 5;
-                let mut spans = vec![json!({"text":name,style:true}), json!({"text":"  "})];
-                spans.extend(cell(child, line.saturating_sub(used).max(4)));
+                let bold = !dim && child.is_container();
+                let mut spans = vec![
+                    json!({"text":name,"dim":dim,"bold":bold}),
+                    json!({"text":"  "}),
+                ];
+                spans.extend(cell(child, NARROW.saturating_sub(used).max(4)));
                 if child.len() > 0 {
                     spans.push(json!({"text":" ›","dim":true}));
                 }
@@ -890,9 +955,19 @@ impl View {
                 let spans = vec![json!({"text":text,"dim":true,"italic":true})];
                 self.row(Row::More(path.to_vec()), spans, &mut column);
             }
-            columns.push(json!({"type":"box","id":format!("c{}", path.len()),"gap":0,
-                "maxHeight":COLUMN_HEIGHT,"children":column}));
+            let title = match path.last() {
+                Some(Seg::Key(key)) => clip(key, NARROW),
+                Some(Seg::Index(i)) => format!("[{i}]"),
+                None => clip(&self.data.name, NARROW),
+            };
+            columns.push(json!({"type":"box","gap":6,"children":[
+                {"type":"text","mono":true,"spans":[{"text":format!("\u{a0}{title}"),"dim":true}]},
+                {"type":"separator"},
+                {"type":"box","id":format!("c{}", path.len()),"gap":0,
+                 "maxHeight":COLUMN_HEIGHT,"children":column},
+            ]}));
         }
+        columns.resize(COLUMNS, json!({"type":"box","children":[]}));
         rows.push(json!({"type":"box","direction":"row","gap":12,"children":columns}));
     }
 
@@ -946,7 +1021,6 @@ impl View {
             if let Some(list) = self.copied(root, &self.hits.paths, MAX_COPIED) {
                 nodes.push(code("value", &write::json(&list, true, MAX_VALUE), "json"));
             }
-            nodes.push(self.formats());
             return nodes;
         };
         let Some(node) = root.at_path(path) else {
@@ -965,47 +1039,43 @@ impl View {
             Some(hint) => format!("{kind} · {}", host.tr(name(hint))),
             None => kind,
         };
-        let mut head = vec![
-            json!({"type":"text","mono":true,"spans":crumbs(path)}),
-            muted(kind),
-        ];
-        if self.searching() {
-            head.push(button(host, "reveal", "winc:list"));
-        }
-        if node.at.0 > 0 && self.saved() {
-            head.push(button(host, "source", "winc:file-code"));
-        }
-        nodes.push(json!({"type":"box","direction":"row","gap":8,"children":head}));
+        let mut head = crumbs(path);
+        head.push(json!({"text":format!("\u{a0}\u{a0}\u{a0}{kind}"),"dim":true}));
+        let head = json!({"type":"text","mono":true,"spans":head});
+        nodes.push(match self.searching() {
+            true => json!({"type":"box","direction":"row","gap":8,
+                "children":[head, button(host, "reveal", "winc:list")]}),
+            false => head,
+        });
         if let Some(hint) = &hint {
             nodes.extend(describe(host, hint));
         }
-        let value = |second: bool| match (second, node.is_container()) {
-            (false, true) => code("value", &write::json(node, true, MAX_VALUE), "json"),
-            (false, false) => code("value", &write::plain(node), ""),
-            (true, true) => {
-                let schema = write::json(&write::schema(node), true, MAX_VALUE);
-                code("schema", &schema, "json")
-            }
-            (true, false) => self.related(root, path),
-        };
-        let second = match node.is_container() {
-            true => Some("schema"),
-            false => repeats(path).then_some("related"),
-        };
-        nodes.push(match second {
-            Some(title) => {
-                let empty = json!({"type":"box","children":[]});
-                let children = match self.second {
-                    true => [empty, value(true)],
-                    false => [value(false), empty],
-                };
-                json!({"type":"tabs","id":"view","titles":[host.tr("value"),host.tr(title)],
-                    "selected":usize::from(self.second),"children":children})
-            }
-            None => value(false),
-        });
         if node.is_container() {
-            nodes.push(self.formats());
+            let mut sections = [(); 2].map(|()| json!({"type":"box","children":[]}));
+            match self.section {
+                Some(0) => {
+                    sections[0] = code("value", &write::json(node, true, MAX_VALUE), "json");
+                }
+                Some(1) => {
+                    let schema = write::json(&write::schema(node), true, MAX_VALUE);
+                    sections[1] = code("schema", &schema, "json");
+                }
+                _ => {}
+            }
+            nodes.push(json!({"type":"tabs","kind":"accordion","id":"sections",
+                "titles":[host.tr("value"),host.tr("schema")],
+                "selected":self.section,"children":sections}));
+        } else if repeats(path) {
+            let empty = json!({"type":"box","children":[]});
+            let children = match self.second {
+                true => [empty, self.related(root, path)],
+                false => [code("value", &write::plain(node), ""), empty],
+            };
+            nodes.push(json!({"type":"tabs","id":"view",
+                "titles":[host.tr("value"),host.tr("related")],
+                "selected":usize::from(self.second),"children":children}));
+        } else {
+            nodes.push(code("value", &write::plain(node), ""));
         }
         nodes
     }
@@ -1015,13 +1085,16 @@ impl View {
         self.data.place["path"].is_string() || self.data.place["remote"].is_object()
     }
 
-    fn formats(&self) -> Value {
+    /// The menu that saves the selected container or the search results, or a disabled one.
+    fn formats(&self, enabled: bool) -> Value {
         let host = &self.link.host;
-        if !self.saved() {
-            return muted(host.tr("unsaved"));
-        }
-        json!({"type":"select","kind":"buttons","id":"save","label":host.tr("save"),
-            "tooltip":host.tr("save.tip"),"options":FORMATS,"value":null})
+        let tip = match self.saved() {
+            true => "save.tip",
+            false => "unsaved",
+        };
+        json!({"type":"select","compact":true,"id":"save","icon":"winc:export",
+            "tooltip":host.tr(tip),"disabled":!(enabled && self.saved()),
+            "options":FORMATS,"value":null})
     }
 
     /// The values at the selected path in every item, the most frequent first.
@@ -1238,7 +1311,10 @@ fn marked(text: &str, pattern: Option<&Regex>) -> Vec<Value> {
 
 /// The steps of `path`, each a link that selects it.
 fn crumbs(path: &[Seg]) -> Vec<Value> {
-    let mut spans = vec![json!({"text":"$","link":"p0"})];
+    let mut spans = vec![match path {
+        [] => json!({"text":"$","bold":true}),
+        _ => json!({"text":"$","link":"p0"}),
+    }];
     for (i, seg) in path.iter().enumerate() {
         spans.push(json!({"text":" › ","dim":true}));
         let text = match seg {

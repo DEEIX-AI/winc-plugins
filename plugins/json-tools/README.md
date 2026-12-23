@@ -14,16 +14,16 @@ Windows) on the computer running Winc. Nothing else needs to be installed. The p
 network requests.
 
 It asks for access to all files so that it also works on a file outside a project folder. It
-reads the document you preview and writes only the files made with **Save as**.
+reads the document you preview and writes only the files made with the save menu.
 
 ## Reading a document
 
-- **Tree** shows all values. Click a row to select it and to open or close it. The button beside
-  the view selector opens or closes everything.
+- **Tree** shows all values. Click a row to select it and to open or close it. **Collapse All**
+  beside the view selector closes everything again.
 - **Columns** shows one level per column, up to three at a time. The path below leads back to the
   levels before them.
-- The lower part describes the selected value, with its path, type and content. **Show in Source**
-  moves the editor to it.
+- The panel at the bottom describes the selected value, with its path, type and content. **Show in
+  Source** in the toolbar moves the editor to it.
 
 JSON may contain comments, trailing commas and the other additions of JSON5. In `.jsonl` and
 `.ndjson` files each line is a value. YAML aliases and merge keys are resolved, and several
@@ -44,8 +44,8 @@ one in the tree and Escape clears the search.
 
 ## Converting
 
-**Save as** writes the selected value or all search results as JSON, YAML, TOML or CSV into a new
-file beside the source and opens it. It never replaces a file. The page says why a value does not
+The save menu at the end of the toolbar writes the selected object or array or all search results
+as JSON, YAML, TOML or CSV into a new file beside the source and opens it. It never replaces a file. The page says why a value does not
 fit a format, such as `null` in TOML.
 
 Winc itself formats and minifies JSON with the commands **Pretty Print JSON** and
