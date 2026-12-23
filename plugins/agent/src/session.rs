@@ -355,6 +355,7 @@ pub fn dispose(ctx: &Ctx) {
         state.commands.clear();
         state.launch = None;
         state.prompting = false;
+        state.replaying = false;
         state.quiet = false;
         state.send_now = None;
         state.phase = Phase::Idle;
@@ -1069,13 +1070,14 @@ fn finish_turn(
     conn: &Connection,
     result: Result<Value, AcpError>,
 ) {
-    let next = {
+    let (next, waiting) = {
         let mut state = ctx.lock();
         if state.generation != generation || state.session.as_deref() != Some(session) {
             return;
         }
         state.prompting = false;
         state.quiet = false;
+        let waiting = state.take_waiting();
         let mut next = false;
         match result {
             Ok(reply) => {
@@ -1106,8 +1108,9 @@ fn finish_turn(
         if !next {
             state.send_now = None;
         }
-        next
+        (next, waiting)
     };
+    answer_cancelled(waiting);
     page::touch(ctx, &Dirty::ALL);
     review::refresh(ctx);
     if next {
@@ -1122,7 +1125,6 @@ fn cancel_turn(ctx: &Ctx) {
         if !state.prompting {
             return;
         }
-        state.cancel_unfinished_tools();
         (
             state.connection.clone(),
             state.session.clone(),
@@ -1372,7 +1374,7 @@ fn permission(ctx: &Ctx, params: &Value) -> Result<Value, AcpError> {
         let (at, created) = state.report_tool(report);
         state.tools[at].prompt = Some(Prompt { options, answer });
         state.last_activity = Instant::now();
-        if created || std::mem::take(&mut state.quiet) {
+        if std::mem::take(&mut state.quiet) || created {
             Dirty::Chat
         } else {
             Dirty::Tool(at)

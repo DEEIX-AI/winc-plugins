@@ -697,19 +697,14 @@ impl State {
     /// Takes the requests of the agent that wait for the user and marks them cancelled. Tool
     /// calls that have not finished are marked cancelled too.
     pub fn take_waiting(&mut self) -> Vec<Sender<Option<String>>> {
-        self.tools
-            .iter_mut()
-            .filter_map(|tool| tool.prompt.take())
-            .map(|prompt| prompt.answer)
-            .collect()
-    }
-
-    pub fn cancel_unfinished_tools(&mut self) {
+        let mut waiting = Vec::new();
         for tool in &mut self.tools {
+            waiting.extend(tool.prompt.take().map(|prompt| prompt.answer));
             if matches!(tool.status.as_str(), "pending" | "in_progress") {
                 "cancelled".clone_into(&mut tool.status);
             }
         }
+        waiting
     }
 }
 
