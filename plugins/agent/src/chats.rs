@@ -336,6 +336,8 @@ pub fn close(ctx: &Ctx) {
         chats.hand_over(id, next);
         ctx.with(chats.shown())
     };
+    // The last chat stays, so nothing asks whether to close it.
+    next.lock().confirm = None;
     draw(&next);
     discard(ctx);
     // The changes that only this chat knows can still be reviewed.
