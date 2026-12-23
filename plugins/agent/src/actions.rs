@@ -12,7 +12,7 @@ pub fn name_of(path: &str) -> String {
 }
 
 /// The path and the line that the address of a link names, as in `src/main.rs:12`,
-/// `src/main.rs:12:5` or `src/main.rs#L12`.
+/// `src/main.rs:12:5`, `src/main.rs:12-20` or `src/main.rs#L12`.
 fn link_target(url: &str) -> (&str, Option<u32>) {
     if let Some((path, lines)) = url.rsplit_once("#L") {
         let digits = lines.split(|c: char| !c.is_ascii_digit()).next();
@@ -20,7 +20,8 @@ fn link_target(url: &str) -> (&str, Option<u32>) {
     }
     let split = |text| -> Option<(&str, u32)> {
         let (path, number) = str::rsplit_once(text, ':')?;
-        Some((path, number.parse().ok()?))
+        let first = number.split('-').next()?;
+        Some((path, first.parse().ok()?))
     };
     match split(url) {
         Some((rest, last)) => match split(rest) {
@@ -31,13 +32,34 @@ fn link_target(url: &str) -> (&str, Option<u32>) {
     }
 }
 
+/// `text` with its percent escapes decoded, or as it is when they do not make a text.
+fn percent_decode(text: &str) -> String {
+    let hex = |byte: Option<&u8>| char::from(*byte?).to_digit(16);
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        match (hex(bytes.get(at + 1)), hex(bytes.get(at + 2))) {
+            (Some(high), Some(low)) if bytes[at] == b'%' => {
+                out.push((high * 16 + low) as u8);
+                at += 3;
+            }
+            _ => {
+                out.push(bytes[at]);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+}
+
 /// Opens the file of the folder that a link in a message names.
 pub fn open_link(ctx: &Ctx, url: &str) {
     let Some(place) = ctx.lock().workspace.clone() else {
         return;
     };
     let (path, line) = link_target(url);
-    if let Some(file) = place.resolve(&place.join(path)) {
+    if let Some(file) = place.resolve(&place.join(&percent_decode(path))) {
         winc::open_file(&ctx.host, &place, &file, line.filter(|line| *line > 0));
     }
 }
