@@ -104,7 +104,7 @@ const TOOL_WIDTH: usize = 44;
 const FILE_WIDTH: usize = 34;
 /// Display width of the title of a chat on its tab, and when there are more than two.
 const TAB_WIDTH: usize = 16;
-const SHORT_TAB_WIDTH: usize = 10;
+const SHORT_TAB_WIDTH: usize = 9;
 /// Characters of a command line in the row of a tool call.
 const COMMAND_WIDTH: usize = 42;
 /// How long changes are collected before the page is updated.
@@ -385,7 +385,7 @@ fn file_row(children: Vec<Value>) -> Value {
     json!({"type": "box", "direction": "row", "gap": 4, "children": children})
 }
 
-/// A text node moved down to the middle of the buttons beside it.
+/// A text or box moved down to the middle of the buttons beside it.
 fn lowered(text: Value) -> Value {
     json!({"type": "box", "gap": 0, "children": [icons::spacer(1, 4), text]})
 }

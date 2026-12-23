@@ -68,7 +68,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
             ]}),
         );
     }
-    json!({"type": "box", "id": HEAD, "gap": 8, "children": rows})
+    json!({"type": "box", "id": HEAD, "gap": 4, "children": rows})
 }
 
 /// The titles of the chats and the index of the one that is shown. A full dot marks another chat

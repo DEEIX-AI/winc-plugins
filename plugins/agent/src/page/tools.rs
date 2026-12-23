@@ -221,7 +221,7 @@ fn permission_card(
 ) -> Value {
     let title = tool.title.trim();
     let named = tool.kind == "switch_mode" && !title.is_empty();
-    let mut heading = bold(if named {
+    let heading = bold(if named {
         cut(title, MAX_TEXT)
     } else {
         let name = match tool.owner {
@@ -234,7 +234,6 @@ fn permission_card(
         let action = action_text(ctx, tool);
         ctx.format(PERM_TITLE, &[("agent", &name), ("action", &action)])
     });
-    heading["tone"] = json!("warning");
     let mut children = vec![heading];
     let only_names_file = tool.kind == "edit"
         && title.split_whitespace().count() <= 2
@@ -275,9 +274,9 @@ fn permission_card(
         "id": format!("tool{at}"),
         "gap": 0,
         "children": [
-            icons::spacer(1, 8),
-            {"type": "box", "style": "card", "gap": 10, "children": children},
-            icons::spacer(1, 8),
+            icons::spacer(1, 4),
+            {"type": "box", "style": "card", "gap": 6, "children": children},
+            icons::spacer(1, 4),
         ],
     })
 }

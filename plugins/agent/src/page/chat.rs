@@ -155,7 +155,7 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
                     }
                     at += 1;
                 }
-                json!({"type": "box", "style": "card", "children": inside})
+                json!({"type": "box", "selected": true, "gap": 6, "children": inside})
             }
             Item::Agent { text, .. } | Item::Thought { text, .. } if text.trim().is_empty() => {
                 continue;
@@ -210,7 +210,7 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
         "id": chat_id(state),
         "grow": true,
         "anchor": "end",
-        "gap": 10,
+        "gap": 8,
         "children": children,
     });
     if root && chat_empty(state) && !chat_compact(state) && !custom_setup_shown(state) {

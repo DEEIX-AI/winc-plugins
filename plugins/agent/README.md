@@ -126,8 +126,8 @@ chosen. Or right-click an image file in the file tree, or its tab, and choose **
 chat**. PNG, JPEG, GIF and WebP files up to 3 MB are accepted, up to 5 for one message. A file
 that is not an image of these types or is larger than 3 MB gets a short notice, and the other
 files are still attached. A small preview with a remove button shows above the input. **Send** sends
-the text and the images together, and an image alone is enough. Images in a queued message show on
-the queued card. The images you send show inside your message in the chat, below its text.
+the text and the images together, and an image alone is enough. Images in a queued message show
+below its text. The images you send show inside your message in the chat, below its text.
 Agents that do not accept images get no attach button, and the menu entry says so in a notice.
 
 ## Chat history
