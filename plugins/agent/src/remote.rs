@@ -20,7 +20,7 @@ use crate::text::*;
 
 /// The cache folder for agents on the host, relative to its home folder.
 const CACHE: &str = ".cache/winc-agent/agents";
-/// Ends the sections of the output of the check of an npm install.
+/// The line before the output of a script and between the sections of the check of an npm install.
 const MARK: &str = "@@WINC@@";
 /// The longest wait for the `ssh -G` that reads the settings of the user.
 const CONFIG_WAIT: Duration = Duration::from_secs(5);
@@ -32,9 +32,10 @@ const NO_NPM: i32 = 16;
 /// The exit code of `ssh` when it fails itself.
 const SSH_FAILED: i32 = 255;
 
-/// `word` as one word of a POSIX shell.
+/// `word` as one word of a POSIX shell or of fish, where a backslash escapes a single quote also
+/// inside single quotes.
 pub fn sq(word: &str) -> String {
-    format!("'{}'", word.replace('\'', r"'\''"))
+    format!("'{}'", word.replace('\'', r#"'"'"'"#))
 }
 
 /// The local folder where `ssh` terminals start.
@@ -195,9 +196,9 @@ fn valid_name(name: &str) -> bool {
 
 /// The launch of the agent `launch` in the folder `dir` of `target`. The variables are not
 /// part of the command line. The remote script reads their values from the first lines of the
-/// standard input.
+/// standard input. The empty line ends what the login profile may have printed without a line end.
 pub fn wrap(target: &str, dir: &str, launch: &Launch) -> Launch {
-    let mut script = format!("cd {} && ", sq(dir));
+    let mut script = format!("echo; cd {} && ", sq(dir));
     let mut input = String::new();
     let sent = launch
         .env
@@ -274,18 +275,21 @@ struct Ended {
     err: String,
 }
 
-/// Runs the script on `target` and waits for it.
+/// Runs the script on `target` and waits for it. What the login profile prints before the script
+/// starts is left out of the output.
 fn exec(target: &str, script: &str) -> Result<Ended, String> {
     let mut command = Command::new("ssh");
     hide_console(&mut command);
     let output = command
-        .args(ssh_args(target, false, script))
+        .args(ssh_args(target, false, &format!("echo '{MARK}'; {script}")))
         .stdin(Stdio::null())
         .output()
         .map_err(|error| error.to_string())?;
+    let out = String::from_utf8_lossy(&output.stdout);
+    let printed = out.split_once(&format!("{MARK}\n"));
     Ok(Ended {
         code: output.status.code().unwrap_or(-1),
-        out: String::from_utf8_lossy(&output.stdout).into_owned(),
+        out: printed.map_or(&*out, |(_, printed)| printed).to_owned(),
         err: String::from_utf8_lossy(&output.stderr).trim().to_owned(),
     })
 }
