@@ -340,6 +340,8 @@ pub fn open(ctx: &Ctx, entry: HistoryEntry) {
         let queue = std::mem::take(&mut state.queue);
         let waiting = state.reset_chat();
         state.queue = queue;
+        // After a cancelled start the next one opens the chat again.
+        state.resume = Some(entry.clone());
         state.history_open = false;
         state.replaying = matches!(way, Way::Load);
         state.replay_message = None;
@@ -422,6 +424,8 @@ fn opened(
                     return;
                 }
                 state.replaying = false;
+                state.resume = None;
+                state.take_waiting(None);
                 state.turn_tools = state.tools.len();
                 state.choices = choices;
                 let title = if entry.title.is_empty() {
@@ -455,6 +459,9 @@ fn opened(
                     text,
                     tone: "warning",
                 });
+                // The messages were written for the chat that did not open.
+                state.paused = state.next_id;
+                state.resume = None;
                 state.session = None;
             }
             if let Err(message) = crate::session::open_session(ctx, generation, conn) {

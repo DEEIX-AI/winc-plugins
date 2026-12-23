@@ -27,9 +27,8 @@ use crate::state::{Confirm, Ctx, Dirty, Item, Phase, Queued, State, Tool};
 use crate::text::*;
 use crate::winc;
 
-pub use self::chat::chat_empty;
-pub use self::chat::{animating, tick_node};
-use self::chat::{center_shown, chat_compact, chat_id, chat_node, text_node};
+pub use self::chat::{animating, tick_node, unused};
+use self::chat::{center_shown, chat_compact, chat_empty, chat_id, chat_node, text_node};
 pub use self::chat::{show_earlier, show_latest};
 pub use self::composer::composer_open;
 use self::composer::{actions_node, composer_node, input_look, input_node};

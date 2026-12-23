@@ -3,10 +3,15 @@
 use super::*;
 
 /// Whether the chat has no message, sent or queued. A notice alone leaves it empty.
-pub fn chat_empty(state: &State) -> bool {
+pub(super) fn chat_empty(state: &State) -> bool {
     // The notice of a session that goes on without its messages has the tone "info".
     let notice = |item: &Item| matches!(item, Item::Notice { tone, .. } if *tone != "info");
     state.items.iter().all(notice) && state.queue.is_empty()
+}
+
+/// Whether the chat is empty and no past one is about to open in it.
+pub fn unused(state: &State) -> bool {
+    chat_empty(state) && state.resume.is_none()
 }
 
 /// Whether something shows above the composer: a plan, a confirmation, changed files or the

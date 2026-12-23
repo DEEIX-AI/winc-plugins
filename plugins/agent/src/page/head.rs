@@ -40,7 +40,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
         ]}),
         disabled(
             icon_button("new", ctx.tr(UI_NEW), "winc:add", false),
-            chat_empty(state),
+            unused(state),
         ),
         disabled(
             icon_button(

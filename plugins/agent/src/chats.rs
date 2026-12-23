@@ -252,7 +252,7 @@ fn open(ctx: &Ctx, provider: Option<&str>, entry: Option<HistoryEntry>) {
 
 /// Whether the chat holds nothing yet, so that another agent or a past chat may take its place.
 fn free(ctx: &Ctx) -> bool {
-    page::chat_empty(&ctx.lock())
+    page::unused(&ctx.lock())
 }
 
 /// Opens a new chat beside this one. A chat that is still empty stays.
