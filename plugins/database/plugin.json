@@ -33,6 +33,21 @@
         "title": "%page.server%"
       }
     ],
+    "fileIcons": [
+      { "icon": "icons/database.svg", "extensions": ["db"] },
+      { "icon": "icons/sqlite.svg", "extensions": ["db3", "sqlite", "sqlite3", "s3db", "sl3"] },
+      {
+        "icon": "icons/journal.svg",
+        "extensions": [
+          "db-wal", "db-shm", "db-journal",
+          "db3-wal", "db3-shm", "db3-journal",
+          "sqlite-wal", "sqlite-shm", "sqlite-journal",
+          "sqlite3-wal", "sqlite3-shm", "sqlite3-journal",
+          "s3db-wal", "s3db-shm", "s3db-journal",
+          "sl3-wal", "sl3-shm", "sl3-journal"
+        ]
+      }
+    ],
     "buttons": [
       {
         "command": "page:winc.database.server",
