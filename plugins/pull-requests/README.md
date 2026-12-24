@@ -98,9 +98,9 @@ button to see new results.
 
 - The viewed marks are stored on GitHub. GitLab has no interface for them, so there they last until
   the page is closed.
-- The page reads up to 1,000 files, 1,000 checks and the last 100 comments, reviews and threads of
+- The page reads up to 700 files, 1,000 checks and the last 100 comments, reviews and threads of
   a pull request, and says so when there are more. For GitLab it reads up to 1,000 discussions. Of
   an issue it reads the last 100 comments. Comments that are hidden on GitHub are left out.
-- A diff shows up to 3,000 lines and 60,000 characters. **Open Diff** works for files whose two
+- A diff shows up to 2,000 lines and 60,000 characters. **Open Diff** works for files whose two
   sides are up to about 1 MB together.
 - Images in comments are not loaded. The page shows links to them.
