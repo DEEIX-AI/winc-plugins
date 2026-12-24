@@ -611,6 +611,8 @@ impl View {
         });
         let pull = pull.map_err(|_| failed())??;
         let (mut files, more) = files?;
+        // The files of a folder stand together, those of the root first.
+        files.sort_by(|a, b| a.path.rsplit_once('/').cmp(&b.path.rsplit_once('/')));
         for file in &mut files {
             file.viewed |= self.viewed.contains(&(number, file.path.clone()));
         }
@@ -1845,18 +1847,17 @@ impl View {
             most.to_string().len()
         };
         let (added, removed) = (digits(|file| file.added), digits(|file| file.removed));
-        let mut last = None;
+        let mut last = "";
         for (i, file) in open.files.iter().enumerate() {
             let shown = open.file == Some(i);
             let (folder, name) = match file.path.rfind('/') {
                 Some(at) => file.path.split_at(at + 1),
                 None => ("", file.path.as_str()),
             };
-            if last != Some(folder) && !(folder.is_empty() && last.is_none()) {
-                let text = if folder.is_empty() { "/" } else { folder };
-                rows.push(json!({"type":"text","mono":true,"muted":true,"text":text}));
+            if last != folder {
+                rows.push(json!({"type":"text","mono":true,"muted":true,"text":folder}));
             }
-            last = Some(folder);
+            last = folder;
             let color = match file.status {
                 'A' => "ansi:green",
                 'D' => "ansi:red",
