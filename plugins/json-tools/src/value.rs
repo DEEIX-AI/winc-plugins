@@ -127,11 +127,16 @@ pub fn show(path: &[Seg]) -> String {
     out
 }
 
-/// `key` with its line breaks and tabs as escapes.
+/// `key` with its control characters as escapes.
 pub fn one_line(key: &str) -> String {
-    key.replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\t', "\\t")
+    let escape = |c: char| match c {
+        '\n' => "\\n".to_owned(),
+        '\r' => "\\r".to_owned(),
+        '\t' => "\\t".to_owned(),
+        c if c < ' ' => format!("\\u{:04x}", c as u32),
+        c => c.to_string(),
+    };
+    key.chars().map(escape).collect()
 }
 
 fn is_name(key: &str) -> bool {
