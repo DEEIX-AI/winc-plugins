@@ -216,10 +216,14 @@ enum Shown {
 }
 
 impl Shown {
-    fn comment(&mut self) -> &mut String {
+    /// Exchanges the unsent texts of the comment field and of the field for a line or a reply.
+    fn swap(&mut self, [comment, draft]: &mut [String; 2]) {
         match self {
-            Self::Pull(open) => &mut open.comment,
-            Self::Issue(topic) => &mut topic.comment,
+            Self::Pull(open) => {
+                std::mem::swap(&mut open.comment, comment);
+                std::mem::swap(&mut open.draft, draft);
+            }
+            Self::Issue(topic) => std::mem::swap(&mut topic.comment, comment),
         }
     }
 
@@ -255,8 +259,8 @@ struct View {
     trail: Vec<Shown>,
     /// The viewed marks of merge requests, which GitLab does not store.
     viewed: HashSet<(u64, String)>,
-    /// The unsent comments of the pages that were left, by repository, kind and number.
-    kept: HashMap<(usize, bool, u64), String>,
+    /// The unsent texts of the pages that were left, by repository, kind and number.
+    kept: HashMap<(usize, bool, u64), [String; 2]>,
     /// Counts the texts that were sent from the comment field and from the field for a line or a
     /// reply. A field is empty under a new number.
     sent: [u64; 2],
@@ -624,12 +628,13 @@ impl View {
     fn leave(&mut self) -> Option<Shown> {
         let pull = self.open.take().map(|open| Shown::Pull(Box::new(open)));
         let mut shown = pull.or_else(|| Some(Shown::Issue(Box::new(self.topic.take()?))))?;
-        let comment = std::mem::take(shown.comment());
-        self.kept.insert(self.place(&shown), comment);
+        let mut texts = Default::default();
+        shown.swap(&mut texts);
+        self.kept.insert(self.place(&shown), texts);
         Some(shown)
     }
 
-    /// Where the comment of `shown` is kept.
+    /// Where the texts of `shown` are kept.
     fn place(&self, shown: &Shown) -> (usize, bool, u64) {
         let pull = matches!(shown, Shown::Pull(_));
         (self.repo, pull, shown.summary().number)
@@ -643,7 +648,7 @@ impl View {
         self.leave();
         self.path = None;
         let place = self.place(&shown);
-        *shown.comment() = self.kept.remove(&place).unwrap_or_default();
+        shown.swap(&mut self.kept.remove(&place).unwrap_or_default());
         match shown {
             Shown::Pull(open) => self.open = Some(*open),
             Shown::Issue(topic) => self.topic = Some(*topic),
