@@ -985,6 +985,9 @@ impl View {
         if let Some(i) = index(id, "f") {
             open.file = (open.file != Some(i)).then_some(i);
             open.target = None;
+            self.show();
+            self.link.go("winc/reveal", id);
+            return Ok(());
         }
         let target = index(id, "l")
             .map(Target::Line)
@@ -1063,13 +1066,13 @@ impl View {
         let Some(i) = open.file else { return Ok(()) };
         let count = open.files.len();
         let following = (i + 1..count).chain(0..i).find(|i| !open.files[*i].viewed);
+        open.files[i].viewed = true;
         open.target = None;
         open.file = following;
-        let marked = self.mark(i, true);
         self.show();
         let shown = following.unwrap_or(i);
         self.link.go("winc/reveal", &format!("v{shown}"));
-        marked
+        self.mark(i, true)
     }
 
     /// Sends the text of the conversation field, as a review with `verdict`.
