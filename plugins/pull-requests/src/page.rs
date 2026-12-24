@@ -737,6 +737,7 @@ impl View {
                 false => self.follow(goal),
             };
         }
+        let listed = self.open.is_none() && self.topic.is_none();
         // Cmd+Enter or Ctrl+Enter in a field is a click on its button.
         let (method, id) = match (method, id) {
             ("winc/submit", id) if id.starts_with("comment") => ("winc/click", "comment"),
@@ -744,6 +745,8 @@ impl View {
             other => other,
         };
         match (method, id) {
+            // The controls of the list are out of date once a page has opened.
+            ("winc/change", "kind" | "filter" | "repo") if !listed => Ok(()),
             ("winc/submit", "address") | ("winc/click", "connect") => {
                 let Some(repo) = Repo::parse(&self.address) else {
                     return Err(self.link.host.tr("badaddress").to_owned());
@@ -844,7 +847,7 @@ impl View {
                 (_, Some(topic)) => self.open_apart(Goal::Issue(topic.issue.summary.number)),
                 _ => Ok(()),
             },
-            ("winc/click", id) if self.open.is_none() && self.topic.is_none() => {
+            ("winc/click", id) if listed => {
                 let Some(number) = index(id, "n") else {
                     return Ok(());
                 };
