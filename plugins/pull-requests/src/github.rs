@@ -246,11 +246,14 @@ fn comment(v: &Value, at: &str) -> Comment {
 }
 
 impl Client {
-    pub fn new(host: &Host, repo: Repo) -> Self {
-        Self {
-            host: host.clone(),
-            repo,
-        }
+    pub fn new(host: &Host, repo: Repo) -> Result<Self, String> {
+        let host = host.clone();
+        let mut client = Self { host, repo };
+        // A renamed repository takes changes only under its new name.
+        let path = format!("repos/{}", client.repo.path);
+        let name = client.api(&["--jq=.full_name"], &path, None)?;
+        client.repo.path = name.check(&client.host)?.trim().to_owned();
+        Ok(client)
     }
 
     /// Asks for `path`, or sends the body of `change` to it with the method it names.
@@ -304,7 +307,7 @@ impl Client {
         let mut reply: Value = serde_json::from_str(&output.stdout).unwrap_or_default();
         let answered = |v: &Value| {
             v.as_object()
-                .is_some_and(|data| data.values().all(|v| !v.is_null()))
+                .is_some_and(|data| data.values().any(|v| !v.is_null()))
         };
         match answered(&reply["data"]) {
             true => Ok(reply["data"].take()),
@@ -359,21 +362,11 @@ impl Client {
         read: fn(&Value) -> Summary,
     ) -> Result<List, String> {
         let query = format!(
-            "query($owner:String!,$name:String!,$q:String!,$after:String){{
-              repository(owner:$owner,name:$name){{nameWithOwner}}
-              search(type:ISSUE,query:$q,first:30,after:$after){{
+            "query($q:String!,$after:String){{search(type:ISSUE,query:$q,first:30,after:$after){{
                 pageInfo{{hasNextPage endCursor}} nodes{{... on {kind}}}}}}}"
         );
         let scope = format!("repo:{} sort:updated-desc {filter}", self.repo.path);
-        let mut variables = self.about(0);
-        variables["q"] = scope.into();
-        variables["after"] = after.into();
-        let found = self.graphql(&query, variables)?;
-        let path = text(&found["repository"]["nameWithOwner"]);
-        if !path.eq_ignore_ascii_case(&self.repo.path) {
-            let host = self.repo.host.clone();
-            return Self::new(&self.host, Repo { host, path }).search(filter, kind, after, read);
-        }
+        let found = self.graphql(&query, json!({"q":scope,"after":after}))?;
         let found = &found["search"];
         let more = found["pageInfo"]["hasNextPage"] == true;
         Ok(List {

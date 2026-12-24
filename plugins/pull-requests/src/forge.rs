@@ -414,7 +414,7 @@ impl Client {
                 )
                 .is_ok_and(|output| output.ok);
         Ok(match github {
-            true => Self::GitHub(github::Client::new(host, repo)),
+            true => Self::GitHub(github::Client::new(host, repo)?),
             false => Self::GitLab(gitlab::Client::new(host, repo)?),
         })
     }
