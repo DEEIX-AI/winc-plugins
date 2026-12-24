@@ -6,5 +6,7 @@
 - Scroll page and source together and jump between them.
 - Select, search and copy text and open links.
 - Show errors and warnings in the source.
+- Show a chapter within the document that includes it.
+- Update when a file the document uses changes on disk.
 - Use local project files, packages and system fonts.
 - English and Simplified Chinese interface text.

@@ -15,7 +15,8 @@ use typst_layout::{Page, PagedDocument};
 
 pub type Cursor = (usize, usize);
 pub struct Location {
-    pub root: bool,
+    /// Whether the file is the document in the editor.
+    pub document: bool,
     pub path: Option<PathBuf>,
     pub at: Cursor,
 }
@@ -55,13 +56,13 @@ fn cursor(source: &Source, byte: usize) -> Option<Cursor> {
 }
 
 fn location(world: &Project, file: FileId, byte: usize) -> Option<Location> {
-    let root = file == world.main();
+    let document = file == world.document().id();
     let path = world.path(file);
-    if !root && path.is_none() {
+    if !document && path.is_none() {
         return None;
     }
     let at = cursor(&world.source(file).ok()?, byte)?;
-    Some(Location { root, path, at })
+    Some(Location { document, path, at })
 }
 
 // An error inside a package is shown at the call that led to it.
@@ -158,8 +159,8 @@ impl Snapshot {
     }
 
     pub fn reveal(&self, at: Cursor) -> Option<Place> {
-        let source = self.world.source(self.world.main()).ok()?;
-        self.map().jump(at, offset(source.text(), at)?)
+        let text = self.world.document().text();
+        self.map().jump(at, offset(text, at)?)
     }
 
     pub fn place(&self, line: usize, anchors: usize) -> Option<(Place, &[Anchor])> {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::world::{Version, version};
 use std::collections::VecDeque;
 use std::io::{BufReader, Read};
 use std::process::{Child, Command, Stdio};
@@ -91,6 +92,18 @@ struct Active {
     cancelled: bool,
 }
 
+/// The time between two looks at the files of the previews.
+const CHECK: Duration = Duration::from_millis(500);
+
+/// A file other than the document that a preview shows.
+struct Used {
+    /// Its `path` and `remote`.
+    file: Value,
+    /// Its state on this machine when it was read, and at the last look.
+    read: Option<Version>,
+    seen: Option<Version>,
+}
+
 struct Server {
     host: Host,
     config: Config,
@@ -108,6 +121,9 @@ struct Server {
     folders: Vec<Value>,
     /// Files with warnings, for every view.
     warned: HashMap<u64, Vec<Value>>,
+    /// Files the last layout of every view asked for.
+    used: HashMap<u64, Vec<Used>>,
+    checked: Instant,
 }
 
 impl Server {
@@ -127,6 +143,8 @@ impl Server {
             warned_fonts: false,
             folders: vec![Value::Null],
             warned: HashMap::new(),
+            used: HashMap::new(),
+            checked: Instant::now(),
         }
     }
 
@@ -200,6 +218,7 @@ impl Server {
         }
         if snapshot.is_none() {
             self.mounts.remove(&view);
+            self.used.remove(&view);
             self.report(view, None, vec![]);
         }
     }
@@ -252,6 +271,10 @@ impl Server {
                 } else if name == "winc/documentOpened" || self.docs.0.contains_key(&id) {
                     self.docs.update(p, name == "winc/documentOpened")?;
                 }
+            }
+            // Files on other hosts are not looked at, so only a save in Winc tells.
+            "winc/documentSaved" if !p["remote"].is_null() => {
+                self.refresh(|files| files.iter().any(|f| f.file["remote"] == p["remote"]));
             }
             "winc/releaseView" => {
                 let release = ReleaseView::parse(&p)?;
@@ -379,6 +402,50 @@ impl Server {
         Ok(())
     }
 
+    /// Asks Winc for a new layout of the views whose files `changed`.
+    fn refresh(&mut self, changed: impl Fn(&[Used]) -> bool) {
+        let jobs = || self.queue.iter().chain(self.active.iter().map(|a| &a.job));
+        let views: Vec<_> = self
+            .used
+            .iter()
+            .filter(|(view, files)| {
+                // A layout that has not ended yet reports the files again.
+                changed(files) && !jobs().any(|j| j.name == LAYOUT && j.key.0 == **view)
+            })
+            .map(|(view, _)| *view)
+            .collect();
+        for view in views {
+            if let Some(tab) = self.mounts.get(&view).copied() {
+                self.release(view, None);
+                // Winc keeps the layout of a node until the node is replaced.
+                self.host
+                    .notify("winc/render", json!({"page":PAGE,"tab":tab,"nodes":[]}));
+                self.config.render(&self.host, tab);
+            }
+        }
+    }
+
+    /// Looks for changes to the files on this machine and returns when to look again.
+    fn check(&mut self) -> Option<Duration> {
+        let files = self.used.values_mut().flatten();
+        let mut files = files.filter(|f| f.file["path"].is_string()).peekable();
+        files.peek()?;
+        if self.checked.elapsed() >= CHECK {
+            let mut changed = false;
+            for file in files {
+                let now = file.file["path"].as_str().map(Path::new).and_then(version);
+                // A file that is still being written differs at the next look.
+                changed |= now != file.read && now == file.seen;
+                file.seen = now;
+            }
+            if changed {
+                self.refresh(|files| files.iter().any(|f| f.seen != f.read));
+            }
+            self.checked = Instant::now();
+        }
+        Some(CHECK.saturating_sub(self.checked.elapsed()))
+    }
+
     fn schedule(&mut self, tx: &SyncSender<Event>) -> Option<Duration> {
         if let Some(a) = &self.active {
             if a.deadline > Instant::now() {
@@ -464,6 +531,17 @@ impl Server {
         }
         let mut a = self.active.take().unwrap();
         let layout = a.job.name == LAYOUT;
+        if let Some(files) = msg.as_ref().and_then(|m| m["files"].as_array()) {
+            let files = files.iter().map(|file| {
+                let read = serde_json::from_value(file["version"].clone()).unwrap_or_default();
+                Used {
+                    file: json!({"path":file["path"],"remote":file["remote"]}),
+                    read,
+                    seen: read,
+                }
+            });
+            self.used.insert(key.0, files.collect());
+        }
         let doc = a.job.params["input"]["document"].as_u64();
         let cost = a.started.elapsed();
         if layout && let Some(buffer) = doc.and_then(|id| self.docs.0.get_mut(&id)) {
@@ -655,7 +733,8 @@ pub fn serve() {
     host.spawn_stdin_reader(move |m| input.send(Event::Host(m)).is_ok());
     let mut server = Server::new(host);
     loop {
-        let event = match server.schedule(&tx) {
+        let waits = [server.schedule(&tx), server.check()];
+        let event = match waits.into_iter().flatten().min() {
             Some(wait) => match rx.recv_timeout(wait) {
                 Ok(m) => m,
                 Err(_) => continue,

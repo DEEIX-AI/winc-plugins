@@ -1,5 +1,5 @@
 use super::*;
-use crate::{engine, layer::Layer, memory, raster::Strip, world};
+use crate::{engine, layer::Layer, memory, parts, raster::Strip, world};
 use std::io::BufReader;
 use std::process::{Child, Command, Stdio};
 
@@ -51,7 +51,8 @@ pub fn measure() -> Test<()> {
     let bytes = world::local(&path).map_err(|_| tr("source"))?;
     let text = String::from_utf8(bytes).map_err(|_| tr("encoding"))?;
     let start = Instant::now();
-    let project = world::Project::new(Some(&path), None, text.clone(), |file| {
+    let main = parts::main_of(&path, &text, None, true);
+    let project = world::Project::new(Some(&path), main.as_deref(), None, text.clone(), |file| {
         let real = file
             .canonicalize()
             .map_err(|e| typst::diag::FileError::from_io(e, file))?;
@@ -121,7 +122,8 @@ pub fn measure() -> Test<()> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
-    let status = round_trip(&mut child, &path, &text, [w, h], scale, &layer.text);
+    let main = main.as_deref().unwrap_or(&path);
+    let status = round_trip(&mut child, [&path, main], &text, [w, h], scale, &layer.text);
     if status.is_err() {
         let _ = child.kill();
     }
@@ -150,7 +152,7 @@ pub fn measure() -> Test<()> {
 
 fn round_trip(
     child: &mut Child,
-    path: &Path,
+    [path, main]: [&Path; 2],
     text: &str,
     size: [u32; 2],
     scale: f64,
@@ -178,7 +180,7 @@ fn round_trip(
             if reply["method"] == "winc/readFile" {
                 let file = Path::new(reply["params"]["path"].as_str().ok_or(tr("invalid"))?)
                     .canonicalize()?;
-                check(file.starts_with(path.parent().ok_or(tr("invalid"))?))?;
+                check(file.starts_with(main.parent().ok_or(tr("invalid"))?))?;
                 let data = world::local(&file)?;
                 wire::write(
                     &mut input,

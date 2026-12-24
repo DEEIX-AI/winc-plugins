@@ -5,6 +5,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
+use std::time::UNIX_EPOCH;
 use typst::diag::{FileError, FileResult, PackageError};
 use typst::foundations::{Bytes, Datetime, Duration};
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
@@ -17,6 +18,8 @@ use typst_kit::packages::FsPackages;
 pub const FILE_LIMIT: usize = 16 << 20;
 const PROJECT_LIMIT: usize = 128 << 20;
 pub type ReadFile = fn(&Path) -> FileResult<Bytes>;
+/// The time of the last change in nanoseconds and the size of a file.
+pub type Version = (u64, u64);
 
 // The latest text of every source. Editing it in place keeps the spans of unchanged nodes, so
 // a compile reuses the results of the one before.
@@ -34,7 +37,9 @@ fn source(id: FileId, text: &str) -> Source {
 }
 
 pub struct Project {
-    main: Source,
+    main: FileId,
+    /// The document in the editor, which is the main file or a part of it.
+    document: Source,
     folders: Option<Folders>,
     read: ReadFile,
     files: Mutex<HashMap<FileId, Loaded>>,
@@ -54,33 +59,50 @@ struct Loaded {
 }
 
 impl Project {
+    /// The main file is the document at `path` unless another one is given.
     pub fn new(
         path: Option<&Path>,
+        main: Option<&Path>,
         root: Option<&Path>,
         text: String,
         read: ReadFile,
     ) -> FileResult<Self> {
         let denied = |_| FileError::AccessDenied;
-        let (name, folders) = match path.and_then(|path| Some((path, path.parent()?))) {
-            Some((path, main)) => {
-                let root = root.filter(|root| path.starts_with(root)).unwrap_or(main);
+        let id = |name| RootedPath::new(VirtualRoot::Project, name).intern();
+        let main = main.or(path);
+        let (document, main, folders) = match path.zip(main.and_then(|m| Some((m, m.parent()?)))) {
+            Some((path, (main, folder))) => {
+                // Without an open folder the root is the closest one with both files.
+                let root = root
+                    .into_iter()
+                    .chain(folder.ancestors())
+                    .find(|root| path.starts_with(root) && main.starts_with(root))
+                    .ok_or(FileError::AccessDenied)?;
                 let folders = Folders {
                     root: root.to_owned(),
-                    main: main.to_owned(),
+                    main: folder.to_owned(),
                 };
-                let name = VirtualPath::virtualize(root, path);
-                (name.map_err(|_| FileError::AccessDenied)?, Some(folders))
+                let name =
+                    |path| VirtualPath::virtualize(root, path).map_err(|_| FileError::AccessDenied);
+                (id(name(path)?), id(name(main)?), Some(folders))
             }
-            None => (VirtualPath::new("untitled.typ").map_err(denied)?, None),
+            None => {
+                let untitled = id(VirtualPath::new("untitled.typ").map_err(denied)?);
+                (untitled, untitled, None)
+            }
         };
-        let id = RootedPath::new(VirtualRoot::Project, name).intern();
         Ok(Self {
-            main: source(id, &text),
+            main,
+            document: source(document, &text),
             folders,
             read,
             files: Mutex::default(),
             time: Time::system(),
         })
+    }
+
+    pub fn document(&self) -> &Source {
+        &self.document
     }
 
     pub fn path(&self, id: FileId) -> Option<PathBuf> {
@@ -147,6 +169,12 @@ impl Project {
     }
 }
 
+pub fn version(path: &Path) -> Option<Version> {
+    let meta = path.metadata().ok()?;
+    let time = meta.modified().ok()?.duration_since(UNIX_EPOCH);
+    Some((time.map_or(0, |time| time.as_nanos() as u64), meta.len()))
+}
+
 pub fn local(path: &Path) -> FileResult<Vec<u8>> {
     let io = |err| FileError::from_io(err, path);
     let large = || FileError::Other(Some(tr("files").into()));
@@ -198,11 +226,11 @@ impl World for Project {
         &CATALOGUE.book
     }
     fn main(&self) -> FileId {
-        self.main.id()
+        self.main
     }
     fn source(&self, id: FileId) -> FileResult<Source> {
-        if id == self.main() {
-            return Ok(self.main.clone());
+        if id == self.document.id() {
+            return Ok(self.document.clone());
         }
         self.file(id, |file| {
             let bytes = file.bytes.clone()?;
@@ -215,8 +243,8 @@ impl World for Project {
         })
     }
     fn file(&self, id: FileId) -> FileResult<Bytes> {
-        if id == self.main() {
-            Ok(Bytes::new(self.main.text().as_bytes().to_vec()))
+        if id == self.document.id() {
+            Ok(Bytes::new(self.document.text().as_bytes().to_vec()))
         } else {
             self.file(id, |file| file.bytes.clone())
         }
