@@ -26,6 +26,8 @@ pub struct Client {
     user: String,
     /// The default branch.
     branch: String,
+    /// Whether the project requires, allows or forbids squashing.
+    squash: String,
     /// The access level of the user in the project.
     access: u64,
 }
@@ -59,7 +61,7 @@ fn check(v: &Value) -> Check {
 }
 
 /// Reads whether the merge request can be merged.
-fn merge(v: &Value) -> Merge {
+fn merge(v: &Value, squash: &str) -> Merge {
     let status = match v["detailed_merge_status"].as_str().unwrap_or_default() {
         _ if v["merge_when_pipeline_succeeds"] == true => "merge.scheduled",
         "mergeable" => "merge.ready",
@@ -73,10 +75,12 @@ fn merge(v: &Value) -> Merge {
         _ => "merge.blocked",
     };
     let can = v["user"]["can_merge"] == true && v["state"] == "opened";
-    let mut methods = vec![Method::Merge, Method::Squash];
-    if v["squash_on_merge"] == true {
-        methods.reverse();
-    }
+    let methods = match squash {
+        "always" => vec![Method::Squash],
+        "never" => vec![Method::Merge],
+        _ if v["squash_on_merge"] == true => vec![Method::Squash, Method::Merge],
+        _ => vec![Method::Merge, Method::Squash],
+    };
     Merge {
         status,
         ready: status == "merge.ready",
@@ -149,12 +153,14 @@ impl Client {
             repo,
             user: String::new(),
             branch: String::new(),
+            squash: String::new(),
             access: 0,
         };
         client.user = text(&client.get("user")?["username"]);
         let project = format!("projects/{}", encode(&client.repo.path));
         let project = client.get(&project)?;
         client.branch = text(&project["default_branch"]);
+        client.squash = text(&project["squash_option"]);
         let access = |key: &str| project["permissions"][key]["access_level"].as_u64();
         client.access = access("project_access")
             .max(access("group_access"))
@@ -377,7 +383,7 @@ impl Client {
         let open = matches!(summary.state, State::Open | State::Draft);
         let pipeline = &v["head_pipeline"];
         let (checks, more) = self.jobs(pipeline);
-        let merge = merge(&v);
+        let merge = merge(&v, &self.squash);
         let actions = [
             (open && writes && pipeline.is_null(), Action::Start),
             (
@@ -450,11 +456,18 @@ impl Client {
         };
         let draft = |draft: bool| self.mutate(pull, "mergeRequestSetDraft", json!({"draft":draft}));
         match action {
-            Action::Merge { method, later } => self.send(
-                "PUT",
-                &self.of(pull, "/merge"),
-                json!({"sha":pull.head,"squash":*method == Method::Squash,"auto_merge":later}),
-            ),
+            Action::Merge { method, later } => {
+                let squash = *method == Method::Squash;
+                // The merge itself can only turn squashing on.
+                if !squash {
+                    self.send("PUT", &self.of(pull, ""), json!({"squash":false}))?;
+                }
+                self.send(
+                    "PUT",
+                    &self.of(pull, "/merge"),
+                    json!({"sha":pull.head,"squash":squash,"auto_merge":later}),
+                )
+            }
             Action::Unschedule => self.post(pull, "cancel_merge_when_pipeline_succeeds", json!({})),
             Action::Close => state("close"),
             Action::Reopen => state("reopen"),
