@@ -10,7 +10,7 @@ use crate::cell::KINDS;
 use crate::env::Env;
 use crate::lang::{thousands, tr, trf};
 use crate::measure;
-use crate::native::{Limit, Native, NodeExt, Res, boxed, button, size, text};
+use crate::native::{Limit, Native, NodeExt, Res, align, boxed, button, size, text};
 use crate::nodes::{Node, Span, Text};
 use crate::outputs::{LOADER_MIMES, RenderContext, render_markdown_cell, render_output};
 use crate::page::{Page, Removed};
@@ -1417,6 +1417,7 @@ impl Page {
         }
         self.native.insert(key.to_owned(), native);
         let (top, end) = self.output_controls(key, hidden, start, end < count);
+        align(&mut nodes);
         let mut children: Vec<Value> = top.into_iter().chain(nodes).chain(end).collect();
         let mut need = measure::column(&children, self.column());
         if streaming && let Some(item) = &last_item {
