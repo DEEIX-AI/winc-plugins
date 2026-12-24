@@ -620,9 +620,9 @@ impl Protocol {
             bound(rows.len() as u64 <= limits.page_objects)?;
             let marks = rows.iter().map(Mark::from_value).collect::<Res<Vec<_>>>()?;
             bound(
-                marks.iter().all(|m| {
-                    crate::model::encode(&m.wire()).len() as u64 + 80 <= limits.layer_bytes
-                }),
+                marks
+                    .iter()
+                    .all(|m| m.wire().to_string().len() as u64 + 80 <= limits.layer_bytes),
             )?;
             let size = *layout.sizes.get(*index).ok_or(Failure::Invalid)?;
             for mark in &marks {
@@ -721,7 +721,7 @@ impl Protocol {
         let (mut objects, mut used) = (Vec::new(), 80usize);
         for item in &items[start..] {
             let object = item.wire();
-            used += crate::model::encode(&object).len() + 1;
+            used += object.to_string().len() + 1;
             if used as u64 > state.limits.layer_bytes {
                 bound(!objects.is_empty())?;
                 break;

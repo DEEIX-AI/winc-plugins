@@ -163,88 +163,6 @@ pub fn plus(a: &Value, b: &Value) -> Value {
     Number::from_f64(sum).map_or(Value::Null, Value::Number)
 }
 
-/// A float as the shortest text that reads back as the same value. Values from `1e-4` up to
-/// below `1e16` are positional with at least one fractional digit, others use an exponent with
-/// a sign and at least two digits.
-fn float(x: f64, out: &mut String) {
-    if x == 0.0 {
-        out.push_str(if x.is_sign_negative() { "-0.0" } else { "0.0" });
-        return;
-    }
-    let scientific = format!("{:e}", x.abs());
-    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    let digits: String = mantissa.chars().filter(|c| *c != '.').collect();
-    let count = digits.len() as i32;
-    if x < 0.0 {
-        out.push('-');
-    }
-    if (-4..16).contains(&exponent) {
-        if exponent < 0 {
-            out.push_str("0.");
-            out.extend(std::iter::repeat_n('0', (-exponent - 1) as usize));
-            out.push_str(&digits);
-        } else if count <= exponent + 1 {
-            out.push_str(&digits);
-            out.extend(std::iter::repeat_n('0', (exponent + 1 - count) as usize));
-            out.push_str(".0");
-        } else {
-            let split = (exponent + 1) as usize;
-            out.push_str(&digits[..split]);
-            out.push('.');
-            out.push_str(&digits[split..]);
-        }
-    } else {
-        out.push_str(&digits[..1]);
-        if count > 1 {
-            out.push('.');
-            out.push_str(&digits[1..]);
-        }
-        out.push_str(&format!(
-            "e{}{:02}",
-            if exponent < 0 { '-' } else { '+' },
-            exponent.abs()
-        ));
-    }
-}
-
-fn write(value: &Value, out: &mut String) {
-    match value {
-        Value::Number(n) if n.is_f64() => float(n.as_f64().unwrap_or(0.0), out),
-        Value::Array(items) => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                write(item, out);
-            }
-            out.push(']');
-        }
-        Value::Object(map) => {
-            out.push('{');
-            for (i, (key, item)) in map.iter().enumerate() {
-                if i > 0 {
-                    out.push(',');
-                }
-                out.push_str(&Value::from(key.as_str()).to_string());
-                out.push(':');
-                write(item, out);
-            }
-            out.push('}');
-        }
-        other => out.push_str(&other.to_string()),
-    }
-}
-
-/// Compact JSON that keeps integers and floats apart and does not escape non-ASCII text.
-/// The text is the input of the annotation fingerprint, so it must be the same on every platform.
-pub fn encode(value: &Value) -> String {
-    let mut out = String::new();
-    write(value, &mut out);
-    out
-}
-
 /// One annotation: `[uid, tool, colour, alpha, weight, shape, caption]`.
 #[derive(Clone, Debug)]
 pub struct Mark {
@@ -464,7 +382,7 @@ pub fn marks_value(items: &[Mark]) -> Value {
 }
 
 pub fn marks_size(items: &[Mark]) -> usize {
-    encode(&marks_value(items)).len()
+    marks_value(items).to_string().len()
 }
 
 struct Entry {
@@ -597,32 +515,6 @@ mod tests {
             shape,
             caption: String::new(),
         }
-    }
-
-    #[test]
-    fn floats_print_like_python() {
-        let cases = [
-            (1.0, "1.0"),
-            (0.5, "0.5"),
-            (20.0, "20.0"),
-            (-0.25, "-0.25"),
-            (0.0001, "0.0001"),
-            (0.00001, "1e-05"),
-            (1.5e-7, "1.5e-07"),
-            (1e15, "1000000000000000.0"),
-            (1e16, "1e+16"),
-            (1.2345678901234568e17, "1.2345678901234568e+17"),
-            (123456.789, "123456.789"),
-            (5e-324, "5e-324"),
-            (1e100, "1e+100"),
-        ];
-        for (x, text) in cases {
-            assert_eq!(encode(&json!(x)), text);
-        }
-        assert_eq!(
-            encode(&json!([1, 1.0, "é\n", null, true])),
-            "[1,1.0,\"é\\n\",null,true]"
-        );
     }
 
     #[test]

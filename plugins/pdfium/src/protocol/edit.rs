@@ -1,7 +1,7 @@
 //! Annotation edits: add, replace, move, remove, undo and redo.
 
 use super::{HISTORIES, Limits, Note, Protocol};
-use crate::model::{Failure, Mark, Res, bound, encode, integer, list, number, require, text};
+use crate::model::{Failure, Mark, Res, bound, integer, list, number, require, text};
 use crate::worker::Output;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -85,7 +85,7 @@ fn unpack(object: &Value, uid: String, size: [f64; 2], limits: &Limits) -> Res<M
 }
 
 fn fits(mark: &Mark, limits: &Limits) -> bool {
-    encode(&mark.wire()).len() as u64 + 80 <= limits.layer_bytes
+    mark.wire().to_string().len() as u64 + 80 <= limits.layer_bytes
 }
 
 impl Protocol {
@@ -219,7 +219,7 @@ impl Protocol {
         let mut result = json!({"sequence":sequence,"dirty":session.history.dirty()});
         merge(&mut result, session.state());
         let changes = json!([{"index":index,"remove":remove,"put":put}]);
-        if (encode(&changes).len() as u64) < limits.layer_bytes {
+        if (changes.to_string().len() as u64) < limits.layer_bytes {
             result["changes"] = changes;
         } else {
             result["invalidate"] = json!([index]);

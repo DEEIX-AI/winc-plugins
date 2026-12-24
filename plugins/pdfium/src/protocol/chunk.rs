@@ -1,6 +1,6 @@
 //! Pieces of a page's text layer that fit one reply.
 
-use crate::model::{Res, bound, encode, require};
+use crate::model::{Res, bound, require};
 use crate::protocol::Limits;
 use crate::text::{Group, Target, TextData};
 use serde_json::{Value, json};
@@ -136,7 +136,7 @@ pub fn text_chunk(
     };
     loop {
         let (result, next) = chunk(if count > 0 { ends[count - 1] } else { start });
-        if encode(&result).len() <= budget {
+        if result.to_string().len() <= budget {
             return Ok((result, next));
         }
         bound(count > 1)?;

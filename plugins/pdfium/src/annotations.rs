@@ -1,7 +1,7 @@
 //! PDF coordinate transforms, annotation ownership and appearance streams.
 
 use crate::lettering::{Lettering, text_object};
-use crate::model::{Failure, Mark, Res, encode, require};
+use crate::model::{Failure, Mark, Res, require};
 use crate::native::{ANNOT_INK, ANNOT_STAMP, Annot, Entry, FLAG_PRINT, Page};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -88,23 +88,23 @@ fn bounding(mark: &Mark, space: &Space) -> Res<[f64; 4]> {
     Ok([x.min(u), y.max(v), x.max(u), y.min(v)])
 }
 
-fn fingerprint(handle: &Annot, mark: &Mark) -> Res<String> {
+fn fingerprint(handle: &Annot, fields: &str) -> Res<String> {
     let stream = handle.string(Entry::Appearance)?;
     require(!stream.is_empty())?;
-    let data = encode(&Value::Array(vec![mark.to_value(), stream.into()]));
-    Ok(Sha256::digest(data.as_bytes())
+    Ok(Sha256::new()
+        .chain_update(fields)
+        .chain_update(stream)
+        .finalize()
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect())
 }
 
 fn read_mark(handle: &Annot, space: &Space) -> Res<Mark> {
-    let stored: Value =
-        serde_json::from_str(&handle.string(Entry::Key(KEY))?).map_err(|_| Failure::Invalid)?;
-    let [fields, digest] = crate::model::list(&stored)?.as_slice() else {
-        return Err(Failure::Invalid);
-    };
-    let mark = Mark::from_value(fields)?;
+    let stored = handle.string(Entry::Key(KEY))?;
+    let (digest, fields) = stored.split_at_checked(64).ok_or(Failure::Invalid)?;
+    let value: Value = serde_json::from_str(fields).map_err(|_| Failure::Invalid)?;
+    let mark = Mark::from_value(&value)?;
     mark.check(space.size, 4096, 10000)?;
     require(handle.subtype() == subtype(&mark))?;
     require(handle.flags() == FLAG_PRINT)?;
@@ -116,7 +116,7 @@ fn read_mark(handle: &Annot, space: &Space) -> Res<Mark> {
             .zip(expected)
             .all(|(a, b)| (a - b).abs() < 0.01),
     )?;
-    require(digest.as_str() == Some(fingerprint(handle, &mark)?.as_str()))?;
+    require(digest == fingerprint(handle, fields)?)?;
     if mark.is_text() {
         require(handle.string(Entry::Key("Contents"))? == mark.caption)?;
     }
@@ -285,9 +285,6 @@ pub fn write_mark(
     } else {
         handle.set_appearance(&drawing(mark, space, rgb)?)?;
     }
-    let stored = encode(&Value::Array(vec![
-        mark.to_value(),
-        fingerprint(&handle, mark)?.into(),
-    ]));
-    handle.set_string(KEY, &stored)
+    let fields = mark.to_value().to_string();
+    handle.set_string(KEY, &(fingerprint(&handle, &fields)? + &fields))
 }
