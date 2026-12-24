@@ -1263,8 +1263,9 @@ impl View {
         let (comment, mut buttons) = match (&self.open, &self.topic) {
             (Some(open), _) => (&open.comment, self.verdicts(open)),
             (_, Some(topic)) => (&topic.comment, Vec::new()),
-            _ if self.error().is_some() => return Vec::new(),
-            _ => return note.into_iter().collect(),
+            _ if self.list.entries.is_empty() => return Vec::new(),
+            // The line keeps its place without a note.
+            _ => return vec![note.unwrap_or_else(|| muted(" "))],
         };
         // The empty box moves the note down to the texts of the buttons.
         let mut line = vec![json!({"type":"box"})];
@@ -1606,7 +1607,9 @@ impl View {
             .collect();
         if let Some(text) = self.error() {
             nodes.push(json!({"type":"text","tone":"error","text":text}));
-        } else if nodes.is_empty() && self.client.is_some() && !self.waits {
+        } else if nodes.is_empty() && self.waits {
+            nodes.push(muted(host.tr("busy")));
+        } else if nodes.is_empty() && self.client.is_some() {
             let key = if self.issues { "none.issues" } else { "none" };
             nodes.push(muted(host.tr(key)));
         }
