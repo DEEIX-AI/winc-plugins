@@ -33,6 +33,7 @@ pub fn ini(text: &str) -> Read<Node> {
     let mut last = None;
     let mut open: Option<usize> = None;
     let mut joined = false;
+    let mut blank = 0;
     for (number, row) in text.trim_start_matches('\u{feff}').lines().enumerate() {
         let line = row.trim();
         let indent = row.len() - row.trim_start().len();
@@ -43,19 +44,26 @@ pub fn ini(text: &str) -> Read<Node> {
         };
         if line.is_empty() {
             joined = false;
+            blank += 1;
             continue;
         }
         let more = joined || last.is_some_and(|last| indent > last);
-        if !joined && line.starts_with([';', '#']) {
+        if line.starts_with('#') || !joined && line.starts_with(';') {
             continue;
         }
-        if more && let Some((_, node)) = members.last_mut() {
-            if let Kind::Text(value) = &mut node.kind {
-                if !value.is_empty() {
-                    value.push(if joined { ' ' } else { '\n' });
-                }
-                joined = extend(value, line);
+        let blank = std::mem::take(&mut blank);
+        if more
+            && let Some((_, node)) = members.last_mut()
+            && let Kind::Text(value) = &mut node.kind
+        {
+            if !value.is_empty() {
+                value.push_str(&if joined {
+                    " ".into()
+                } else {
+                    "\n".repeat(blank + 1)
+                });
             }
+            joined = extend(value, line);
             continue;
         }
         if let Some(rest) = line.strip_prefix('[') {
@@ -105,24 +113,20 @@ pub fn ini(text: &str) -> Read<Node> {
     object(grouped(members))
 }
 
-/// Adds `line` to `value`. Returns whether a backslash after a space continues it in the next
-/// line.
+/// Adds `line` to `value`. Returns whether a backslash continues it in the next line, which one at
+/// the end of a path does not.
 fn extend(value: &mut String, line: &str) -> bool {
     let rest = line.strip_suffix('\\');
-    let rest = rest.filter(|rest| rest.is_empty() || rest.ends_with([' ', '\t']));
+    let rest =
+        rest.filter(|rest| rest.is_empty() || rest.ends_with([' ', '\t', ';', '&', '|', '{']));
     value.push_str(rest.unwrap_or(line).trim_end());
     rest.is_some()
 }
 
 /// Where the key of `line` ends. A colon counts before a space, or without an equals sign.
 fn separator(line: &str) -> Option<usize> {
-    let equals = line.find('=');
-    let spaced = line.find(": ").or(line.find(":\t"));
-    let spaced = spaced.or(line.ends_with(':').then(|| line.len() - 1));
-    match (equals, spaced) {
-        (Some(equals), Some(spaced)) => Some(equals.min(spaced)),
-        (equals, spaced) => equals.or(spaced).or(line.find(':')),
-    }
+    let ends = ["=", ": ", ":\t"].iter().filter_map(|end| line.find(end));
+    ends.min().or(line.find(':'))
 }
 
 /// Removes the quotes around the texts of `node`.
@@ -142,12 +146,15 @@ fn unquote(node: &mut Node) {
     }
 }
 
+/// The white space of a properties file.
+const SPACE: [char; 3] = [' ', '\t', '\u{c}'];
+
 /// Reads a Java properties file.
 pub fn properties(text: &str) -> Read<Node> {
     let mut members = Members::new();
     let mut rows = text.trim_start_matches('\u{feff}').lines().zip(1..);
     while let Some((row, number)) = rows.next() {
-        let line = row.trim_start();
+        let line = row.trim_start_matches(SPACE);
         let at = (number, (row.len() - line.len()) as u32 + 1);
         if line.is_empty() || line.starts_with(['#', '!']) {
             continue;
@@ -156,19 +163,20 @@ pub fn properties(text: &str) -> Read<Node> {
         while (line.len() - line.trim_end_matches('\\').len()) % 2 == 1 {
             line.pop();
             match rows.next() {
-                Some((next, _)) => line += next.trim_start(),
+                Some((next, _)) => line += next.trim_start_matches(SPACE),
                 None => break,
             }
         }
         let mut escaped = false;
         let end = line.find(|c: char| {
-            let found = !escaped && (c.is_whitespace() || c == '=' || c == ':');
+            let found = !escaped && (SPACE.contains(&c) || c == '=' || c == ':');
             escaped = c == '\\' && !escaped;
             found
         });
         let (key, rest) = line.split_at(end.unwrap_or(line.len()));
-        let rest = rest.trim_start();
-        let value = rest.strip_prefix(['=', ':']).unwrap_or(rest).trim_start();
+        let rest = rest.trim_start_matches(SPACE);
+        let value = rest.strip_prefix(['=', ':']).unwrap_or(rest);
+        let value = value.trim_start_matches(SPACE);
         let (Some(key), Some(value)) = (unescape(key), unescape(value)) else {
             return fail("problem.escape", at);
         };
@@ -219,8 +227,9 @@ pub fn dotenv(text: &str) -> Read<Node> {
             continue;
         }
         let at = places.at(start);
-        let (key, value) = match line.split_once('=') {
-            Some((key, value)) => (key.trim_end(), Some(value)),
+        let ends = ["=", ": ", ":\t"].iter().filter_map(|end| line.find(end));
+        let (key, value) = match ends.min() {
+            Some(end) => (line[..end].trim_end(), Some(&line[end + 1..])),
             None => (line.trim_end(), None),
         };
         let key = match key.strip_prefix("export") {
@@ -239,24 +248,35 @@ pub fn dotenv(text: &str) -> Read<Node> {
             continue;
         };
         let value = value.trim_start_matches([' ', '\t']);
-        let kind = match value.chars().next() {
-            Some(quote @ ('"' | '\'' | '`')) => {
-                let open = next - value.len() + 1;
-                let Some(length) = closing(&text[open..], quote) else {
-                    return fail("problem.string", places.at(open - 1));
-                };
-                let end = open + length + 1;
-                next = text[end..].find('\n').map_or(text.len(), |i| end + i + 1);
-                let inner = text[open..end - 1].replace("\r\n", "\n");
-                Kind::Text(if quote == '"' { expand(&inner) } else { inner })
+        let quote = value.chars().next().filter(|c| "\"'`".contains(*c));
+        let mut quoted = None;
+        if let Some(quote) = quote {
+            let open = next - value.len() + 1;
+            let Some(length) = closing(&text[open..], quote) else {
+                return fail("problem.string", places.at(open - 1));
+            };
+            let end = open + length + 1;
+            let row = text[end..].find('\n').map_or(text.len(), |i| end + i + 1);
+            let rest = text[end..row].trim();
+            if rest.is_empty() || rest.starts_with('#') {
+                next = row;
+                quoted = Some(&text[open..end - 1]);
             }
-            _ => {
-                let comment = value.match_indices('#').map(|(i, _)| i);
-                let comment = { comment }.find(|i| *i == 0 || value[..*i].ends_with([' ', '\t']));
-                let value = &value[..comment.unwrap_or(value.len())];
-                Kind::Text(value.trim_end().to_owned())
-            }
+        }
+        let value = quoted.unwrap_or_else(|| {
+            let comment = value.match_indices('#').map(|(i, _)| i);
+            let comment = { comment }.find(|i| *i == 0 || value[..*i].ends_with([' ', '\t']));
+            let value = value[..comment.unwrap_or(value.len())].trim_end();
+            let inner = quote.and_then(|quote| value.strip_prefix(quote)?.strip_suffix(quote));
+            inner.unwrap_or(value)
+        });
+        let value = value.replace("\r\n", "\n");
+        let value = if quote == Some('"') {
+            expand(&value)
+        } else {
+            value
         };
+        let kind = Kind::Text(value);
         members.push((key.to_owned(), Node { kind, at }));
     }
     object(members)
