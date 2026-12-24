@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use winc_plugin::Cancel;
 
-const RESIDENT_LIMIT: u64 = 1280 << 20;
+const RESIDENT_LIMIT: u64 = 1536 << 20;
 
 /// A result that the worker sent.
 pub enum Output {
@@ -41,7 +41,7 @@ fn get(stream: &mut impl Read, maximum: usize) -> Res<Option<Vec<u8>>> {
     let length = u32::from_be_bytes(header) as usize;
     bound(length <= maximum)?;
     let mut data = vec![0; length];
-    stream.read_exact(&mut data).map_err(|_| Failure::Invalid)?;
+    stream.read_exact(&mut data).map_err(|_| Failure::Failed)?;
     Ok(Some(data))
 }
 
@@ -388,7 +388,7 @@ fn task(
             }
             let maximum = integer(arg(1)?)? as usize;
             let data = document.save(&records, maximum)?;
-            Ok(Output::Bytes(data.as_ref().clone()))
+            Ok(Output::Bytes(Arc::unwrap_or_clone(data)))
         }
         "validate" => {
             let index = integer(arg(0)?)? as usize;

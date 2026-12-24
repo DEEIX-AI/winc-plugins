@@ -819,6 +819,8 @@ impl Protocol {
         };
         let result = self.stage(view, &request, &source, records, cancel);
         self.state().output.clear();
+        // The process of a saved document keeps the memory of the whole file.
+        self.worker.close();
         result
     }
 
