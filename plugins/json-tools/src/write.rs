@@ -5,6 +5,9 @@ use crate::read;
 use crate::value::{Kind, Node, Path, Seg};
 use std::collections::{BTreeSet, HashMap};
 
+/// Bytes of a YAML key on the line of its value. YAML allows 1024 characters.
+const MAX_KEY: usize = 1000;
+
 /// Why a value has no form in the target format.
 pub struct Unfit {
     /// The locale key of the message.
@@ -118,8 +121,11 @@ fn write_yaml(node: &Node, indent: usize, out: &mut String) {
                 if i > 0 {
                     *out += &pad;
                 }
-                *out += &yaml_text(key);
-                out.push(':');
+                let key = yaml_text(key);
+                *out += &match key.len() > MAX_KEY {
+                    true => format!("? {key}\n{pad}:"),
+                    false => key + ":",
+                };
                 if value.len() > 0 {
                     *out += "\n";
                     *out += &pad;
