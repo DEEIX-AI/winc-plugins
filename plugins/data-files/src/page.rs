@@ -1,6 +1,7 @@
 //! The preview page: a search field, the tree and the details of the selected value.
 
 use crate::infer::{self, Hint};
+use crate::open::{Open, STEP};
 use crate::read;
 use crate::value::{Kind, Node, Path, Seg, one_line, show};
 use crate::write::{self, Unfit};
@@ -13,7 +14,6 @@ use regex::{Regex, RegexBuilder};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::ops::Range;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
@@ -29,12 +29,6 @@ const KEPT_TIMEOUT: Duration = Duration::from_secs(1);
 const STACK: usize = 64 << 20;
 /// Rows on the page.
 const MAX_ROWS: usize = 1000;
-/// Children of a container, or search results, added at a time.
-const STEP: usize = 100;
-/// Children of one container shown together.
-const MAX_SHOWN: usize = 300;
-/// Rows a document may take when it opens.
-const OPEN_ROWS: usize = 60;
 /// Characters of a value in a row.
 const MAX_CELL: usize = 60;
 /// Characters of the path of a search result.
@@ -85,7 +79,7 @@ type Docs = Arc<Mutex<HashMap<u64, Doc>>>;
 
 /// What a page keeps of a document until it is shown again.
 struct Kept {
-    open: HashMap<String, Range<usize>>,
+    open: Open,
     selected: Option<Path>,
     columns: bool,
 }
@@ -205,7 +199,7 @@ impl Handler for Plugin {
                     docs: state.docs.clone(),
                     document,
                     data: Data::default(),
-                    open: HashMap::new(),
+                    open: Open::default(),
                     query: String::new(),
                     hits: Hits::default(),
                     shown: STEP,
@@ -309,8 +303,7 @@ struct View {
     docs: Docs,
     document: u64,
     data: Data,
-    /// The open containers by path, with the children they show.
-    open: HashMap<String, Range<usize>>,
+    open: Open,
     query: String,
     hits: Hits,
     /// How many search results are shown.
@@ -330,12 +323,6 @@ struct View {
     problem: Option<(String, bool)>,
     /// What the last action has to say, in the same form. Hides `problem`.
     note: Option<(String, bool)>,
-}
-
-/// The children that `shown` stands for in a container with `len` children.
-fn window(shown: &Range<usize>, len: usize) -> Range<usize> {
-    let end = shown.end.min(len);
-    shown.start.min(end.saturating_sub(STEP))..end
 }
 
 /// `text` cut to `max` columns.
@@ -634,8 +621,11 @@ impl View {
                 self.problem = repeated.map(|key| (self.describe(&key), true));
                 let first = self.data.root.is_none();
                 self.data.root = Some(root);
-                if first && self.open.is_empty() {
-                    self.open_first();
+                if first
+                    && self.open.is_empty()
+                    && let Some(root) = &self.data.root
+                {
+                    self.open = Open::first(root);
                 }
                 if first && !self.searching() {
                     self.selected.get_or_insert_default();
@@ -674,29 +664,6 @@ impl View {
         messages.format("problem", &args)
     }
 
-    /// Opens the levels of the document that fit on the page together.
-    fn open_first(&mut self) {
-        let Some(root) = &self.data.root else { return };
-        let mut level = vec![(Path::new(), root)];
-        let mut rows = 1;
-        while !level.is_empty() {
-            rows += level.iter().map(|(_, node)| node.len()).sum::<usize>();
-            if rows > OPEN_ROWS && !level[0].0.is_empty() {
-                return;
-            }
-            let mut next = Vec::new();
-            for (path, node) in level {
-                self.open.insert(show(&path), 0..STEP);
-                for (seg, child) in node.children().take(STEP) {
-                    if child.len() > 0 {
-                        next.push(([path.as_slice(), &[seg]].concat(), child));
-                    }
-                }
-            }
-            level = next;
-        }
-    }
-
     fn search(&mut self) {
         let Some(root) = &self.data.root else { return };
         let query = self.query.trim();
@@ -729,12 +696,8 @@ impl View {
 
     /// Opens or closes a container of the tree.
     fn toggle(&mut self, path: &[Seg]) {
-        let node = self.data.root.as_ref().and_then(|root| root.at_path(path));
-        if node.is_some_and(|node| node.len() > 0) {
-            let key = show(path);
-            if self.open.remove(&key).is_none() {
-                self.open.insert(key, 0..STEP);
-            }
+        if let Some(node) = self.data.root.as_ref().and_then(|root| root.at_path(path)) {
+            self.open.toggle(path, node);
         }
     }
 
@@ -768,17 +731,7 @@ impl View {
             return self.hits.paths.get(self.shown - STEP).cloned();
         }
         let node = self.data.root.as_ref()?.at_path(path)?;
-        let shown = self.open.entry(show(path)).or_insert(0..STEP);
-        let Range { start, end } = window(shown, node.len());
-        let new = if before {
-            let first = start.saturating_sub(STEP);
-            *shown = first..end.min(first + MAX_SHOWN);
-            first..start
-        } else {
-            let end = end + STEP;
-            *shown = start.max(end.saturating_sub(MAX_SHOWN))..end;
-            end - STEP..end.min(node.len())
-        };
+        let new = self.open.extend(path, node, before);
         let (seg, _) = node.child(if last { new.end - 1 } else { new.start })?;
         Some([path.as_slice(), &[seg]].concat())
     }
@@ -788,17 +741,7 @@ impl View {
         let (Some(root), Some(path)) = (&self.data.root, &self.selected) else {
             return;
         };
-        for depth in 0..path.len() {
-            let (above, rest) = path.split_at(depth);
-            let node = root.at_path(above);
-            let index = node.and_then(|n| n.children().position(|(seg, _)| seg == rest[0]));
-            let index = index.unwrap_or(0);
-            let shown = self.open.entry(show(above)).or_insert(0..STEP);
-            if !window(shown, node.map_or(0, Node::len)).contains(&index) {
-                let end = (index / STEP + 1) * STEP;
-                *shown = end.saturating_sub(MAX_SHOWN)..end;
-            }
-        }
+        self.open.uncover(root, path);
     }
 
     fn clear(&mut self) {
@@ -869,8 +812,7 @@ impl View {
             ("winc/click", "source") => self.source(),
             ("winc/click", "reveal") => self.reveal(),
             ("winc/click", "collapse") => {
-                self.open.clear();
-                self.open.insert(show(&[]), 0..STEP);
+                self.open.reset();
                 self.select(Path::new());
             }
             ("winc/click", _) => self.click(id),
@@ -1099,10 +1041,7 @@ impl View {
             return;
         }
         let pad = "\u{a0}".repeat(path.len() * 2);
-        let shown = self
-            .open
-            .get(&show(path))
-            .map(|shown| window(shown, node.len()));
+        let shown = self.open.shown(path, node);
         let arrow = match (node.len(), &shown) {
             (0, _) => "\u{a0}\u{a0}",
             (_, Some(_)) => "▾\u{a0}",
@@ -1165,8 +1104,8 @@ impl View {
         let mut columns = Vec::new();
         for (path, node) in levels.iter().skip(levels.len().saturating_sub(COLUMNS)) {
             let mut column = Vec::new();
-            let shown = self.open.get(&show(path)).unwrap_or(&(0..STEP));
-            let shown = window(shown, node.len());
+            let shown = self.open.shown(path, node);
+            let shown = shown.unwrap_or(0..node.len().min(STEP));
             self.rest(Row::Before(path.to_vec()), shown.start, "", &mut column);
             for (seg, child) in shown.clone().filter_map(|i| node.child(i)) {
                 let (name, dim) = match &seg {
