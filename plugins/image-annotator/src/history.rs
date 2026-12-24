@@ -5,7 +5,7 @@ use std::sync::Arc;
 use winc_plugin::{Fault, RpcError};
 
 pub const MIB: u64 = 1024 * 1024;
-const HISTORY_BYTES: u64 = 12 * MIB;
+const HISTORY_BYTES: u64 = 64 * MIB;
 
 pub type Size = (u32, u32);
 pub type Point = (f64, f64, Option<f64>);
@@ -156,15 +156,16 @@ impl Mark {
         Ok(area + self.width * (length + points.len() as f64 * self.width))
     }
 
+    /// Accepts a rectangle that passes the edge by a rounding error.
     pub fn check_bounds(&self, size: Size) -> Result<(), RpcError> {
-        let (w, h) = (size.0 as f64, size.1 as f64);
+        let (w, h) = (f64::from(size.0), f64::from(size.1));
         if let Some([x, y, width, height]) = self.rect {
             if !(0.0 <= x
                 && x < x + width
-                && x + width <= w
+                && x + width <= w + 1e-6
                 && 0.0 <= y
                 && y < y + height
-                && y + height <= h)
+                && y + height <= h + 1e-6)
             {
                 return Err(invalid());
             }
@@ -259,7 +260,7 @@ impl History {
         for mark in &marks {
             work += mark.work(self.size)?;
         }
-        if work > (128 * MIB) as f64 {
+        if work > (1024 * MIB) as f64 {
             return Err(Fault::Limit.into());
         }
         let cost = 128 + marks.len() as u64 * 8 + changed.iter().map(|m| m.cost()).sum::<u64>();

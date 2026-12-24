@@ -5,7 +5,7 @@ use png::{BitDepth, ColorType, Transformations};
 use std::io::Cursor;
 use winc_plugin::{Cancel, Fault, RpcError};
 
-const PIXELS: u64 = 16 * MIB;
+const PIXELS: u64 = 32 * MIB;
 const SIDE: u32 = 32768;
 const FILTER_BITS: u32 = 22;
 
@@ -57,7 +57,7 @@ fn inspect(data: &[u8], available: u64, cancel: &Cancel) -> Result<Layout, RpcEr
         return Err(malformed());
     }
     if width.max(height) > SIDE || u64::from(width) * u64::from(height) > PIXELS.min(available) {
-        return Err(Fault::Limit.into());
+        return Err(RpcError::new(Fault::Limit.code(), "large"));
     }
     if depth > 8 {
         return Err(unsupported());
@@ -659,7 +659,7 @@ mod tests {
         assert_eq!(open(&deep).err().unwrap().code(), Fault::Failed.code());
         let wide = png(40000, 1, 8, 6, &[row], &[], &[]);
         assert_eq!(open(&wide).err().unwrap().code(), Fault::Limit.code());
-        let large = png(5000, 5000, 8, 6, &[row], &[], &[]);
+        let large = png(6000, 6000, 8, 6, &[row], &[], &[]);
         assert_eq!(open(&large).err().unwrap().code(), Fault::Limit.code());
         assert_eq!(
             decode(&good, 0, &Cancel::default()).err().unwrap().code(),

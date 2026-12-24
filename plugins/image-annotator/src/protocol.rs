@@ -437,7 +437,7 @@ impl State {
             .filter(|(key, _)| Some(**key) != old)
             .map(|(_, m)| m.image.pixels())
             .sum();
-        let available = (32 * MIB).saturating_sub(used);
+        let available = (64 * MIB).saturating_sub(used);
         let data = content.read(limits.file_bytes, cancel)?;
         let image = raster::decode(&data, available, cancel)?;
         drop(data);
