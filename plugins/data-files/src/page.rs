@@ -381,6 +381,17 @@ fn code(text: &str, language: &str) -> Value {
     json!({"type":"markdown","source":format!("{fence}{language}\n{text}\n{fence}")})
 }
 
+/// The text on one line that tells the object `node` apart from others. In XML it may be an
+/// attribute.
+fn title(node: &Node) -> Option<String> {
+    let title = TITLES.iter().find_map(|key| {
+        node.member(key)
+            .or_else(|| node.member(&format!("@{key}")))
+            .filter(|n| matches!(n.kind, Kind::Text(_) | Kind::Number(_)))
+    });
+    Some(write::plain(title?).replace(['\n', '\r'], " "))
+}
+
 /// The colored text of `node` on one line.
 fn cell(node: &Node, max: usize) -> Vec<Value> {
     let mut spans = Vec::new();
@@ -403,12 +414,7 @@ fn cell(node: &Node, max: usize) -> Vec<Value> {
         Kind::List(items) => spans.push(json!({"text":format!("[{}]", items.len()),"dim":true})),
         Kind::Map(members) => {
             spans.push(json!({"text":format!("{{{}}}", members.len()),"dim":true}));
-            let title = TITLES.iter().find_map(|key| {
-                node.member(key)
-                    .filter(|n| matches!(n.kind, Kind::Text(_) | Kind::Number(_)))
-            });
-            if let Some(title) = title {
-                let title = write::plain(title).replace(['\n', '\r'], " ");
+            if let Some(title) = title(node) {
                 let title = clip(&title, max.saturating_sub(4).min(40));
                 spans.push(json!({"text":format!("  {title}")}));
             }

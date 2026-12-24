@@ -4,6 +4,7 @@ mod page;
 mod read;
 mod value;
 mod write;
+mod xml;
 
 use winc_plugin::Messages;
 

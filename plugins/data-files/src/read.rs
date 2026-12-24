@@ -2,11 +2,12 @@
 
 use crate::ini;
 use crate::value::{Kind, Node};
+use crate::xml::xml;
 use saphyr_parser::{Event, Parser, ScalarStyle};
 use std::collections::{HashMap, HashSet};
 use toml::de::{DeTable, DeValue};
 
-const MAX_DEPTH: usize = 200;
+pub const MAX_DEPTH: usize = 200;
 /// Values that the aliases of a YAML document may add.
 const MAX_ALIASED: usize = 1_000_000;
 
@@ -27,6 +28,7 @@ pub fn read(text: &str, language: &str, lines: bool) -> Read<(Node, Option<Probl
     let mut node = match language {
         "yaml" => yaml(text),
         "toml" => toml(text),
+        "xml" => xml(text),
         "ini" => ini::ini(text),
         "properties" => ini::properties(text),
         _ => json(text, lines),
@@ -607,13 +609,13 @@ fn toml_value(value: &DeValue, places: &Places) -> Kind {
 }
 
 /// Turns byte offsets of a text into lines and columns.
-struct Places<'a> {
+pub struct Places<'a> {
     text: &'a str,
     lines: Vec<usize>,
 }
 
 impl<'a> Places<'a> {
-    fn new(text: &'a str) -> Self {
+    pub fn new(text: &'a str) -> Self {
         let breaks = text.match_indices('\n').map(|(i, _)| i + 1);
         Self {
             text,
@@ -621,7 +623,7 @@ impl<'a> Places<'a> {
         }
     }
 
-    fn at(&self, byte: usize) -> (u32, u32) {
+    pub fn at(&self, byte: usize) -> (u32, u32) {
         let line = self.lines.partition_point(|start| *start <= byte).max(1);
         let row = self.text.get(self.lines[line - 1]..byte);
         (line as u32, row.map_or(0, |t| t.chars().count()) as u32 + 1)
