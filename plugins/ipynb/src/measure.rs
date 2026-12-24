@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+use winc_ipynb_charts::text_width;
+
 use crate::native::NodeExt;
 
 /// 输出中相邻两个节点的间距（逻辑像素）。
@@ -16,6 +18,16 @@ const TABLE_CHAR: f64 = 6.0;
 const TABLE_LINE: f64 = 16.5;
 const TABLE_PADDING: f64 = 20.0;
 const CONTROL: f64 = 28.0;
+/// 界面文字的字号。
+pub const FONT: f64 = 13.0;
+/// 没有写明 `gap` 时，一列中相邻两个节点的间距。
+const COLUMN_GAP: f64 = 12.0;
+/// 同一排中相邻两个节点的间距。
+const ROW_GAP: f64 = 8.0;
+/// 横排中平分宽度的节点最窄的宽度。
+const FILL: f64 = 160.0;
+const TAB: f64 = 30.0;
+const ACCORDION_GAP: f64 = 4.0;
 
 /// `text` 占用的半角字符数，全角字符算两个。
 fn cells(text: &str) -> usize {
@@ -160,9 +172,146 @@ pub fn svg_size(source: &str) -> Option<(i64, i64)> {
     (width >= 1.0 && height >= 1.0).then(|| (width.round() as i64, height.round() as i64))
 }
 
+/// `text` 按界面字号估算的宽度，略有富余。
+pub fn label(text: &str) -> f64 {
+    (text_width(text, FONT) * 1.08).ceil()
+}
+
+fn button(node: &Value, width: f64) -> f64 {
+    if node["compact"] == true {
+        return CONTROL;
+    }
+    let icon = if node["icon"].is_string() { 22.0 } else { 0.0 };
+    let text = label(node["text"].as_str().unwrap_or_default());
+    (text + icon + 28.0).max(72.0).min(width)
+}
+
+/// 控件左侧说明占的宽度。
+fn caption(node: &Value, width: f64) -> f64 {
+    match node["label"].as_str().unwrap_or_default() {
+        "" => 0.0,
+        text => (label(text) + 8.0).min(width * 0.4),
+    }
+}
+
+/// 选项中最宽一项的宽度。
+fn widest(node: &Value) -> f64 {
+    let options = node["options"].as_array().into_iter().flatten();
+    options
+        .filter_map(Value::as_str)
+        .map(label)
+        .fold(0.0, f64::max)
+}
+
+/// 分段按钮每一项的宽度和一排放下的项数。
+fn segments(node: &Value, width: f64) -> (f64, usize) {
+    let slot = (widest(node) + 24.0).max(48.0);
+    let count = node["options"].as_array().map_or(1, Vec::len).max(1);
+    let room = width - caption(node, width);
+    (slot, ((room / slot) as usize).clamp(1, count))
+}
+
+/// 横排中 `node` 的自然宽度，与同排其他节点平分剩余宽度时为 `None`。
+fn natural(node: &Value, width: f64) -> Option<f64> {
+    let own = match node["type"].as_str().unwrap_or_default() {
+        "button" => return Some(button(node, width)),
+        "image" | "svg" => number(&node["width"]).unwrap_or(width),
+        "checkbox" if node["toggle"] == true => 40.0,
+        "checkbox" => CONTROL,
+        "play" if node["showRepeat"] == false => 116.0,
+        "play" => 144.0,
+        "slider" if node["vertical"] == true => 100.0,
+        "slider" => 272.0,
+        "select" => match node["kind"].as_str().unwrap_or("dropdown") {
+            "dropdown" => (widest(node) + 44.0).max(112.0),
+            "buttons" => {
+                let (slot, columns) = segments(node, width);
+                slot * columns as f64
+            }
+            _ => (widest(node) + 36.0).max(80.0),
+        },
+        "input" => 200.0,
+        _ => return None,
+    };
+    Some((own + caption(node, width)).ceil().min(width))
+}
+
+/// 竖排的高度。相邻的按钮放得下时在同一排。
+fn stacked(nodes: &[Value], width: f64, gap: Option<f64>) -> f64 {
+    let mut total = 0.0;
+    let mut right: Option<f64> = None;
+    for (at, node) in nodes.iter().enumerate() {
+        let wide = (node["type"] == "button").then(|| button(node, width));
+        if let (Some(used), Some(wide)) = (right, wide)
+            && used + ROW_GAP + wide <= width
+        {
+            right = Some(used + ROW_GAP + wide);
+            continue;
+        }
+        if at > 0 {
+            let both = right.is_some() && wide.is_some();
+            total += gap.unwrap_or(if both { ROW_GAP } else { COLUMN_GAP });
+        }
+        total += height(node, width);
+        right = wide;
+    }
+    total
+}
+
+/// 横排的高度。放不下的节点换到下一排，每一排与其中最高的节点同高。
+fn side_by_side(nodes: &[Value], width: f64, gap: f64) -> f64 {
+    let least = FILL.min(width);
+    let own: Vec<Option<f64>> = nodes.iter().map(|node| natural(node, width)).collect();
+    let mut lines: Vec<(f64, usize, usize)> = Vec::new();
+    for (at, own) in own.iter().enumerate() {
+        let need = own.unwrap_or(least);
+        match lines.last_mut() {
+            Some((used, _, end)) if *used + gap + need <= width => {
+                *used += gap + need;
+                *end = at + 1;
+            }
+            _ => lines.push((need, at, at + 1)),
+        }
+    }
+    let gaps = gap * lines.len().saturating_sub(1) as f64;
+    let heights = lines.iter().map(|&(used, start, end)| {
+        let fills = own[start..end].iter().filter(|w| w.is_none()).count();
+        let fill = least + (width - used) / fills.max(1) as f64;
+        (start..end)
+            .map(|at| height(&nodes[at], own[at].unwrap_or(fill)))
+            .fold(0.0, f64::max)
+    });
+    heights.sum::<f64>() + gaps
+}
+
+/// 输出区域中各节点的总高度。
 pub fn column(nodes: &[Value], width: f64) -> f64 {
-    let gaps = GAP * nodes.len().saturating_sub(1) as f64;
-    nodes.iter().map(|n| height(n, width)).sum::<f64>() + gaps
+    stacked(nodes, width, Some(GAP))
+}
+
+/// 标签组的高度：标签条或分节的各标题，以及打开的子节点。
+fn tabs(node: &Value, children: &[Value], width: f64) -> f64 {
+    if children.is_empty() {
+        return 0.0;
+    }
+    let selected = node["selected"].as_u64().map(|at| at as usize);
+    if node["kind"] == "accordion" {
+        let heads = children.len() as f64;
+        let open = selected.and_then(|at| children.get(at));
+        return TAB * heads
+            + ACCORDION_GAP * (heads - 1.0)
+            + open.map_or(0.0, |c| ACCORDION_GAP + height(c, width));
+    }
+    let open = &children[selected.unwrap_or(0).min(children.len() - 1)];
+    let (mut left, mut strips) = (0.0, 1.0);
+    for title in node["titles"].as_array().into_iter().flatten() {
+        let wide = (label(title.as_str().unwrap_or_default()) + 24.0).min(width);
+        if left > 0.0 && left + wide > width {
+            (left, strips) = (0.0, strips + 1.0);
+        }
+        left += wide;
+    }
+    TAB * strips + COLUMN_GAP + height(open, width)
 }
 
 /// `node` 在宽度 `width` 中的高度（逻辑像素）。
@@ -207,26 +356,29 @@ pub fn height(node: &Value, width: f64) -> f64 {
                 .unwrap_or(240.0)
                 + 40.0
         }
-        "box" if node["direction"] == "row" => {
-            let share = width / children.len().max(1) as f64;
-            children
-                .iter()
-                .map(|c| height(c, share))
-                .fold(0.0, f64::max)
-        }
-        "box" => column(children, width),
-        "tabs" => {
-            let open = node["selected"]
-                .as_u64()
-                .and_then(|at| children.get(at as usize));
-            let heads = if node["kind"] == "accordion" {
-                children.len()
+        "box" => {
+            let gap = node["gap"].as_f64();
+            if node["direction"] == "row" {
+                side_by_side(children, width, gap.unwrap_or(ROW_GAP))
             } else {
-                1
-            };
-            30.0 * heads as f64 + open.map_or(0.0, |c| height(c, width) + GAP)
+                stacked(children, width, gap)
+            }
         }
-        "input" if node["multiline"] == true => 72.0,
+        "tabs" => tabs(node, children, width),
+        "progress" => match node["text"].as_str().unwrap_or_default() {
+            "" => 6.0,
+            text => lines(text, width / TEXT_CHAR) * TEXT_LINE + 12.0,
+        },
+        "input" if node["multiline"] == true => {
+            let text = node["value"].as_str().unwrap_or_default();
+            let room = width - caption(node, width) - 16.0;
+            lines(text, room / TEXT_CHAR).clamp(3.0, 12.0) * TEXT_LINE + 4.0
+        }
+        "slider" if node["vertical"] == true => 168.0 + CONTROL,
+        "select" if node["kind"] == "buttons" => {
+            let count = node["options"].as_array().map_or(1, Vec::len);
+            CONTROL * count.div_ceil(segments(node, width).1) as f64
+        }
         "select" if node["kind"] != "dropdown" => {
             CONTROL * node["options"].as_array().map_or(1, Vec::len) as f64
         }

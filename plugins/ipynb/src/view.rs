@@ -24,14 +24,17 @@ const GROUP: usize = 50;
 const GUTTER: i64 = 28;
 /// 右侧一列的宽度（逻辑像素），与菜单相同。
 const SIDE: i64 = 48;
-/// 页面两侧留白与三列之间的空隙之和（逻辑像素）。
-const MARGINS: f64 = 80.0;
 /// 没有数字时编号一栏的高度（逻辑像素）。
 const NUMBER: i64 = 16;
 /// Markdown 正文的最大宽度（逻辑像素）。
 const MEASURE: i64 = 760;
 /// 一行中相邻部分的间距（逻辑像素）。
 const GAP: i64 = 8;
+/// 正文两侧的两列与三列之间的空隙之和（逻辑像素）。
+const MARGINS: i64 = GUTTER + SIDE + 2 * GAP;
+/// 页面内容一栏在第一次绘制之前和之后的最大宽度（逻辑像素）。
+const UNDRAWN: f64 = 720.0;
+const WIDE: f64 = 1200.0;
 /// 输出区域不经展开的最大高度和展开后的最大高度（逻辑像素）。
 const REGION: i64 = 400;
 const TALL: i64 = 2400;
@@ -894,7 +897,7 @@ impl Page {
                 })
         };
         let mut line = vec![self.lead(key), body];
-        let spare = self.column() as i64 - MEASURE - GAP;
+        let spare = self.width as i64 - MARGINS - MEASURE - GAP;
         if card.get("activate").is_some() && spare > 0 {
             line.push(blank(spare));
         }
@@ -1141,9 +1144,31 @@ impl Page {
         (node, need)
     }
 
-    /// 正文一列的宽度（逻辑像素）。
+    /// 正文一列的宽度（逻辑像素）。第一次绘制之前的最大宽度按绘制后的最大宽度计。
     fn column(&self) -> f64 {
-        (self.width.min(1200.0 + 64.0) - 64.0 - MARGINS - 12.0).max(160.0)
+        let width = if self.width == UNDRAWN {
+            WIDE
+        } else {
+            self.width
+        };
+        (width - MARGINS as f64).max(160.0)
+    }
+
+    /// 采用页面内容一栏的新宽度，重绘因此放不下或重新放得下的输出。
+    pub fn set_width(&mut self, width: f64) {
+        let before = self.column();
+        self.width = width;
+        let after = self.column();
+        let clipped = |key: &str, nodes: &[Value], column: f64| {
+            measure::column(nodes, column).ceil() as i64 > self.row_height(key)
+        };
+        let keys = self
+            .native
+            .iter()
+            .filter(|(key, n)| clipped(key, &n.nodes, before) != clipped(key, &n.nodes, after))
+            .map(|(key, _)| key.clone())
+            .collect();
+        self.changed(keys);
     }
 
     /// 单元格输出一行的高度。
@@ -1228,6 +1253,9 @@ impl Page {
             if let Some(height) = self.heights.get_mut(key) {
                 *height = (*height).max(room);
             }
+        }
+        if let Some(native) = self.native.get_mut(key) {
+            native.nodes = children.clone();
         }
         let height = self.reserve(key, need, stream);
         let clipped = need.ceil() as i64 > height;

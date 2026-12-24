@@ -336,7 +336,7 @@ pub struct Page {
     pub asked: HashMap<String, i64>,
     /// 视图中各代码单元格输出行的节点数。
     pub sizes: HashMap<String, usize>,
-    /// 页面的宽度（逻辑像素）。
+    /// 页面内容一栏的宽度，不含两侧留白（逻辑像素）。
     pub width: f64,
     pub serial: u64,
     pub selected: Option<String>,
@@ -405,7 +405,7 @@ impl Page {
             previous: HashMap::new(),
             asked: HashMap::new(),
             sizes: HashMap::new(),
-            width: 1264.0,
+            width: 1200.0,
             serial: 0,
             selected: None,
             usage: (0, 0, 0, 0),

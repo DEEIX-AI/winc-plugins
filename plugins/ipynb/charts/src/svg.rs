@@ -122,7 +122,7 @@ pub(crate) fn num(value: f64) -> String {
 }
 
 /// 转义 XML 特殊字符，并去掉 XML 中不允许出现的控制字符。
-pub(crate) fn esc(text: &str) -> String {
+pub fn esc(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -138,7 +138,7 @@ pub(crate) fn esc(text: &str) -> String {
 }
 
 /// 估计无衬线字体下文字的宽度。全角字符按一个字号计，窄字母按三成计。
-pub(crate) fn text_width(text: &str, size: f64) -> f64 {
+pub fn text_width(text: &str, size: f64) -> f64 {
     let mut total = 0.0;
     for ch in text.chars() {
         total += if "iljtfrI.,:;|!'`()[]{} ".contains(ch) {
@@ -157,7 +157,7 @@ pub(crate) fn text_width(text: &str, size: f64) -> f64 {
 }
 
 /// 文字超过 `max_width` 时截断并以省略号结尾。
-pub(crate) fn ellipsize(text: &str, size: f64, max_width: f64) -> String {
+pub fn ellipsize(text: &str, size: f64, max_width: f64) -> String {
     if text_width(text, size) <= max_width {
         return text.to_string();
     }

@@ -256,6 +256,8 @@ pub struct Native {
     pub keys: Vec<String>,
     pub events: HashMap<String, Target>,
     pub inputs: HashMap<String, String>,
+    /// 输出区域中的节点，图片未经缩小。
+    pub nodes: Vec<Value>,
     occurrences: HashMap<String, usize>,
     pub controls: usize,
     pub cells: usize,
@@ -273,6 +275,7 @@ impl Native {
             keys: Vec::new(),
             events: HashMap::new(),
             inputs: HashMap::new(),
+            nodes: Vec::new(),
             occurrences: HashMap::new(),
             controls: 0,
             cells: 0,
