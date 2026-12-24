@@ -64,7 +64,7 @@
   "unsaved": "保存文档后可以转换格式。",
   "large": "匹配项过多，请缩小搜索范围。",
   "size": "转换结果超过 16 MB。",
-  "saved": "已保存为 {path}",
+  "saved": "已保存为 {name}",
   "taken": "文件夹中同名文件过多。",
   "unwritten": "无法写入文件：{reason}",
   "unfit.json": "JSON 没有 NaN 和无穷大，而 {path} 是这样的值。",

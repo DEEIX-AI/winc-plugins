@@ -387,7 +387,9 @@ fn cell(node: &Node, max: usize) -> Vec<Value> {
     let mut spans = Vec::new();
     match &node.kind {
         Kind::Text(text) => {
-            if let Some(color) = infer::color(text) {
+            if let Some(color) = infer::color(text)
+                && max >= text.len() + 3
+            {
                 spans.push(json!({"text":"\u{a0}\u{a0}","bg":color}));
                 spans.push(json!({"text":" "}));
             }
@@ -1403,7 +1405,8 @@ impl View {
         match written {
             Ok(place) if start.elapsed() > OPEN_TIME => {
                 let path = place["path"].as_str().or(place["remote"]["path"].as_str());
-                let args = [("path", path.unwrap_or_default())];
+                let name = path.unwrap_or_default().rsplit(['/', '\\']).next();
+                let args = [("name", name.unwrap_or_default())];
                 self.note = Some((host.messages().format("saved", &args), false));
             }
             Ok(place) => self.open_file(place, (1, 1)),

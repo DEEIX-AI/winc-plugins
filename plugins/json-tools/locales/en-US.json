@@ -64,7 +64,7 @@
   "unsaved": "Save the document to convert it.",
   "large": "There are too many matches. Narrow the search.",
   "size": "The result is larger than 16 MB.",
-  "saved": "Saved as {path}",
+  "saved": "Saved as {name}",
   "taken": "Too many files with this name exist in the folder.",
   "unwritten": "Couldn’t write the file: {reason}",
   "unfit.json": "JSON has no NaN or infinity, which is the value of {path}.",
