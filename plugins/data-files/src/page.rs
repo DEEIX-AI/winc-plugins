@@ -1690,10 +1690,14 @@ fn times(host: &Host, time: Timestamp) -> Value {
         let zoned = time.to_zoned(zone);
         zoned.strftime("%Y-%m-%d %H:%M:%S %:z").to_string()
     };
+    let local = show(TimeZone::system());
+    let width = local.chars().count();
+    let utc = format!("{:\u{a0}<width$}", show(TimeZone::UTC));
+    let unix = format!("{:\u{a0}<width$}", time.as_second());
     json!({"type":"text","mono":true,"spans":[
-        show(TimeZone::system()), {"text":format!("  {}\n", host.tr("time.local")),"dim":true},
-        show(TimeZone::UTC), {"text":"  UTC\n","dim":true},
-        time.as_second().to_string(), {"text":"  Unix","dim":true},
+        local, {"text":format!("  {}\n", host.tr("time.local")),"dim":true},
+        utc, {"text":"  UTC\n","dim":true},
+        unix, {"text":"  Unix","dim":true},
     ]})
 }
 
