@@ -162,7 +162,7 @@ impl Document {
             if !items.is_empty() {
                 let mut known = BTreeSet::new();
                 for item in &items {
-                    require(known.insert(item.uid.clone()))?;
+                    document.editable &= known.insert(item.uid.clone());
                 }
                 total += marks_size(&items) - 2;
                 bound(total <= 4 << 20)?;
