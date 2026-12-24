@@ -63,6 +63,8 @@ const NARROW: usize = 38;
 const COLUMN_HEIGHT: usize = 434;
 /// The height of the details, above which they scroll.
 const INFO_HEIGHT: usize = 300;
+/// What stands for a value that is hidden.
+const HIDDEN: &str = "••••••";
 /// Characters of the members shown beside a closed container.
 const MAX_PEEK: usize = 60;
 const FORMATS: [&str; 4] = ["JSON", "YAML", "TOML", "CSV"];
@@ -279,6 +281,8 @@ impl Link {
 struct Data {
     name: String,
     place: Value,
+    /// Whether the values are hidden until they are selected.
+    secret: bool,
     /// `None` before the first text that could be read.
     root: Option<Node>,
 }
@@ -578,9 +582,10 @@ impl View {
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => {
+                        let secret = self.data.secret;
                         return Kept {
                             open: self.open,
-                            selected: self.selected,
+                            selected: self.selected.filter(|_| !secret),
                             columns: self.columns,
                         };
                     }
@@ -621,6 +626,7 @@ impl View {
         let lines = name.ends_with(".jsonl") || name.ends_with(".ndjson");
         self.data.name = doc.name;
         self.data.place = doc.place;
+        self.data.secret = doc.language == "dotenv";
         self.note = None;
         self.problem = None;
         match read::read(&doc.text, &doc.language, lines) {
@@ -1077,6 +1083,17 @@ impl View {
         self.rows.push(row);
     }
 
+    /// The value `node` at `path` as its row shows it.
+    fn cell(&self, node: &Node, path: &[Seg], max: usize) -> Vec<Value> {
+        let hidden = matches!(&node.kind, Kind::Text(text) if !text.is_empty())
+            && self.data.secret
+            && self.selected.as_deref() != Some(path);
+        match hidden {
+            true => vec![json!({"text":HIDDEN,"dim":true})],
+            false => cell(node, max),
+        }
+    }
+
     fn walk(&mut self, node: &Node, path: &mut Path, rows: &mut Vec<Value>) {
         if self.rows.len() >= MAX_ROWS {
             return;
@@ -1102,11 +1119,11 @@ impl View {
         spans.push(json!({"text":"  "}));
         if node.len() > 0 {
             spans.extend(cell(node, 0).into_iter().take(1));
-            if shown.is_none() {
+            if shown.is_none() && !self.data.secret {
                 spans.push(json!({"text":format!("  {}", peek(node)),"dim":true}));
             }
         } else {
-            spans.extend(cell(node, MAX_CELL));
+            spans.extend(self.cell(node, path, MAX_CELL));
         }
         self.row(Row::Value(path.clone()), spans, rows);
         let Some(shown) = shown else { return };
@@ -1162,8 +1179,9 @@ impl View {
                     json!({"text":name,"dim":dim,"bold":bold}),
                     json!({"text":"  "}),
                 ];
-                spans.extend(cell(child, NARROW.saturating_sub(used).max(4)));
-                self.row(Row::Value([*path, &[seg]].concat()), spans, &mut column);
+                let path = [*path, &[seg]].concat();
+                spans.extend(self.cell(child, &path, NARROW.saturating_sub(used).max(4)));
+                self.row(Row::Value(path), spans, &mut column);
             }
             let left = node.len() - shown.end;
             self.rest(Row::More(path.to_vec()), left, "", &mut column);
@@ -1198,7 +1216,7 @@ impl View {
             };
             let mut spans = marked(&clip(&show(&path), MAX_PATH), pattern.as_ref());
             spans.push(json!({"text":"  "}));
-            spans.extend(cell(node, MAX_CELL));
+            spans.extend(self.cell(node, &path, MAX_CELL));
             self.row(Row::Value(path), spans, rows);
         }
         if self.hits.paths.len() > self.shown {

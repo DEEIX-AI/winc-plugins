@@ -1,6 +1,6 @@
-//! Reads INI and Java properties files into a [`Node`]. All values are texts.
+//! Reads INI, Java properties and `.env` files into a [`Node`]. All values are texts.
 
-use crate::read::{Problem, Read, grouped};
+use crate::read::{Places, Problem, Read, grouped};
 use crate::value::{Kind, Node};
 use std::collections::HashMap;
 
@@ -200,4 +200,91 @@ fn unescape(text: &str) -> Option<String> {
         units.extend_from_slice(c.encode_utf16(&mut [0; 2]));
     }
     Some(String::from_utf16_lossy(&units))
+}
+
+/// Reads the variables of a `.env` file. A quoted value may have several lines.
+pub fn dotenv(text: &str) -> Read<Node> {
+    let places = Places::new(text);
+    let mut members = Members::new();
+    let mut next = 0;
+    while next < text.len() {
+        let start = next;
+        next = text[start..]
+            .find('\n')
+            .map_or(text.len(), |i| start + i + 1);
+        let row = &text[start..next];
+        let line = row.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+        let start = start + row.len() - line.len();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let at = places.at(start);
+        let (key, value) = match line.split_once('=') {
+            Some((key, value)) => (key.trim_end(), Some(value)),
+            None => (line.trim_end(), None),
+        };
+        let key = match key.strip_prefix("export") {
+            Some(rest) if rest.starts_with([' ', '\t']) => rest.trim_start(),
+            _ => key,
+        };
+        if key.is_empty() {
+            return fail("problem.key", at);
+        }
+        let Some(value) = value else {
+            if key.contains(char::is_whitespace) {
+                return fail("problem.equals", at);
+            }
+            let kind = Kind::Null;
+            members.push((key.to_owned(), Node { kind, at }));
+            continue;
+        };
+        let value = value.trim_start_matches([' ', '\t']);
+        let kind = match value.chars().next() {
+            Some(quote @ ('"' | '\'' | '`')) => {
+                let open = next - value.len() + 1;
+                let Some(length) = closing(&text[open..], quote) else {
+                    return fail("problem.string", places.at(open - 1));
+                };
+                let end = open + length + 1;
+                next = text[end..].find('\n').map_or(text.len(), |i| end + i + 1);
+                let inner = text[open..end - 1].replace("\r\n", "\n");
+                Kind::Text(if quote == '"' { expand(&inner) } else { inner })
+            }
+            _ => {
+                let comment = value.match_indices('#').map(|(i, _)| i);
+                let comment = { comment }.find(|i| *i == 0 || value[..*i].ends_with([' ', '\t']));
+                let value = &value[..comment.unwrap_or(value.len())];
+                Kind::Text(value.trim_end().to_owned())
+            }
+        };
+        members.push((key.to_owned(), Node { kind, at }));
+    }
+    object(members)
+}
+
+/// The length of `text` before `quote`. A backslash keeps a double quote from closing.
+fn closing(text: &str, quote: char) -> Option<usize> {
+    let mut escaped = false;
+    text.find(|c| {
+        let found = c == quote && !escaped;
+        escaped = c == '\\' && quote == '"' && !escaped;
+        found
+    })
+}
+
+/// `text` with its line breaks, quotes and backslashes for their escapes.
+fn expand(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match (c, if c == '\\' { chars.next() } else { None }) {
+            (_, Some('n')) => out.push('\n'),
+            (_, Some('r')) => out.push('\r'),
+            (_, Some('t')) => out.push('\t'),
+            (_, Some(c @ ('"' | '\\' | '$'))) => out.push(c),
+            (_, Some(c)) => out.extend(['\\', c]),
+            (c, None) => out.push(c),
+        }
+    }
+    out
 }

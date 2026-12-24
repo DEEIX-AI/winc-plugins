@@ -31,6 +31,7 @@ pub fn read(text: &str, language: &str, lines: bool) -> Read<(Node, Option<Probl
         "xml" => xml(text),
         "ini" => ini::ini(text),
         "properties" => ini::properties(text),
+        "dotenv" => ini::dotenv(text),
         _ => json(text, lines),
     }?;
     let mut repeated = None;
