@@ -64,7 +64,17 @@ impl Repo {
             true => host,
             false => host.split(':').next()?,
         };
-        let path = path.trim_matches('/');
+        let host = match host {
+            "ssh.github.com" | "www.github.com" => "github.com",
+            "altssh.gitlab.com" => "gitlab.com",
+            host if host.starts_with("github.com-") => "github.com",
+            host => host,
+        };
+        let path = path.trim_matches('/').split("/-/").next()?;
+        let path = match path.match_indices('/').nth(1) {
+            Some((end, _)) if host == "github.com" => &path[..end],
+            _ => path,
+        };
         let path = path.strip_suffix(".git").unwrap_or(path);
         let plain = |text: &str, more: &str| {
             !text.is_empty()
@@ -73,10 +83,7 @@ impl Repo {
         };
         let valid = plain(host, "-.:") && plain(path, "-._/~+") && path.contains('/');
         valid.then(|| Self {
-            host: match host {
-                "ssh.github.com" | "www.github.com" => "github.com".to_owned(),
-                host => host.to_owned(),
-            },
+            host: host.to_owned(),
             path: path.to_owned(),
         })
     }
