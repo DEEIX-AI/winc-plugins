@@ -49,7 +49,7 @@ fn summary(v: &Value) -> Summary {
     Summary {
         number: v["number"].as_u64().unwrap_or_default(),
         title: text(&v["title"]),
-        author: text(&v["author"]["login"]),
+        author: author(v),
         state: match v["state"].as_str() {
             Some("MERGED") => State::Merged,
             Some("CLOSED") => State::Closed,
@@ -225,9 +225,14 @@ fn verdict(state: &Value) -> Option<Verdict> {
     }
 }
 
+/// The author of `v`. GitHub has none when the account was deleted.
+fn author(v: &Value) -> String {
+    v["author"]["login"].as_str().unwrap_or("ghost").to_owned()
+}
+
 fn comment(v: &Value, at: &str) -> Comment {
     Comment {
-        author: text(&v["author"]["login"]),
+        author: author(v),
         at: text(&v[at]),
         body: text(&v["body"]),
         verdict: verdict(&v["state"]),
