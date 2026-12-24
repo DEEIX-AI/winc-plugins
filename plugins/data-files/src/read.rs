@@ -171,6 +171,7 @@ impl Json<'_> {
             Some('{') => {
                 self.i += 1;
                 Kind::Map(self.sequence('}', |json| {
+                    let at = json.at();
                     let key = match json.peek() {
                         Some('"' | '\'') => json.string()?,
                         _ => json.word("problem.key")?.to_owned(),
@@ -180,7 +181,8 @@ impl Json<'_> {
                         return json.fail("problem.colon");
                     }
                     json.space()?;
-                    Ok((key, json.value(depth + 1)?))
+                    let kind = json.value(depth + 1)?.kind;
+                    Ok((key, Node { kind, at }))
                 })?)
             }
             Some('[') => {
@@ -384,7 +386,8 @@ pub fn plain(text: &str) -> Kind {
 struct Open {
     node: Node,
     anchor: usize,
-    key: Option<String>,
+    /// The key whose value is read next, and its line and column.
+    key: Option<(String, (u32, u32))>,
     /// Whether `key` is the merge key `<<`.
     merge: bool,
     /// The values of the merge keys.
@@ -470,9 +473,12 @@ fn yaml(text: &str) -> Read<Node> {
                 Kind::List(items) => items.push(node),
                 Kind::Map(members) => match parent.key.take() {
                     Some(_) if parent.merge && node.is_container() => parent.merged.push(node),
-                    Some(key) => members.push((key, node)),
+                    Some((key, at)) => {
+                        let kind = node.kind;
+                        members.push((key, Node { kind, at }));
+                    }
                     None => {
-                        parent.key = Some(crate::write::plain(&node));
+                        parent.key = Some((crate::write::plain(&node), at));
                         parent.merge = merge_key;
                     }
                 },

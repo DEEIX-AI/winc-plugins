@@ -2,7 +2,7 @@
 
 use jsonpath_rust::query::queryable::Queryable;
 
-/// A value and where it starts in the source.
+/// A value and where it starts in the source, which is the key of a member.
 #[derive(Clone, Debug, Default)]
 pub struct Node {
     pub kind: Kind,
