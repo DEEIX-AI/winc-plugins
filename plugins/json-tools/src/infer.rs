@@ -114,10 +114,11 @@ pub fn format(text: &str) -> Option<&'static str> {
         return text.parse::<Ipv6Addr>().is_ok().then_some("ipv6");
     }
     let (user, host) = text.split_once('@')?;
-    let labels = host.split('.').all(|part| !part.is_empty());
+    let label = |c: char| c.is_alphanumeric() || c == '-';
+    let labels = (host.split('.')).all(|part| !part.is_empty() && part.chars().all(label));
     let labels = labels && !host.ends_with(|c: char| c.is_ascii_digit());
     let email = !user.is_empty() && !user.contains(['/', ':']) && host.contains('.');
-    (email && labels && !host.contains(['@', '/', ':'])).then_some("email")
+    (email && labels).then_some("email")
 }
 
 /// An RFC 3339 or RFC 2822 time with an offset.
