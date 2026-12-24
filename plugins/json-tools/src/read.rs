@@ -505,7 +505,8 @@ fn merge(node: &mut Node, merged: Vec<Node>) {
         Kind::List(items) => items,
         kind => vec![kind.into()],
     });
-    for source in sources {
+    for mut source in sources {
+        keep_last(&mut source, &mut None);
         let Kind::Map(added) = source.kind else {
             continue;
         };
