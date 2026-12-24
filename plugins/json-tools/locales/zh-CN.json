@@ -24,7 +24,7 @@
   "problem.escape": "转义中应为十六进制数字。",
   "problem.alias": "别名没有对应的锚点。",
   "problem.aliases": "别名重复的值过多。",
-  "problem.repeated": "键 {detail} 的这个值被后面的值取代。",
+  "problem.repeated": "键“{detail}”的这个值被后面的值取代。",
   "rows": "行数过多，请折叠一部分或缩小搜索范围。",
   "more": "还有 {n} 项…",
   "before": "前面还有 {n} 项…",

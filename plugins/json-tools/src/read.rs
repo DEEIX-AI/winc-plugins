@@ -13,7 +13,7 @@ const MAX_ALIASED: usize = 1_000_000;
 pub struct Problem {
     /// The locale key of the message.
     pub key: &'static str,
-    /// The parser's own words, empty when `key` says everything.
+    /// The parser's own words or the repeated key, empty when `key` says everything.
     pub detail: String,
     pub at: (u32, u32),
 }

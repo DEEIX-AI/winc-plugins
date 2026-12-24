@@ -24,7 +24,7 @@
   "problem.escape": "expected hexadecimal digits in the escape.",
   "problem.alias": "the alias names no anchor above it.",
   "problem.aliases": "the aliases repeat too many values.",
-  "problem.repeated": "a later value replaces this value of the key {detail}.",
+  "problem.repeated": "a later value replaces this value of the key “{detail}”.",
   "rows": "Too many rows. Collapse some or narrow the search.",
   "more": "{n} more…",
   "before": "{n} before…",

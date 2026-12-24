@@ -643,7 +643,10 @@ impl View {
 
     fn describe(&self, problem: &read::Problem) -> String {
         let messages = self.link.host.messages();
-        let detail = clip(&problem.detail, MAX_CODE);
+        let detail = match problem.key {
+            "problem.repeated" => clip(&one_line(&problem.detail), MAX_CELL),
+            _ => clip(&problem.detail, MAX_CODE),
+        };
         let reason = messages.format(problem.key, &[("detail", &detail)]);
         let (line, column) = problem.at;
         let args = [
