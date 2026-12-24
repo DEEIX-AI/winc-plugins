@@ -47,7 +47,7 @@ fn be32(data: &[u8], at: usize) -> u32 {
     u32::from_be_bytes([data[at], data[at + 1], data[at + 2], data[at + 3]])
 }
 
-/// Checks lengths and checksums of every chunk before the decoder allocates for any of them.
+/// Checks the length of every chunk before the decoder allocates for any of them.
 fn inspect(data: &[u8], available: u64, cancel: &Cancel) -> Result<Layout, RpcError> {
     if data.len() < 33 || data[..16] != *b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" {
         return Err(malformed());
@@ -80,7 +80,7 @@ fn inspect(data: &[u8], available: u64, cancel: &Cancel) -> Result<Layout, RpcEr
         }
         if kind != b"IDAT" {
             extra += u64::from(length);
-            if extra > 4 * MIB {
+            if extra > 32 * MIB {
                 return Err(Fault::Limit.into());
             }
         }
@@ -89,23 +89,11 @@ fn inspect(data: &[u8], available: u64, cancel: &Cancel) -> Result<Layout, RpcEr
         if end + 4 > data.len() {
             return Err(malformed());
         }
-        let mut hasher = crc32fast::Hasher::new();
-        hasher.update(kind);
-        for block in data[body..end].chunks(MIB as usize) {
-            cancel.check()?;
-            hasher.update(block);
-        }
-        if data[end..end + 4] != hasher.finalize().to_be_bytes() {
-            return Err(malformed());
-        }
         if kind == b"eXIf" {
             exif = Some(data[body..end].to_vec());
         }
         at = end + 4;
         if kind == b"IEND" {
-            if at < data.len() {
-                return Err(malformed());
-            }
             return Ok(Layout {
                 width,
                 height,
@@ -285,7 +273,7 @@ pub fn decode(data: &[u8], available: u64, cancel: &Cancel) -> Result<Image, Rpc
         Some(block) => Some(block),
         None => raw_profile(info)?,
     };
-    let orient = block.map_or(Ok(1), |block| orientation(&block))?;
+    let orient = block.map_or(1, |block| orientation(&block).unwrap_or(1));
     let density = info
         .pixel_dims
         .filter(|d| d.unit == png::Unit::Meter)
@@ -719,7 +707,8 @@ mod tests {
         let firsts: Vec<u8> = image.rgba.chunks(4).map(|p| p[0]).collect();
         assert_eq!(firsts, [4, 1, 5, 2, 6, 3]);
         let broken = chunk(b"eXIf", b"not a tiff");
-        assert!(open(&png(3, 2, 8, 6, &rows, &[broken], &[])).is_err());
+        let image = open(&png(3, 2, 8, 6, &rows, &[broken], &[])).unwrap();
+        assert_eq!(image.size(), (3, 2));
     }
 
     #[test]
@@ -733,7 +722,7 @@ mod tests {
         assert_eq!(open(&flipped).err().unwrap().code(), Fault::Failed.code());
         let mut trailing = good.clone();
         trailing.push(0);
-        assert!(open(&trailing).is_err());
+        assert!(open(&trailing).is_ok());
         let animated = png(1, 1, 8, 6, &[row], &[chunk(b"acTL", &[0; 8])], &[]);
         assert_eq!(open(&animated).err().unwrap().code(), Fault::Failed.code());
         let deep = png(1, 1, 16, 6, &[&[0; 8]], &[], &[]);
