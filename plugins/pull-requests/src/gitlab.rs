@@ -75,6 +75,12 @@ fn merge(v: &Value, squash: &str) -> Merge {
         _ => "merge.blocked",
     };
     let can = v["user"]["can_merge"] == true && v["state"] == "opened";
+    let running = v["head_pipeline"]["status"].as_str().map(checks) == Some(Checks::Running);
+    let waits = match status {
+        "merge.ci" | "merge.approval" | "merge.discussions" => true,
+        "merge.ready" => running,
+        _ => false,
+    };
     let methods = match squash {
         "always" => vec![Method::Squash],
         "never" => vec![Method::Merge],
@@ -85,7 +91,7 @@ fn merge(v: &Value, squash: &str) -> Merge {
         status,
         ready: status == "merge.ready",
         now: can && status == "merge.ready",
-        later: can && status == "merge.ci",
+        later: can && waits,
         methods,
     }
 }
@@ -465,7 +471,8 @@ impl Client {
                 self.send(
                     "PUT",
                     &self.of(pull, "/merge"),
-                    json!({"sha":pull.head,"squash":squash,"auto_merge":later}),
+                    json!({"sha":pull.head,"squash":squash,"auto_merge":later,
+                        "merge_when_pipeline_succeeds":later}),
                 )
             }
             Action::Unschedule => self.post(pull, "cancel_merge_when_pipeline_succeeds", json!({})),
