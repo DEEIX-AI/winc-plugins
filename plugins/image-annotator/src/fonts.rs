@@ -12,11 +12,16 @@ use winc_plugin::{Cancel, RpcError};
 const BUILT_IN: &[u8] = include_bytes!("Aileron-Regular.ttf");
 
 #[cfg(target_os = "macos")]
-const FAMILIES: [&str; 3] = ["PingFang SC", "Hiragino Sans GB", "Songti SC"];
+pub const FAMILIES: [&str; 4] = [
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Songti SC",
+    "Apple SD Gothic Neo",
+];
 #[cfg(windows)]
-const FAMILIES: [&str; 3] = ["Microsoft YaHei", "SimSun", "DengXian"];
+pub const FAMILIES: [&str; 3] = ["Microsoft YaHei", "SimSun", "DengXian"];
 #[cfg(not(any(target_os = "macos", windows)))]
-const FAMILIES: [&str; 3] = [
+pub const FAMILIES: [&str; 3] = [
     "Noto Sans CJK SC",
     "Source Han Sans SC",
     "WenQuanYi Micro Hei",
@@ -49,7 +54,7 @@ impl std::ops::Deref for Data {
 
 fn map(path: &Path) -> Option<Data> {
     let file = std::fs::File::open(path).ok()?;
-    // The map is only read, and a font file that changes while mapped yields at worst a bad glyph.
+    // SAFETY: the map is only read.
     let map = unsafe { Mmap::map(&file) }.ok()?;
     Some(Data::Mapped(map))
 }
@@ -334,7 +339,9 @@ fn font_files() -> Vec<PathBuf> {
         collect(&root, &mut files, &|path| {
             matches!(
                 path.file_name().and_then(|n| n.to_str()),
-                Some("PingFang.ttc" | "Hiragino Sans GB.ttc" | "Songti.ttc")
+                Some(
+                    "PingFang.ttc" | "Hiragino Sans GB.ttc" | "Songti.ttc" | "AppleSDGothicNeo.ttc"
+                )
             )
         });
     }

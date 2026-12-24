@@ -11,13 +11,10 @@ mod selftest;
 use winc_plugin::Messages;
 
 fn messages() -> Messages {
-    Messages::new(
-        &[
-            ("en-US", include_str!("../locales/en-US.json")),
-            ("zh-CN", include_str!("../locales/zh-CN.json")),
-        ],
-        protocol::fault_key,
-    )
+    let fonts = |separator: &str| fonts::FAMILIES.join(separator);
+    let en = include_str!("../locales/en-US.json").replace("{fonts}", &fonts(", "));
+    let zh = include_str!("../locales/zh-CN.json").replace("{fonts}", &fonts("、"));
+    Messages::new(&[("en-US", &en), ("zh-CN", &zh)], protocol::fault_key)
 }
 
 fn main() {
