@@ -11,7 +11,7 @@
   "permissions": [
     { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-typst" },
     { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-typst.exe" },
-    "file"
+    { "kind": "file", "scope": "all" }
   ],
   "main": {
     "command": {
