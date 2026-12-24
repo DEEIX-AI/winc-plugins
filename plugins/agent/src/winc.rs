@@ -341,7 +341,8 @@ pub fn release_terminal(host: &Host, cancel: &Cancel, id: u64) -> Result<(), Fai
     .map(|_| ())
 }
 
-/// `winc/showDiff` between two texts of a file.
+/// `winc/showDiff` between two texts of a file. Winc names the left side, and takes the language
+/// from the file name on the right.
 pub fn show_diff(
     host: &Host,
     cancel: &Cancel,
@@ -352,7 +353,7 @@ pub fn show_diff(
     let params = json!({
         "id": id,
         "title": title,
-        "left": {"title": name, "text": left},
+        "left": {"text": left},
         "right": {"title": name, "text": right},
     });
     call(host, "winc/showDiff", params, TIMEOUT, cancel).map(|_| ())
