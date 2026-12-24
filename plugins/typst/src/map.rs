@@ -42,6 +42,8 @@ pub struct SourceMap {
     anchors: Vec<Anchor>,
     /// Height of all earlier pages, for every page.
     tops: Vec<f64>,
+    /// Where the document starts and ends on the pages.
+    range: Option<(Place, Place)>,
 }
 
 /// The byte a span and an offset in its text refer to.
@@ -75,10 +77,11 @@ struct Walk {
     spots: Vec<(usize, Place)>,
     asides: Vec<(usize, Place)>,
     headings: Vec<(usize, Place)>,
+    range: Option<(Place, Place)>,
 }
 
 impl Walk {
-    fn add(&mut self, (span, offset): (Span, usize), point: Point) {
+    fn add(&mut self, (span, offset): (Span, usize), point: Point, height: Abs) {
         let Some(&(start, end)) = self.ranges.get(&span) else {
             return;
         };
@@ -95,6 +98,19 @@ impl Walk {
             &mut self.spots
         };
         list.push(((start + offset).min(end), place));
+        if self.skipped.is_empty() {
+            let bottom = Place {
+                y: place.y + height.to_pt(),
+                ..place
+            };
+            let (first, last) = self.range.get_or_insert((place, bottom));
+            if place.key() < first.key() {
+                *first = place;
+            }
+            if bottom.key() > last.key() {
+                *last = bottom;
+            }
+        }
     }
 
     fn walk(&mut self, frame: &Frame, ts: Transform) {
@@ -117,21 +133,25 @@ impl Walk {
                     self.open_headings.retain(|open| open != location);
                 }
                 FrameItem::Text(text) => {
-                    let ascender = text.font.metrics().ascender.at(text.size);
+                    let metrics = text.font.metrics();
+                    let ascender = metrics.ascender.at(text.size);
+                    let height = ascender - metrics.descender.at(text.size);
                     let mut x = Abs::zero();
                     let mut last = None;
                     for glyph in &text.glyphs {
                         if last != Some(glyph.span.0) {
                             last = Some(glyph.span.0);
                             let span = (glyph.span.0, glyph.span.1.into());
-                            self.add(span, Point::new(x, -ascender).transform(here));
+                            self.add(span, Point::new(x, -ascender).transform(here), height);
                         }
                         x += glyph.x_advance.at(text.size);
                     }
                 }
-                FrameItem::Shape(_, span) | FrameItem::Image(_, _, span) => {
-                    self.add((*span, 0), origin);
+                FrameItem::Shape(shape, span) => {
+                    let height = shape.geometry.bbox(None).max.y;
+                    self.add((*span, 0), origin, height);
                 }
+                FrameItem::Image(_, size, span) => self.add((*span, 0), origin, size.y),
                 FrameItem::Link(..) => {}
             }
         }
@@ -179,6 +199,7 @@ impl SourceMap {
             spots: vec![],
             asides: vec![],
             headings: vec![],
+            range: None,
         };
         ranges(source.root(), 0, &mut walk.ranges);
         let mut tops = vec![];
@@ -245,7 +266,13 @@ impl SourceMap {
             asides,
             anchors,
             tops,
+            range: walk.range,
         }
+    }
+
+    /// Where a document that is only a part of the pages starts and ends on them.
+    pub fn range(&self) -> Option<(Place, Place)> {
+        self.range
     }
 
     fn offset(&self, page: usize, y: f64) -> f64 {

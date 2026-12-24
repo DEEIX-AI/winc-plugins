@@ -160,7 +160,12 @@ fn open(mut spec: Value, shown: bool) -> Result<(View, Value), RpcError> {
     if doc.missing_cjk {
         body["fontWarning"] = json!(tr("glyphs"));
     }
-    Ok((View { doc, spec, caps }, body))
+    let view = View { doc, spec, caps };
+    if let Some((start, end)) = view.doc.range() {
+        let range = json!({"start":view.point(start),"end":view.point(end)});
+        body["result"]["sourceRange"] = range;
+    }
+    Ok((view, body))
 }
 
 fn position(pos: PagedPosition) -> Value {

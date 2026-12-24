@@ -163,6 +163,12 @@ impl Snapshot {
         self.map().jump(at, offset(text, at)?)
     }
 
+    /// The start and the end of a document that is only a part of the pages.
+    pub fn range(&self) -> Option<(Place, Place)> {
+        let part = self.world.document().id() != self.world.main();
+        part.then(|| self.map().range()).flatten()
+    }
+
     pub fn place(&self, line: usize, anchors: usize) -> Option<(Place, &[Anchor])> {
         self.map().place(line, anchors)
     }

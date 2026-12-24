@@ -212,6 +212,15 @@ fn a_part_is_shown_in_the_document_that_includes_it() {
     assert_eq!(winc.pages(), 3);
     assert_eq!(winc.text(0), "First");
 
+    // Winc learns where the part starts and ends, and nothing for a whole document.
+    let range = winc.layout()["result"]["sourceRange"].take();
+    assert_eq!(range["start"]["index"], 1, "{range}");
+    assert_eq!(range["end"]["index"], 1, "{range}");
+    let y = |end: &str| range[end]["y"].as_f64().unwrap();
+    assert!(y("end") - y("start") > 20.0, "{range}");
+    let whole = Winc::open(&folder, "main.typ").layout();
+    assert_eq!(whole["result"]["sourceRange"], Value::Null, "{whole}");
+
     // The source scrolls with its own page, also from its first and its last line.
     for line in [1, 3, 5] {
         let reply = winc.map("scroll", source(line));
