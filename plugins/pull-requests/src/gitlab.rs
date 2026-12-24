@@ -476,8 +476,9 @@ impl Client {
             }
         }
         let whole = check(pipeline, &project);
-        let failed = |job: &Check| job.state == Checks::Failed;
-        if jobs.is_empty() || failed(&whole) && !jobs.iter().any(failed) {
+        let shown = jobs.iter().any(|job| job.state == whole.state);
+        let matters = matches!(whole.state, Checks::Failed | Checks::Running);
+        if jobs.is_empty() || matters && !shown {
             jobs.push(Check {
                 name: "Pipeline".to_owned(),
                 job: None,
