@@ -621,6 +621,9 @@ impl View {
                     self.selected.get_or_insert_default();
                 }
                 self.search();
+                if first && !self.searching() {
+                    self.uncover();
+                }
             }
             Err(problem) if problem.key == "empty" || doc.text.trim().is_empty() => {
                 self.data.root = None;
@@ -715,9 +718,14 @@ impl View {
     /// Leaves the search and shows the selected value in the tree.
     fn reveal(&mut self) {
         self.clear();
+        self.show();
+    }
+
+    /// Shows the row of the selected value.
+    fn show(&mut self) {
         self.uncover();
         self.draw();
-        if self.current().is_none() {
+        if self.current().is_none() && !self.columns {
             self.open.clear();
             self.uncover();
             self.draw();
@@ -825,9 +833,7 @@ impl View {
             ("winc/change", "mode") => {
                 self.columns = p["value"] == 1;
                 if !self.searching() {
-                    self.uncover();
-                    self.draw();
-                    self.scroll();
+                    self.show();
                 }
             }
             ("winc/change", "save") => {
@@ -850,23 +856,27 @@ impl View {
 
     fn key(&mut self, key: &str) {
         match key {
-            "escape" if self.searching() => self.clear(),
+            "escape" if self.searching() => self.reveal(),
             "enter" if self.searching() => {
                 if self.selected.is_none() {
                     self.key("down");
                 }
-                self.reveal();
+                if self.selected.is_some() {
+                    self.reveal();
+                }
             }
             "escape" if self.columns => {
                 if let Some(path) = &mut self.selected {
                     path.pop();
                 }
+                self.show();
             }
             "enter" if self.columns => {
                 let path = self.selected.as_deref().unwrap_or_default();
                 let node = self.data.root.as_ref().and_then(|root| root.at_path(path));
                 if let Some((seg, _)) = node.and_then(|node| node.child(0)) {
                     self.select([path, &[seg]].concat());
+                    self.show();
                 }
             }
             "enter" => {
@@ -885,6 +895,13 @@ impl View {
                 };
                 let path = match self.rows.get(next) {
                     Some(Row::Value(path)) => Some(path.clone()),
+                    Some(Row::More(path) | Row::Before(path))
+                        if self.columns
+                            && !self.searching()
+                            && !self.beside_selected(&[path, &[Seg::Index(0)][..]].concat()) =>
+                    {
+                        None
+                    }
                     _ => self.extend(next),
                 };
                 if let Some(path) = path
