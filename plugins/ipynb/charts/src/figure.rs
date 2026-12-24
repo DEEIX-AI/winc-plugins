@@ -458,7 +458,7 @@ fn draw_cartesian(fig: &mut Cartesian, tr: &Translate) -> Option<(String, Vec<Ho
     let ydom = domain(ya, fig, false);
 
     let top = PAD
-        + if fig.title.is_empty() {
+        + if fig.title.text.is_empty() {
             6.0
         } else {
             FS_TITLE + 12.0
@@ -513,21 +513,7 @@ fn draw_cartesian(fig: &mut Cartesian, tr: &Translate) -> Option<(String, Vec<Ho
     let mut out = String::new();
     let mut hot: Vec<Hotspot> = Vec::new();
 
-    if !fig.title.is_empty() {
-        let title = ellipsize(&fig.title, FS_TITLE, w - 2.0 * PAD);
-        text(
-            &mut out,
-            w / 2.0,
-            PAD + FS_TITLE,
-            &title,
-            &TextOpts {
-                size: FS_TITLE,
-                bold: true,
-                cls: "title",
-                ..TextOpts::default()
-            },
-        );
-    }
+    draw_title(&mut out, &fig.title, w, (left, right));
 
     // 网格
     let mut grid = String::new();

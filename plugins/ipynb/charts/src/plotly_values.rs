@@ -3,7 +3,7 @@
 use crate::Translate;
 use crate::py::*;
 use crate::scales::{format_date, format_value, parse_date, to_datetime};
-use crate::shapes::{ColorBar, LegendItem, Tip, Val};
+use crate::shapes::{ColorBar, LegendItem, Tip, Title, Val};
 use crate::svg::{
     ColorScale, PLOTLY_COLORWAY, named_scale, named_scale_value, parse_color_value, stops_scale,
 };
@@ -105,8 +105,37 @@ impl<'a> Ctx<'a> {
         self.colorway[index % self.colorway.len()].clone()
     }
 
-    pub(crate) fn title(&self) -> String {
-        plain(self.layout.get("title"))
+    /// 标题和它的位置，没有写明的部分依次取模板中的值和 Plotly 的默认值。
+    pub(crate) fn title(&self) -> Title {
+        let own = self.layout.get("title");
+        let base = self.template.get("layout").and_then(|l| l.get("title"));
+        let given = |name: &'static str| {
+            [own, base]
+                .into_iter()
+                .filter_map(move |title| title?.get(name))
+        };
+        let x = given("x")
+            .filter_map(|v| finite(Some(v)))
+            .find(|x| (0.0..=1.0).contains(x))
+            .unwrap_or(0.5);
+        let anchor = given("xanchor")
+            .filter_map(Value::as_str)
+            .find(|a| matches!(*a, "auto" | "left" | "center" | "right"))
+            .unwrap_or("auto");
+        Title {
+            text: plain(own),
+            x,
+            anchor: match anchor {
+                "left" => "start",
+                "right" => "end",
+                "auto" if x <= 1.0 / 3.0 => "start",
+                "auto" if x >= 2.0 / 3.0 => "end",
+                _ => "middle",
+            },
+            paper: given("xref")
+                .find_map(Value::as_str)
+                .is_some_and(|r| r == "paper"),
+        }
     }
 
     pub(crate) fn legend_title(&self) -> Option<String> {

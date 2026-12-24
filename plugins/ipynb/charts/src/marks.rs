@@ -730,28 +730,14 @@ pub(crate) fn draw_pie(fig: &Pie) -> Option<(String, Vec<Hotspot>)> {
     let mut out = String::new();
     let mut hots = Vec::new();
     let top = PAD
-        + if fig.title.is_empty() {
+        + if fig.title.text.is_empty() {
             0.0
         } else {
             FS_TITLE + 12.0
         };
     let leg_w = legend_width(&fig.legend, &fig.legend_title, fig.width);
     let right = w - PAD - leg_w;
-    if !fig.title.is_empty() {
-        let title = crate::svg::ellipsize(&fig.title, FS_TITLE, w - 2.0 * PAD);
-        text(
-            &mut out,
-            w / 2.0,
-            PAD + FS_TITLE,
-            &title,
-            &TextOpts {
-                size: FS_TITLE,
-                bold: true,
-                cls: "title",
-                ..TextOpts::default()
-            },
-        );
-    }
+    draw_title(&mut out, &fig.title, w, (PAD, right));
     let r = crate::py::py_min(right - PAD, h - PAD - top) / 2.0 - 4.0;
     if r < 20.0 {
         return None;
