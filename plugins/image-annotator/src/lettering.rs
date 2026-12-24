@@ -16,7 +16,7 @@ fn invalid_text(key: &'static str) -> RpcError {
     RpcError::new(Fault::Invalid.code(), key)
 }
 
-fn text_error() -> RpcError {
+pub fn text_error() -> RpcError {
     invalid_text("text")
 }
 
@@ -144,6 +144,8 @@ fn choose_font(
 pub struct Laid {
     pub font: Arc<Font>,
     pub lines: Vec<(i64, i64, String)>,
+    /// The height the lines need. A lower box is laid out as if it had this height.
+    pub height: f64,
 }
 
 pub fn layout(mark: &Mark, cancel: &Cancel) -> Result<Laid, RpcError> {
@@ -181,10 +183,9 @@ pub fn layout(mark: &Mark, cancel: &Cancel) -> Result<Laid, RpcError> {
     }
     // Every line shares one baseline grid, even for a lone punctuation mark.
     let step = round_even(size as f64 * 1.2).max(above + below);
-    let room = height - (lines.len() as i64 - 1) as f64 * step as f64 - below as f64;
-    if above as f64 > room {
-        return Err(text_error());
-    }
+    let rest = ((lines.len() as i64 - 1) * step + below) as f64;
+    let needed = above as f64 + rest;
+    let room = height.max(needed) - rest;
     let (ascent, descent) = font.metrics();
     let ideal = round_even(step as f64 * f64::from(ascent) / f64::from(ascent + descent));
     let baseline = ideal.max(above).min(room as i64);
@@ -193,7 +194,11 @@ pub fn layout(mark: &Mark, cancel: &Cancel) -> Result<Laid, RpcError> {
         .enumerate()
         .map(|(i, (dx, line))| (dx, baseline + i as i64 * step, line))
         .collect();
-    Ok(Laid { font, lines })
+    Ok(Laid {
+        font,
+        lines,
+        height: needed,
+    })
 }
 
 pub fn draw(mask: &mut Mask, mark: &Mark, x: f64, y: f64, cancel: &Cancel) -> Result<(), RpcError> {

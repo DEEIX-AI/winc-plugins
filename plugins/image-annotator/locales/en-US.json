@@ -16,7 +16,7 @@
   "format": "Only static PNG images with up to 8 bits per channel can be edited. Choose Open With > Winc image preview to view this one.",
   "noFont": "Install a Chinese font listed in README.md and restart Winc.",
   "glyph": "Some characters are missing. Change the text or install a font from README.md.",
-  "text": "The text does not fit. Enlarge the box or reduce the font size.",
+  "text": "The text does not fit. Shorten it or split it into separate boxes.",
   "summary": "PNG {width:n} × {height:n}, {side:n} × {side:n} tile at 2× averaged {ms} ms.",
   "unknown": "unavailable",
   "selftestFailed": "Check that the PNG is readable and the plugin folder is writable.",

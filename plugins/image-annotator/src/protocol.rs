@@ -184,7 +184,13 @@ fn is_colour(text: &str) -> bool {
     text.len() == 7 && text.starts_with('#') && text[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn parse_mark(obj: &Value, limits: &Limits, cancel: &Cancel) -> Result<Mark, RpcError> {
+/// Reads a mark for an image of `height` pixels. A text box grows to the height of its text.
+fn parse_mark(
+    obj: &Value,
+    limits: &Limits,
+    height: u32,
+    cancel: &Cancel,
+) -> Result<Mark, RpcError> {
     let kind_name = obj["kind"].as_str().ok_or_else(invalid)?;
     let colour = obj["color"].as_str().ok_or_else(invalid)?;
     require(is_colour(colour))?;
@@ -257,7 +263,20 @@ fn parse_mark(obj: &Value, limits: &Limits, cancel: &Cancel) -> Result<Mark, Rpc
         return Err(limit());
     }
     if mark.kind == Kind::Text {
-        lettering::layout(&mark, cancel)?;
+        let laid = lettering::layout(&mark, cancel)?;
+        let height = f64::from(height);
+        if laid.height > height {
+            return Err(lettering::text_error());
+        }
+        // Winc draws lines 1.2 font sizes apart and clips them to the box.
+        let shown = laid.lines.len() as f64 * mark.size * 1.2;
+        let needed = shown.min(height).max(laid.height);
+        if let Some(rect) = &mut mark.rect
+            && rect[3] < needed
+        {
+            rect[3] = needed;
+            rect[1] = rect[1].min(height - needed);
+        }
     }
     Ok(mark)
 }
@@ -520,7 +539,7 @@ impl State {
             _ => {
                 require(number(&op["index"])? == 0)?;
                 if kind == "add" || kind == "replace" {
-                    let mark = parse_mark(&op["object"], &limits, cancel)?;
+                    let mark = parse_mark(&op["object"], &limits, m.image.height, cancel)?;
                     cancel.check()?;
                     if kind == "add" {
                         if m.history.current().marks.len() as u64 >= limits.page_objects {
@@ -714,7 +733,7 @@ mod tests {
     use super::*;
 
     fn parse(value: Value) -> Result<Mark, RpcError> {
-        parse_mark(&value, &LIMITS, &Cancel::default())
+        parse_mark(&value, &LIMITS, 100, &Cancel::default())
     }
 
     fn code(result: Result<Mark, RpcError>) -> i32 {
