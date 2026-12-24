@@ -311,20 +311,6 @@ fn duration(seconds: i64) -> String {
     }
 }
 
-/// `body` without the hidden comments that templates leave in it.
-fn clean(body: &str) -> String {
-    let mut out = String::new();
-    let mut rest = body;
-    while let Some(start) = rest.find("<!--") {
-        out += &rest[..start];
-        rest = rest[start..]
-            .split_once("-->")
-            .map_or("", |(_, after)| after);
-    }
-    out += rest;
-    out.replace("\r\n", "\n").trim().to_owned()
-}
-
 /// The index in an identifier such as `f12`.
 fn index(id: &str, prefix: &str) -> Option<usize> {
     id.strip_prefix(prefix)?.parse().ok()
@@ -1657,7 +1643,8 @@ impl View {
     /// The Markdown in `body`, cut to `max` characters, with links for its references.
     fn linked(&self, body: &str, max: usize) -> String {
         let merges = matches!(self.client, Some(Client::GitLab(_)));
-        link(&clip(&clean(body), max), merges)
+        let body = clip(&body.replace("\r\n", "\n"), max);
+        link(&body, merges).trim().to_owned()
     }
 
     /// The nodes of a description and the comments on it.
@@ -1705,7 +1692,12 @@ impl View {
                     }
                     return Some(json!({"type":"box","gap":4,"children":nodes}));
                 }
-                let body = clean(&first.body);
+                let mut body = first.body.trim_start();
+                while let Some(hidden) = body.strip_prefix("<!--")
+                    && let Some((_, after)) = hidden.split_once("-->")
+                {
+                    body = after.trim_start();
+                }
                 let body = clip(body.lines().next().unwrap_or_default(), MAX_NAME);
                 Some(
                     json!({"type":"box","id":format!("u{i}"),"click":true,"gap":2,"children":[

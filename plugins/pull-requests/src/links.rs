@@ -1,4 +1,5 @@
-//! Turns references such as `#12` in Markdown into links that the page handles.
+//! Turns references such as `#12` in Markdown into links that the page handles, and images from the
+//! web, which Winc does not load, into links to them.
 
 /// Links made in one text.
 const MAX_LINKS: usize = 200;
@@ -74,8 +75,40 @@ fn skip(rest: &str) -> Option<usize> {
     }
 }
 
-/// `source` with links in place of the references outside code and other links. With `merges`,
-/// `!12` is a reference too.
+/// A link to the web image at the start of `rest`, and the length of the image. `before` is the
+/// text before it.
+fn image(before: &str, rest: &str) -> Option<(String, usize)> {
+    // Whether an HTML link is open.
+    let linked = || before.rfind("<a ") > before.rfind("</a");
+    let name = |text: &str| match text.trim() {
+        "" => "image".to_owned(),
+        text => text.to_owned(),
+    };
+    if let Some(after) = rest.strip_prefix("![") {
+        let (text, after) = after.split_once("](")?;
+        let (target, _) = after.split_once(')')?;
+        let plain = !text.contains(['[', ']', '\n']) && !linked();
+        return (plain && target.starts_with("https://")).then(|| {
+            let length = "![](".len() + text.len() + target.len() + 1;
+            (format!("[{}]({target})", name(text)), length)
+        });
+    }
+    let (tag, _) = rest.strip_prefix("<img ")?.split_once('>')?;
+    let value = |key: &str| {
+        let (_, after) = tag.split_once(&format!("{key}=\""))?;
+        Some(after.split_once('"')?.0)
+    };
+    let source = value("src").filter(|source| source.starts_with("https://"))?;
+    let name = name(value("alt").unwrap_or_default());
+    let link = match linked() {
+        true => name,
+        false => format!("<a href=\"{source}\">{name}</a>"),
+    };
+    Some((link, "<img ".len() + tag.len() + 1))
+}
+
+/// `source` without its hidden comments and with links in place of the references and images
+/// outside code and other links. With `merges`, `!12` is a reference too.
 pub fn link(source: &str, merges: bool) -> String {
     let mut out = String::with_capacity(source.len());
     let mut open: Option<(char, usize)> = None;
@@ -98,6 +131,16 @@ pub fn link(source: &str, merges: bool) -> String {
                 rest = &rest[line.len()..];
                 continue;
             }
+        }
+        let hidden = rest.strip_prefix("<!--");
+        if let Some((_, after)) = hidden.and_then(|text| text.split_once("-->")) {
+            rest = after;
+            continue;
+        }
+        if let Some((link, length)) = image(&out, rest) {
+            out += &link;
+            rest = &rest[length..];
+            continue;
         }
         let reference = rest.starts_with('#') || merges && rest.starts_with('!');
         let before = out.chars().next_back();
