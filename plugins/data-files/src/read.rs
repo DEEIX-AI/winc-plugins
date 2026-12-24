@@ -1,5 +1,6 @@
-//! Reads JSON, YAML and TOML into a [`Node`].
+//! Reads a document into a [`Node`]. JSON, YAML and TOML are read here.
 
+use crate::ini;
 use crate::value::{Kind, Node};
 use saphyr_parser::{Event, Parser, ScalarStyle};
 use std::collections::{HashMap, HashSet};
@@ -18,7 +19,7 @@ pub struct Problem {
     pub at: (u32, u32),
 }
 
-type Read<T> = Result<T, Problem>;
+pub type Read<T> = Result<T, Problem>;
 
 /// Reads `text` of the language `language`. `lines` reads any number of JSON values.
 /// The problem is the first key that an object repeats.
@@ -26,6 +27,8 @@ pub fn read(text: &str, language: &str, lines: bool) -> Read<(Node, Option<Probl
     let mut node = match language {
         "yaml" => yaml(text),
         "toml" => toml(text),
+        "ini" => ini::ini(text),
+        "properties" => ini::properties(text),
         _ => json(text, lines),
     }?;
     let mut repeated = None;
@@ -61,6 +64,31 @@ fn keep_last(node: &mut Node, repeated: &mut Option<Problem>) {
         }
         _ => {}
     }
+}
+
+/// Puts the values with the same key into one list, in the place of the first.
+pub fn grouped(members: Vec<(String, Node)>) -> Vec<(String, Node)> {
+    let mut out: Vec<(String, Node)> = Vec::new();
+    // The place of each key in `out`, and whether its values are in a list already.
+    let mut index: HashMap<String, (usize, bool)> = HashMap::new();
+    for (key, node) in members {
+        let Some((i, many)) = index.get_mut(&key) else {
+            index.insert(key.clone(), (out.len(), false));
+            out.push((key, node));
+            continue;
+        };
+        let list = &mut out[*i].1;
+        if !*many {
+            let at = list.at;
+            let first = std::mem::take(list);
+            let kind = Kind::List(vec![first]);
+            (*list, *many) = (Node { kind, at }, true);
+        }
+        if let Kind::List(items) = &mut list.kind {
+            items.push(node);
+        }
+    }
+    out
 }
 
 /// Reads one JSON value. Comments, trailing commas and the other additions of JSON5

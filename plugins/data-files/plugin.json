@@ -29,7 +29,7 @@
         "icon": "winc:list",
         "where": "preview",
         "preview": {
-          "languages": ["json", "yaml", "toml"]
+          "languages": ["json", "yaml", "toml", "ini", "properties"]
         }
       }
     ]

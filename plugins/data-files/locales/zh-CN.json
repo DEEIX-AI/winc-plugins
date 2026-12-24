@@ -20,6 +20,8 @@
   "problem.colon": "键后面应有冒号。",
   "problem.value": "此处应为值。",
   "problem.comma": "此处应为逗号或右括号。",
+  "problem.section": "节名缺少右方括号。",
+  "problem.equals": "键后面应有等号。",
   "problem.string": "文本缺少右引号。",
   "problem.escape": "转义中应为十六进制数字。",
   "problem.alias": "别名位于它自己的锚点之内。",

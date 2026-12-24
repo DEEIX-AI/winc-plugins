@@ -20,6 +20,8 @@
   "problem.colon": "expected a colon after the key.",
   "problem.value": "expected a value.",
   "problem.comma": "expected a comma or a closing bracket.",
+  "problem.section": "the closing bracket of the section is missing.",
+  "problem.equals": "expected an equals sign after the key.",
   "problem.string": "the text has no closing quote.",
   "problem.escape": "expected hexadecimal digits in the escape.",
   "problem.alias": "the alias stands inside its own anchor.",
