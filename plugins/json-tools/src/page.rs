@@ -1590,11 +1590,11 @@ fn times(host: &Host, time: Timestamp) -> Value {
         let zoned = time.to_zoned(zone);
         zoned.strftime("%Y-%m-%d %H:%M:%S %:z").to_string()
     };
-    facts(&[
-        (host.tr("time.local"), show(TimeZone::system())),
-        ("UTC", show(TimeZone::UTC)),
-        ("Unix", time.as_second().to_string()),
-    ])
+    json!({"type":"text","mono":true,"spans":[
+        show(TimeZone::system()), {"text":format!("  {}\n", host.tr("time.local")),"dim":true},
+        show(TimeZone::UTC), {"text":"  UTC\n","dim":true},
+        time.as_second().to_string(), {"text":"  Unix","dim":true},
+    ]})
 }
 
 fn describe(host: &Host, hint: &Hint) -> Vec<Value> {
