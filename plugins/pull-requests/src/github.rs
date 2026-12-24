@@ -17,7 +17,7 @@ const SUMMARY: &str = "number title state isDraft updatedAt headRefName baseRefN
 const ISSUE: &str = "number title state stateReason updatedAt author{login}
     notes:comments{totalCount} labels(first:10){nodes{name}}";
 const DETAILS: &str = "id url body viewerDidAuthor baseRefOid headRefOid isCrossRepository
-    mergeable mergeStateStatus autoMergeRequest{mergeMethod} viewerCanMergeAsAdmin
+    mergeable mergeStateStatus isMergeQueueEnabled isInMergeQueue autoMergeRequest{mergeMethod} viewerCanMergeAsAdmin
     viewerCanEnableAutoMerge viewerCanDisableAutoMerge viewerCanClose viewerCanReopen
     viewerCanUpdate viewerCanUpdateBranch
     comments(last:100){totalCount nodes{author{login} body createdAt}}
@@ -170,10 +170,12 @@ fn merge(repository: &Value, v: &Value, writes: bool) -> Merge {
     let open = v["state"] == "OPEN" && v["isDraft"] != true;
     let state = v["mergeStateStatus"].as_str().unwrap_or_default();
     let conflicts = v["mergeable"] == "CONFLICTING";
+    let queue = v["isMergeQueueEnabled"] == true;
+    let queued = v["isInMergeQueue"] == true;
     let status = match state {
         _ if v["isDraft"] == true => "merge.draft",
         _ if conflicts => "merge.conflicts",
-        _ if v["autoMergeRequest"].is_object() => "merge.scheduled",
+        _ if queued || v["autoMergeRequest"].is_object() => "merge.scheduled",
         "CLEAN" | "HAS_HOOKS" => "merge.ready",
         "UNSTABLE" => "merge.unstable",
         "BEHIND" => "merge.behind",
@@ -191,12 +193,17 @@ fn merge(repository: &Value, v: &Value, writes: bool) -> Merge {
     .map(|(_, method)| method)
     .collect();
     methods.sort_by_key(|method| Some(name(*method)) != usual);
-    let free = matches!(state, "CLEAN" | "HAS_HOOKS" | "UNSTABLE");
+    let free = !queue && matches!(state, "CLEAN" | "HAS_HOOKS" | "UNSTABLE");
+    let queues = queue && writes && !conflicts;
     Merge {
         status,
         ready: status == "merge.ready",
-        now: open && writes && !conflicts && (free || v["viewerCanMergeAsAdmin"] == true),
-        later: open && v["viewerCanEnableAutoMerge"] == true,
+        now: open
+            && writes
+            && !conflicts
+            && !queued
+            && (free || v["viewerCanMergeAsAdmin"] == true),
+        later: open && !queued && (v["viewerCanEnableAutoMerge"] == true || queues),
         methods,
     }
 }
