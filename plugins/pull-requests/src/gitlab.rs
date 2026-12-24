@@ -165,6 +165,8 @@ impl Client {
         let project = client.get(&project)?;
         client.branch = text(&project["default_branch"]);
         client.squash = text(&project["squash_option"]);
+        // A moved project takes changes only under its new path.
+        client.repo.path = text(&project["path_with_namespace"]);
         Ok(client)
     }
 
