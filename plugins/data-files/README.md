@@ -2,8 +2,9 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Browse, search and convert JSON, YAML and TOML beside the source in Winc. Once approved, the
-preview of such a file shows its values as a tree or in columns and follows every edit.
+Browse, search and convert JSON, YAML, TOML, XML, INI, properties and `.env` files in Winc. Once
+approved, the preview of such a file shows its values as a tree or in columns and follows every
+edit. A section below the file tree outlines the file in the editor.
 
 The manifest requires Winc `>=0.4.0`.
 
@@ -14,7 +15,7 @@ Windows) on the computer running Winc. Nothing else needs to be installed. The p
 network requests.
 
 It asks for access to all files so that it also works on a file outside a project folder. It
-reads the document you preview and writes only the files made with the save menu.
+reads the document you preview or outline and writes only the files made with the save menu.
 
 ## Reading a document
 
@@ -30,11 +31,26 @@ JSON may contain comments, trailing commas and the other additions of JSON5. In 
 documents in a file become a list. While the source has an error, the page names the place and
 keeps showing the last values.
 
+In XML, an attribute is a key that starts with `@`, `#text` is the text beside attributes or other
+elements, and elements with the same name become a list. A property list (`.plist`) shows the
+values it stands for. INI covers `.ini`, `.cfg`, `.conf`, `.editorconfig`, `.gitconfig` and
+`.npmrc` files among others, and a key that a section repeats has a list of its values. All values
+in XML, INI, properties and `.env` files are texts.
+
+The values of a `.env` file are hidden, since they often hold passwords and keys. Click one to see
+it.
+
 Some texts are explained further: times and dates, Unix timestamps, URLs, colors, `data:` images,
 JSON inside a text and the content of a JWT, whose signature is not checked.
 
 **Related Values** compares a field across all items of a list and counts each value, including
 the items where the field is missing. **Schema** shows a JSON Schema that fits the value.
+
+## Outline
+
+**Data Outline** below the file tree lists all keys of the data file in the editor with their
+types and marks the one at the caret. Click a name to go to it, and an arrow to open or close it.
+Winc shows the section collapsed at first.
 
 ## Searching
 

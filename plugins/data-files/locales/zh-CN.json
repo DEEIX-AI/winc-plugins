@@ -1,6 +1,6 @@
 {
   "plugin.name": "数据文件",
-  "plugin.description": "在源码旁边浏览、搜索和转换 JSON、YAML 与 TOML。",
+  "plugin.description": "浏览、搜索和转换 JSON、YAML、TOML、XML、INI、properties 与 .env 文件，并显示完整大纲。",
   "page.tree": "树形视图",
   "page.outline": "数据大纲",
   "failed": "请求失败，请重试。",

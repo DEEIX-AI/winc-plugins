@@ -3,7 +3,7 @@
 Official plugins for [Winc](https://github.com/DEEIX-AI/Winc). Declarative plugins add run
 buttons, build and test commands, problem matching and project tools for popular languages and
 toolchains. Code plugins open notebooks, PDF files, databases, images and Typst previews, browse
-JSON, review pull requests, answer issues, and chat with coding agents such as Claude Code and
+data files, review pull requests, answer issues, and chat with coding agents such as Claude Code and
 Codex.
 
 The plugins call the tools you already have, such as compilers, package managers, `git` and
@@ -98,7 +98,7 @@ Python 3 with `ipykernel`. Pull Requests & Issues needs `gh` or `glab`. Agent ne
 | ipynb Notebook         | `winc.ipynb`           | Open, edit and run notebooks with a local Jupyter kernel    |
 | Better PDF             | `winc.pdfium`          | Read, search and annotate PDF files                         |
 | Database               | `winc.database`        | Browse and query SQLite, PostgreSQL and MySQL, read-only    |
-| Data Files             | `winc.data-files`      | Browse, search and convert JSON, YAML and TOML              |
+| Data Files             | `winc.data-files`      | Browse, outline and convert JSON, YAML, TOML, XML and more  |
 | Pull Requests & Issues | `winc.pull-requests`   | Review and merge pull requests, answer issues               |
 | Typst Live Preview     | `winc.typst`           | Preview Typst pages beside the source                       |
 | Agent                  | `winc.agent`           | Chat with coding agents over ACP and review their changes   |
@@ -139,7 +139,7 @@ single plugin, use `winc plugin pack plugins/python`.
 ## 中文说明
 
 [Winc](https://github.com/DEEIX-AI/Winc) 的官方插件。声明式插件为常用语言和工具链提供运行按钮、
-构建与测试命令、问题定位和项目工具。代码插件用于打开笔记本、PDF 文件、数据库、图片和 Typst 预览，浏览 JSON，审查拉取请求、回复 Issue，以及与 Claude Code、Codex 等编程智能体对话。
+构建与测试命令、问题定位和项目工具。代码插件用于打开笔记本、PDF 文件、数据库、图片和 Typst 预览，浏览数据文件，审查拉取请求、回复 Issue，以及与 Claude Code、Codex 等编程智能体对话。
 
 插件只调用本机已有的程序，例如编译器、包管理器、`git` 和 `curl`，自身不会下载或安装任何内容。智能体插件除外：它会下载您连接的智能体程序，并按校验值检查。
 

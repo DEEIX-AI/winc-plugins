@@ -1,6 +1,6 @@
 {
   "plugin.name": "Data Files",
-  "plugin.description": "Explore, search and convert JSON, YAML and TOML beside the source.",
+  "plugin.description": "Explore, search, outline and convert JSON, YAML, TOML, XML, INI, properties and .env files.",
   "page.tree": "Tree",
   "page.outline": "Data Outline",
   "failed": "The request failed. Try again.",
