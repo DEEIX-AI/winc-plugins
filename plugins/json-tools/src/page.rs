@@ -739,8 +739,8 @@ impl View {
         self.scroll();
     }
 
-    /// Shows the values that `row` stands for. Returns the nearest of them.
-    fn extend(&mut self, row: usize) -> Option<Path> {
+    /// Shows the values that `row` stands for. Returns the first of them, or the last.
+    fn extend(&mut self, row: usize, last: bool) -> Option<Path> {
         let (path, before) = match self.rows.get(row)? {
             Row::Value(_) => return None,
             Row::More(path) => (path, false),
@@ -753,16 +753,16 @@ impl View {
         let node = self.data.root.as_ref()?.at_path(path)?;
         let shown = self.open.entry(show(path)).or_insert(0..STEP);
         let Range { start, end } = window(shown, node.len());
-        let nearest = if before {
+        let new = if before {
             let first = start.saturating_sub(STEP);
             *shown = first..end.min(first + MAX_SHOWN);
-            start.checked_sub(1)?
+            first..start
         } else {
-            let last = end + STEP;
-            *shown = start.max(last.saturating_sub(MAX_SHOWN))..last;
-            end
+            let end = end + STEP;
+            *shown = start.max(end.saturating_sub(MAX_SHOWN))..end;
+            end - STEP..end.min(node.len())
         };
-        let (seg, _) = node.child(nearest)?;
+        let (seg, _) = node.child(if last { new.end - 1 } else { new.start })?;
         Some([path.as_slice(), &[seg]].concat())
     }
 
@@ -908,7 +908,7 @@ impl View {
                     {
                         None
                     }
-                    _ => self.extend(next),
+                    _ => self.extend(next, key == "up"),
                 };
                 if let Some(path) = path
                     && (!self.columns || self.searching() || self.beside_selected(&path))
@@ -950,8 +950,9 @@ impl View {
                     }
                     self.select(path);
                 }
-                Some(_) => {
-                    let next = self.extend(i);
+                Some(row) => {
+                    let before = matches!(row, Row::Before(_));
+                    let next = self.extend(i, before);
                     self.draw();
                     if let Some(row) = next.and_then(|path| self.row_of(&path)) {
                         self.scroll_to(row);
