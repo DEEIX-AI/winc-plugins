@@ -805,12 +805,12 @@ impl View {
                 _ => Ok(()),
             },
             ("winc/click", id) if self.open.is_none() && self.topic.is_none() => {
-                let Some(entry) = index(id, "n").and_then(|i| self.list.entries.get(i)) else {
+                let Some(number) = index(id, "n") else {
                     return Ok(());
                 };
                 self.follow(match self.issues {
-                    true => Goal::Issue(entry.number),
-                    false => Goal::Merge(entry.number),
+                    true => Goal::Issue(number as u64),
+                    false => Goal::Merge(number as u64),
                 })
             }
             ("winc/click", id) if self.topic.is_some() => self.discuss(id),
@@ -1464,8 +1464,8 @@ impl View {
 
     fn entries(&self) -> Vec<Value> {
         let host = &self.link.host;
-        let mut nodes: Vec<Value> = (self.list.entries.iter().enumerate())
-            .map(|(i, s)| {
+        let mut nodes: Vec<Value> = (self.list.entries.iter())
+            .map(|s| {
                 let mut title = vec![json!({"text":clip(&s.title, MAX_NAME * 2),"bold":true})];
                 if s.state == State::Draft {
                     title.push(json!({"text":format!("  {}", host.tr("state.draft")),
@@ -1474,7 +1474,7 @@ impl View {
                 if s.state == State::Dropped {
                     title.push(dim(format!("  {}", host.tr("state.dropped"))));
                 }
-                json!({"type":"box","id":format!("n{i}"),"click":true,"gap":2,"children":[
+                json!({"type":"box","id":format!("n{}", s.number),"click":true,"gap":2,"children":[
                     {"type":"text","spans":title},{"type":"text","spans":facts(host, s)}]})
             })
             .collect();
