@@ -1974,7 +1974,7 @@ impl View {
                 let number = number.to_string();
                 let pad = " ".repeat(width - number.len());
                 spans.push(dim(format!("{break_}{before}{pad}")));
-                spans.push(json!({"text":number,"dim":true,"link":link}));
+                spans.push(json!({"text":number,"fg":"ansi:brightBlack","link":link}));
                 let text = format!("{after}{text}");
                 spans.push(match line.kind {
                     Kind::Added => json!({"text":text,"fg":"ansi:green"}),
