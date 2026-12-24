@@ -188,7 +188,7 @@ fn encode(base: &Image, pixels: &[u8], output: &mut impl Write) -> Result<(), Rp
     info.source_chromaticities = base.chromaticities;
     info.icc_profile = base.icc.as_deref().map(std::borrow::Cow::Borrowed);
     let mut encoder = png::Encoder::with_info(output, info).map_err(failed)?;
-    encoder.set_compression(png::Compression::Balanced);
+    encoder.set_deflate_compression(png::DeflateCompression::Level(2));
     encoder.set_filter(png::Filter::Adaptive);
     let mut writer = encoder.write_header().map_err(failed)?;
     if let Some(cicp) = &base.cicp {
