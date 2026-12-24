@@ -2,6 +2,17 @@
 
 use super::*;
 
+/// The width of the content of a panel that has not been resized.
+const CONTENT_WIDTH: f64 = 380.0;
+/// The room beside the tabs that the close button and the gap before it take.
+const CLOSE_ROOM: f64 = 32.0;
+/// The room that a tab takes beside its text.
+const TAB_ROOM: f64 = 25.0;
+/// The least width of the text of a tab. With so many chats that not even this fits, the tabs
+/// take more lines and their texts are at most `WRAPPED_TEXT` wide.
+const LEAST_TEXT: f64 = 14.0;
+const WRAPPED_TEXT: f64 = 60.0;
+
 pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
     let agent = agents::find(&state.agents, &state.provider);
     let (colour, status) = match &state.phase {
@@ -72,16 +83,12 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
 }
 
 /// The titles of the chats and the index of the one that is shown. A full dot marks another chat
-/// that waits for the user, an empty one another chat that works.
+/// that waits for the user, an empty one another chat that works. The titles share the width of the
+/// page, and only those longer than an equal share of what the others leave are cut.
 fn tab_titles(ctx: &Ctx) -> (Vec<String>, usize) {
     let chats = ctx.chats();
     let (labels, active) = chats.labels();
-    let width = if labels.len() > 2 {
-        SHORT_TAB_WIDTH
-    } else {
-        TAB_WIDTH
-    };
-    let titles = labels.iter().enumerate().map(|(at, label)| {
+    let tabs = labels.iter().enumerate().map(|(at, label)| {
         let mark = match (at == active, label.look, label.working) {
             (true, ..) | (_, false, false) => "",
             (_, true, _) => "● ",
@@ -92,10 +99,77 @@ fn tab_titles(ctx: &Ctx) -> (Vec<String>, usize) {
             .as_deref()
             .map(str::trim)
             .filter(|t| !t.is_empty());
-        let title = title.map_or_else(|| ctx.tr(UI_NEW), |title| cut_columns(title, width));
-        format!("{mark}{title}")
+        let title = title.map_or_else(|| ctx.tr(UI_NEW), str::to_owned);
+        (mark, title)
     });
+    let tabs: Vec<(&str, String)> = tabs.collect();
+    let room = chats.width.unwrap_or(CONTENT_WIDTH) - CLOSE_ROOM - TAB_ROOM * tabs.len() as f64;
+    let widths = tabs
+        .iter()
+        .map(|(mark, title)| text_width(mark) + text_width(title));
+    let limit = share(widths.collect(), room);
+    let titles = tabs
+        .iter()
+        .map(|(mark, title)| tab_text(mark, title, limit));
     (titles.collect(), active)
+}
+
+/// The most width that each text gets when texts of the `widths` share `room`.
+fn share(mut widths: Vec<f64>, mut room: f64) -> f64 {
+    widths.sort_by(f64::total_cmp);
+    for (at, width) in widths.iter().enumerate() {
+        let equal = room / (widths.len() - at) as f64;
+        if *width > equal {
+            return if equal < LEAST_TEXT {
+                WRAPPED_TEXT
+            } else {
+                equal
+            };
+        }
+        room -= width;
+    }
+    f64::INFINITY
+}
+
+/// The title of a tab behind its mark, cut at `limit` pixels. When there is no room for the start of
+/// the title, the mark stands alone, or the first letter without a mark.
+fn tab_text(mark: &str, title: &str, limit: f64) -> String {
+    let room = limit - text_width(mark);
+    if text_width(title) <= room {
+        return format!("{mark}{title}");
+    }
+    let mut left = room - text_width("…");
+    let start: String = title
+        .chars()
+        .take_while(|c| {
+            left -= char_width(*c);
+            left >= 0.0
+        })
+        .collect();
+    match (start.trim_end(), mark.trim_end()) {
+        ("", "") => title.chars().take(1).collect(),
+        ("", mark) => mark.to_owned(),
+        (start, _) => format!("{mark}{start}…"),
+    }
+}
+
+/// The pixels that `text` takes at most in the interface font at its default size.
+fn text_width(text: &str) -> f64 {
+    text.chars().map(char_width).sum()
+}
+
+fn char_width(c: char) -> f64 {
+    match c {
+        ' ' | '!' | '\'' | ',' | '.' | ':' | ';' | 'I' | 'i' | 'j' | 'l' | '|' => 4.0,
+        '(' | ')' | '/' | '[' | '\\' | ']' | 'f' | 'r' | 't' | '{' | '}' => 5.0,
+        '%' | '@' | 'M' | 'W' | 'm' | 'w' => 12.0,
+        'a' | 'c' | 'e' | 'k' | 's' | 'v' | 'x' | 'y' | 'z' => 7.4,
+        'A'..='Z' => 9.5,
+        '\0'..='\x7f' => 8.0,
+        '\u{80}'..='\u{10ff}' => 9.5,
+        '\u{1f000}'..='\u{1ffff}' => 17.0,
+        _ => 14.0,
+    }
 }
 
 /// The sign in methods: a button for each with its description below. The button of a method that

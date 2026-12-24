@@ -74,6 +74,8 @@ pub struct Chats {
     last_id: u64,
     /// Whether the page is open.
     pub opened: bool,
+    /// The width of the content of the page in pixels, as Winc last told it.
+    pub width: Option<f64>,
     /// Who changed the files whose changes were neither kept nor rejected.
     authors: HashMap<String, Authors>,
     /// The text of the item in the status bar.

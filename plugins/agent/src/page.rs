@@ -104,9 +104,6 @@ const TOOL_WIDTH: usize = 44;
 const FILE_WIDTH: usize = 34;
 /// Display width of the longest permission option that fits on a button.
 const OPTION_WIDTH: usize = 26;
-/// Display width of the title of a chat on its tab, and when there are more than two.
-const TAB_WIDTH: usize = 16;
-const SHORT_TAB_WIDTH: usize = 9;
 /// Characters of a command line in the row of a tool call.
 const COMMAND_WIDTH: usize = 42;
 /// How long changes are collected before the page is updated.
