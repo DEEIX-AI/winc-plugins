@@ -69,7 +69,7 @@
   "waiting": "等待批准",
   "required": "必需",
   "play": "运行",
-  "allow": "批准运行 CI ({n})",
+  "allow": "批准运行 CI",
   "rerun": "重跑失败项",
   "start": "运行流水线",
   "merge": "合并",

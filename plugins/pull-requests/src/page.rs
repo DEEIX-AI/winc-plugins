@@ -1474,7 +1474,9 @@ impl View {
         }
         let mut actions_row = Vec::new();
         if pull.actions.contains(&Action::Allow) {
-            actions_row.push(self.allow(pull));
+            let mut allow = self.button("allow", "winc:run");
+            allow["primary"] = true.into();
+            actions_row.push(allow);
         }
         if pull.merge.now || pull.merge.later {
             actions_row.push(
@@ -1492,13 +1494,6 @@ impl View {
             nodes.push(row(actions_row));
         }
         nodes
-    }
-
-    /// The button that lets the workflows of a fork run.
-    fn allow(&self, pull: &Pull) -> Value {
-        let n = pull.waiting.len().to_string();
-        let text = (self.link.host.messages()).format("allow", &[("n", &n)]);
-        json!({"type":"button","id":"allow","icon":"winc:run","primary":true,"text":text})
     }
 
     /// How many checks passed or failed, and the color for that.

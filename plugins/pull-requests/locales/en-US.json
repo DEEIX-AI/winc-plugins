@@ -69,7 +69,7 @@
   "waiting": "waits for approval",
   "required": "required",
   "play": "Run",
-  "allow": "Approve CI to Run ({n})",
+  "allow": "Approve CI",
   "rerun": "Re-run Failed",
   "start": "Run Pipeline",
   "merge": "Merge",
