@@ -3,21 +3,21 @@
   "manifestVersion": 1,
   "type": "code",
   "license": "MIT",
-  "id": "winc.json-tools",
+  "id": "winc.data-files",
   "name": "%plugin.name%",
   "version": "1.0.0",
   "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "permissions": [
-    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-json-tools" },
-    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-json-tools.exe" },
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-data-files" },
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-data-files.exe" },
     { "kind": "file", "scope": "all" }
   ],
   "main": {
     "command": {
-      "macos": "${plugin:dir}/.winc-bin/winc-json-tools",
-      "linux": "${plugin:dir}/.winc-bin/winc-json-tools",
-      "windows": "${plugin:dir}/.winc-bin/winc-json-tools.exe"
+      "macos": "${plugin:dir}/.winc-bin/winc-data-files",
+      "linux": "${plugin:dir}/.winc-bin/winc-data-files",
+      "windows": "${plugin:dir}/.winc-bin/winc-data-files.exe"
     },
     "platforms": ["macos", "linux", "windows"]
   },

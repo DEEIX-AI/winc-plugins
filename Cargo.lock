@@ -4242,6 +4242,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "winc-data-files"
+version = "1.0.0"
+dependencies = [
+ "base64 0.23.1",
+ "jiff",
+ "jsonpath-rust",
+ "regex",
+ "saphyr-parser",
+ "serde_json",
+ "toml 1.2.3+spec-1.1.0",
+ "url",
+ "winc-plugin",
+]
+
+[[package]]
 name = "winc-database"
 version = "1.0.0"
 dependencies = [
@@ -4294,21 +4309,6 @@ name = "winc-ipynb-charts"
 version = "0.1.0"
 dependencies = [
  "serde_json",
-]
-
-[[package]]
-name = "winc-json-tools"
-version = "1.0.0"
-dependencies = [
- "base64 0.23.1",
- "jiff",
- "jsonpath-rust",
- "regex",
- "saphyr-parser",
- "serde_json",
- "toml 1.2.3+spec-1.1.0",
- "url",
- "winc-plugin",
 ]
 
 [[package]]

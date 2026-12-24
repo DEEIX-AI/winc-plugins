@@ -1,4 +1,4 @@
-# JSON Tools
+# Data Files
 
 English · [简体中文](README.zh-CN.md)
 
@@ -9,7 +9,7 @@ The manifest requires Winc `>=0.4.0`.
 
 ## Requirements
 
-The plugin runs the native program `.winc-bin/winc-json-tools` (`winc-json-tools.exe` on
+The plugin runs the native program `.winc-bin/winc-data-files` (`winc-data-files.exe` on
 Windows) on the computer running Winc. Nothing else needs to be installed. The plugin makes no
 network requests.
 

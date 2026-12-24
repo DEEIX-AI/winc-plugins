@@ -1,4 +1,4 @@
-# JSON 工具
+# 数据文件
 
 [English](README.md) · 简体中文
 
@@ -9,8 +9,8 @@
 
 ## 安装要求
 
-插件在运行 Winc 的计算机上运行原生程序 `.winc-bin/winc-json-tools`（Windows 上为
-`winc-json-tools.exe`），无需另外安装。插件不访问网络。
+插件在运行 Winc 的计算机上运行原生程序 `.winc-bin/winc-data-files`（Windows 上为
+`winc-data-files.exe`），无需另外安装。插件不访问网络。
 
 插件申请访问全部文件，这样也能用于项目文件夹之外的单个文件。它只读取正在预览的文档，只写入通过
 保存菜单生成的文件。

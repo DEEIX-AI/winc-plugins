@@ -98,7 +98,7 @@ Python 3 with `ipykernel`. Pull Requests & Issues needs `gh` or `glab`. Agent ne
 | ipynb Notebook         | `winc.ipynb`           | Open, edit and run notebooks with a local Jupyter kernel    |
 | Better PDF             | `winc.pdfium`          | Read, search and annotate PDF files                         |
 | Database               | `winc.database`        | Browse and query SQLite, PostgreSQL and MySQL, read-only    |
-| JSON Tools             | `winc.json-tools`      | Browse, search and convert JSON, YAML and TOML              |
+| Data Files             | `winc.data-files`      | Browse, search and convert JSON, YAML and TOML              |
 | Pull Requests & Issues | `winc.pull-requests`   | Review and merge pull requests, answer issues               |
 | Typst Live Preview     | `winc.typst`           | Preview Typst pages beside the source                       |
 | Agent                  | `winc.agent`           | Chat with coding agents over ACP and review their changes   |

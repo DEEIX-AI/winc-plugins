@@ -1,5 +1,5 @@
 {
-  "plugin.name": "JSON 工具",
+  "plugin.name": "数据文件",
   "plugin.description": "在源码旁边浏览、搜索和转换 JSON、YAML 与 TOML。",
   "page.tree": "树形视图",
   "failed": "请求失败，请重试。",

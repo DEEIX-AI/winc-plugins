@@ -1,5 +1,5 @@
 {
-  "plugin.name": "JSON Tools",
+  "plugin.name": "Data Files",
   "plugin.description": "Explore, search and convert JSON, YAML and TOML beside the source.",
   "page.tree": "Tree",
   "failed": "The request failed. Try again.",
