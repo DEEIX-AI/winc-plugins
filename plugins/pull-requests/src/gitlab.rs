@@ -293,7 +293,9 @@ impl Client {
 
     pub fn issue(&self, number: u64) -> Result<Issue, String> {
         let path = self.at(&format!("issues/{number}"));
-        let notes = format!("{path}/notes?order_by=created_at&sort=desc&per_page={NOTES}");
+        let notes = format!(
+            "{path}/notes?order_by=created_at&sort=desc&activity_filter=only_comments&per_page={NOTES}"
+        );
         let (v, rights, notes) = thread::scope(|scope| {
             let v = scope.spawn(|| self.get(&path));
             let rights = scope.spawn(|| self.rights("issue", number, ["updateIssue"]));
