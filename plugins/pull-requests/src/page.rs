@@ -737,7 +737,11 @@ impl View {
                 };
                 self.busy();
                 self.repos = vec![repo];
-                self.connect()
+                let found = self.connect();
+                if found.is_err() {
+                    self.repos.clear();
+                }
+                found
             }
             ("winc/submit", "search") => {
                 if let Some(goal) = Goal::parse(self.search.trim()) {
