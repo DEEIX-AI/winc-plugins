@@ -1,8 +1,9 @@
 //! GitLab through `glab api`.
 
 use crate::forge::{
-    Action, Check, Checks, Comment, File, Filter, Issue, List, MAX_FILES, MAX_PATCH, Merge, Method,
-    Output, Place, Pull, Repo, Spot, State, Summary, Thread, Verdict, encode, items, run, text,
+    Action, Check, Checks, Comment, File, Filter, Issue, List, MAX_FILES, MAX_PATCH, MERGEABLE,
+    Merge, Method, Output, Place, Pull, Repo, Spot, State, Summary, Thread, Verdict, encode, items,
+    run, text,
 };
 use crate::patch;
 use serde_json::{Value, json};
@@ -358,8 +359,13 @@ impl Client {
             let discussions = self.discussions(number);
             (v.join(), rights.join(), discussions)
         });
-        let v = v.map_err(|_| self.host.tr("failed").to_owned())??;
+        let mut v = v.map_err(|_| self.host.tr("failed").to_owned())??;
         let [writes, approves] = rights.unwrap_or_default();
+        let status = v["detailed_merge_status"].as_str();
+        if v["user"]["can_merge"] == true && matches!(status, Some("unchecked" | "checking")) {
+            thread::sleep(MERGEABLE);
+            v = self.get(&path)?;
+        }
         let (discussions, partial) = discussions?;
         let commits = &v["diff_refs"];
         let (mut comments, mut threads) = (Vec::new(), Vec::new());

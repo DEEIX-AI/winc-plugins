@@ -8,6 +8,9 @@ use winc_plugin::Host;
 
 /// How long a program may run, in seconds.
 const TIMEOUT: u64 = 60;
+/// How long a server needs to find out whether a pull request can be merged. The first question
+/// starts that.
+pub const MERGEABLE: Duration = Duration::from_secs(2);
 /// Characters kept of the message of a program that failed.
 const MAX_REASON: usize = 1000;
 /// Characters kept of the patch of a file.

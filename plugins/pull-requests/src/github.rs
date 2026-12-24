@@ -1,14 +1,14 @@
 //! GitHub through `gh api`.
 
 use crate::forge::{
-    Action, Check, Checks, Comment, File, Filter, Issue, List, MAX_FILES, MAX_PATCH, Merge, Method,
-    Output, Place, Pull, Repo, Spot, State, Summary, Thread, Verdict, encode, items, run, text,
+    Action, Check, Checks, Comment, File, Filter, Issue, List, MAX_FILES, MAX_PATCH, MERGEABLE,
+    Merge, Method, Output, Place, Pull, Repo, Spot, State, Summary, Thread, Verdict, encode, items,
+    run, text,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::thread;
-use std::time::Duration;
 use winc_plugin::Host;
 
 const SUMMARY: &str = "number title state isDraft updatedAt headRefName baseRefName reviewDecision
@@ -32,9 +32,6 @@ const CHECKS: &str = "statusCheckRollup{contexts(first:100,after:$after){
         isRequired(pullRequestNumber:$number)
         checkSuite{workflowRun{databaseId event workflow{name}}}}
       ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number)}}}}";
-/// How long GitHub needs to find out whether a pull request can be merged. The first question
-/// starts that.
-const MERGEABLE: Duration = Duration::from_secs(2);
 /// Pages of checks read of a pull request.
 const MAX_PAGES: usize = 10;
 /// Files of a request, small enough for the output limit with the longest patches.
