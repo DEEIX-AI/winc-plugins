@@ -6,7 +6,7 @@ use crate::native::{Doc, FONT_TRUETYPE, Font, SUBSET_NEW_FONTS, TextObject, lib,
 use pdfium_render::prelude::*;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use unicode_properties::{GeneralCategory, UnicodeGeneralCategory};
+use unicode_segmentation::UnicodeSegmentation;
 
 /// The wrapped lines of a text mark with the font that draws them. A box of ASCII text
 /// uses a standard font and has no mapping.
@@ -16,86 +16,20 @@ pub struct Lettering {
     pub glyphs: Option<BTreeMap<char, u32>>,
 }
 
-fn category(c: char) -> GeneralCategory {
-    c.general_category()
-}
-
 /// Splits the caption into lines no wider than the box.
 pub fn rows(mark: &Mark, widths: &HashMap<char, f64>) -> Res<Vec<String>> {
     let [_, _, width, _] = mark.rect()?;
     let available = 1000.0 * width / mark.weight_f();
     let mut lines = Vec::new();
-    let mut paragraphs = Vec::new();
-    let mut current = Vec::new();
-    let mut chars = mark.caption.chars().peekable();
-    while let Some(c) = chars.next() {
-        match c {
-            '\r' => {
-                if chars.peek() == Some(&'\n') {
-                    chars.next();
-                }
-                paragraphs.push(std::mem::take(&mut current));
-            }
-            '\n' => paragraphs.push(std::mem::take(&mut current)),
-            _ => current.push(c),
-        }
-    }
-    paragraphs.push(current);
-    for paragraph in paragraphs {
-        let mut start = 0;
-        while start < paragraph.len() {
-            let mut used = 0.0;
-            let mut end = start;
-            while end < paragraph.len() && used + widths[&paragraph[end]] <= available + 1e-6 {
-                used += widths[&paragraph[end]];
-                end += 1;
-            }
-            if end < paragraph.len() {
-                while end > start {
-                    let (before, after) = (paragraph[end - 1], paragraph[end]);
-                    if matches!(
-                        category(before),
-                        GeneralCategory::OpenPunctuation | GeneralCategory::InitialPunctuation
-                    ) || matches!(
-                        category(after),
-                        GeneralCategory::ClosePunctuation
-                            | GeneralCategory::FinalPunctuation
-                            | GeneralCategory::NonspacingMark
-                            | GeneralCategory::SpacingMark
-                            | GeneralCategory::EnclosingMark
-                    ) || "，。、：；！？…％～".contains(after)
-                    {
-                        end -= 1;
-                        continue;
-                    }
-                    // Prefer a whole Latin word, including any closing punctuation.
-                    if before.is_ascii_alphanumeric() && after.is_ascii_alphanumeric() {
-                        let mut split = end;
-                        while split > start && paragraph[split - 1].is_ascii_alphanumeric() {
-                            split -= 1;
-                        }
-                        if split > start
-                            && !matches!(
-                                category(paragraph[split - 1]),
-                                GeneralCategory::OpenPunctuation
-                                    | GeneralCategory::InitialPunctuation
-                            )
-                        {
-                            end = split;
-                        }
-                    }
-                    break;
-                }
-            }
-            if end == start {
-                return Err(Failure::Overflow);
-            }
-            lines.push(paragraph[start..end].iter().collect());
-            start = end;
-        }
-        if paragraph.is_empty() {
-            lines.push(String::new());
-        }
+    let caption = mark.caption.replace("\r\n", "\n").replace('\r', "\n");
+    for paragraph in caption.split('\n') {
+        let units: Vec<&str> = paragraph.graphemes(true).collect();
+        let sizes: Vec<_> = units
+            .iter()
+            .filter_map(|unit| Some((unit.chars().next()?, unit.chars().map(|c| widths[&c]).sum())))
+            .collect();
+        let found = winc_plugin::wrap(&sizes, available).ok_or(Failure::Overflow)?;
+        lines.extend(found.into_iter().map(|line| units[line].concat()));
     }
     if lines.len() > 128 {
         return Err(Failure::Overflow);

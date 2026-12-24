@@ -9,9 +9,6 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_properties::{GeneralCategory, GeneralCategoryGroup, UnicodeGeneralCategory};
 use winc_plugin::{Cancel, Fault, RpcError};
 
-const OPENING: &str = "（［｛《〈【〔〖「『“‘([{";
-const CLOSING: &str = "，。！？：；、％）］｝》〉】〕〗」』”’…,.!?:%)]}";
-
 fn invalid_text(key: &'static str) -> RpcError {
     RpcError::new(Fault::Invalid.code(), key)
 }
@@ -43,54 +40,17 @@ fn wrap(
     paragraph: &str,
     advances: &HashMap<char, i32>,
     width: f64,
-    cancel: &Cancel,
 ) -> Result<Vec<String>, RpcError> {
-    if paragraph.is_empty() {
-        return Ok(vec![String::new()]);
-    }
     let units = clusters(paragraph);
-    let mut positions = vec![0i64];
-    for unit in &units {
-        let sum: i64 = unit.chars().map(|c| i64::from(advances[&c])).sum();
-        positions.push(positions[positions.len() - 1] + sum);
-    }
-    let mut lines = Vec::new();
-    let (mut start, mut split, mut word) = (0usize, 0usize, 0usize);
-    for (i, unit) in units.iter().enumerate() {
-        cancel.check()?;
-        if i < start {
-            continue;
-        }
-        if i > start {
-            let previous = units[i - 1].chars().next().unwrap();
-            let current = unit.chars().next().unwrap();
-            if !OPENING.contains(previous) && !CLOSING.contains(current) {
-                split = i;
-                if !(previous.is_ascii_alphanumeric() && current.is_ascii_alphanumeric()) {
-                    word = i;
-                }
-            }
-        }
-        if (positions[i + 1] - positions[start]) as f64 <= width {
-            continue;
-        }
-        // A word boundary is preferred, then a long word is split to fit a narrow box.
-        if word > start && (positions[i + 1] - positions[word]) as f64 <= width {
-            split = word;
-        }
-        if split <= start || (positions[i + 1] - positions[split]) as f64 > width {
-            return Err(text_error());
-        }
-        lines.push(units[start..split].concat());
-        start = split;
-        while start < units.len() && units[start] == " " {
-            start += 1;
-        }
-    }
-    if start < units.len() {
-        lines.push(units[start..].concat());
-    }
-    Ok(lines)
+    let sizes: Vec<_> = units
+        .iter()
+        .filter_map(|unit| {
+            let advance: i64 = unit.chars().map(|c| i64::from(advances[&c])).sum();
+            Some((unit.chars().next()?, advance as f64))
+        })
+        .collect();
+    let lines = winc_plugin::wrap(&sizes, width).ok_or_else(text_error)?;
+    Ok(lines.into_iter().map(|line| units[line].concat()).collect())
 }
 
 /// The first face whose glyphs cover every character of `text`.
@@ -170,7 +130,7 @@ pub fn layout(mark: &Mark, cancel: &Cancel) -> Result<Laid, RpcError> {
     let mut lines = Vec::new();
     let (mut above, mut below) = (0i64, 0i64);
     for paragraph in text.split('\n') {
-        for line in wrap(paragraph, &advances, width, cancel)? {
+        for line in wrap(paragraph, &advances, width)? {
             cancel.check()?;
             let (left, top, right, bottom) = font.bbox(&line);
             if f64::from(right - left) > width {
@@ -208,35 +168,4 @@ pub fn draw(mask: &mut Mask, mark: &Mark, x: f64, y: f64, cancel: &Cancel) -> Re
         laid.font.render(mask, x + *dx as f64, y + *dy as f64, text);
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn advances(text: &str, narrow: i32, wide: i32) -> HashMap<char, i32> {
-        text.chars()
-            .map(|c| (c, if c.is_ascii() { narrow } else { wide }))
-            .collect()
-    }
-
-    fn lines(text: &str, width: f64) -> Result<Vec<String>, RpcError> {
-        wrap(text, &advances(text, 5, 10), width, &Cancel::default())
-    }
-
-    #[test]
-    fn lines_break_at_spaces_and_split_words_that_do_not_fit() {
-        assert_eq!(lines("aa bb cc", 12.0).unwrap(), ["aa", "bb", "cc"]);
-        assert_eq!(lines("abcdefgh", 20.0).unwrap(), ["abcd", "efgh"]);
-        assert_eq!(lines("", 20.0).unwrap(), [""]);
-    }
-
-    #[test]
-    fn closing_punctuation_stays_with_the_preceding_character() {
-        assert_eq!(lines("一二三，四五", 40.0).unwrap(), ["一二三，", "四五"]);
-        assert_eq!(
-            lines("甲（乙丙）丁", 20.0).unwrap(),
-            ["甲", "（乙", "丙）", "丁"]
-        );
-    }
 }

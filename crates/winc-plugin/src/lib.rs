@@ -11,6 +11,7 @@ mod stage;
 mod value;
 mod view;
 pub mod wire;
+mod wrap;
 
 pub use error::{Fault, Reply, RpcError};
 pub use host::{Cancel, Host, Id, Incoming, Init, MAX_SAFE_INTEGER, Request};
@@ -20,3 +21,4 @@ pub use serve::{Call, Handler, Lane, Plan, serve};
 pub use stage::{FileMount, Revert, SaveFinished, SaveRequest};
 pub use value::{has, number};
 pub use view::{ReleaseView, TileFormat, TileRequest, Tiles, ViewCaps, ViewKey};
+pub use wrap::wrap;
