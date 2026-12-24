@@ -22,14 +22,16 @@ fn window(shown: &Range<usize>, len: usize) -> Range<usize> {
 }
 
 impl Open {
-    /// Opens the levels of `root` that fit on the page together.
+    /// Opens the levels of `root` that fit on the page together, and always the top one. When it
+    /// holds a single value, such as the root element of XML, that value counts as the top too.
     pub fn first(root: &Node) -> Self {
         let mut open = Self::default();
         let mut level = vec![(Path::new(), root)];
         let mut rows = 1;
+        let top = usize::from(root.len() == 1);
         while !level.is_empty() {
             rows += level.iter().map(|(_, node)| node.len()).sum::<usize>();
-            if rows > OPEN_ROWS && !level[0].0.is_empty() {
+            if rows > OPEN_ROWS && level[0].0.len() > top {
                 break;
             }
             let mut next = Vec::new();
