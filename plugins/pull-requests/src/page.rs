@@ -1642,7 +1642,9 @@ impl View {
             1 => pages[1] = self.files(open, &mut left),
             _ => pages[2] = self.checks(&open.pull),
         }
-        let children = pages.map(|nodes| json!({"type":"box","gap":8,"children":nodes}));
+        // The gap between the paragraphs of a description, or a smaller one between rows.
+        let gap = if open.tab == 0 { 12 } else { 8 };
+        let children = pages.map(|nodes| json!({"type":"box","gap":gap,"children":nodes}));
         json!({"type":"tabs","id":"tabs","titles":titles,"selected":open.tab,"children":children})
     }
 
