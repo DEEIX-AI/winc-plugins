@@ -7,13 +7,20 @@ use serde_json::{Value, json};
 const HEIGHT: usize = 28;
 const STEP: usize = 14;
 const ICON: usize = 32;
-/// The least width of a level, and what Winc leaves to the name of a row.
+/// The least width of a level, and what Winc leaves to a box beside a picture.
 const MIN_STEP: usize = 6;
-const MIN_NAME: usize = 160;
+const MIN_BOX: usize = 160;
+/// The width of a monospaced character, the space beside the name of a row, and the least width of
+/// both on a page without room for a box beside the picture.
+const CHARACTER: usize = 7;
+const MARGIN: usize = 12;
+const MIN_NAME: usize = 68;
 
 /// The levels of a tree as they fit on a page.
 #[derive(Clone, Copy)]
 pub struct Grid {
+    /// The width of the page.
+    width: usize,
     /// The width of a level.
     step: usize,
     /// How many levels are indented. The rows below them stay in the last one.
@@ -37,48 +44,71 @@ fn icon(node: &Node) -> (&'static str, &'static str) {
     }
 }
 
+/// Whether a page of `width` logical pixels has no room for a box beside the picture of a row.
+pub fn narrow(width: usize) -> bool {
+    width < ICON + MIN_BOX
+}
+
+/// The box with the name in `row`, which [`Grid::row`] made.
+pub fn name(row: &mut Value) -> Option<&mut Value> {
+    row["children"].as_array_mut()?.last_mut()
+}
+
 impl Grid {
     /// Room for `depth` levels on a page of `width` logical pixels.
     pub fn new(width: usize, depth: usize) -> Self {
-        let room = width.saturating_sub(MIN_NAME + ICON);
+        let name = if narrow(width) { MIN_NAME } else { MIN_BOX };
+        let room = width.saturating_sub(name + ICON);
         let step = (room / depth.max(1)).clamp(MIN_STEP, STEP);
         Self {
+            width,
             step,
             levels: room / step,
         }
     }
 
-    /// The width of the part before the name of a row with `depth` lines.
-    pub fn width(self, depth: usize) -> usize {
+    /// The width of the picture of a row with `depth` lines.
+    fn picture(self, depth: usize) -> usize {
         self.step * depth.min(self.levels) + ICON
     }
 
-    /// Draws the part of the row number `row` before its name. `open` is `None` without children.
-    /// `lines` holds for each level above whether more rows of it follow, and last for the row
-    /// itself. A click on the arrow has the identifier `a1` and one on the icon `i1`.
-    pub fn draw(
+    /// Characters beside the picture of a row with `depth` lines.
+    pub fn columns(self, depth: usize) -> usize {
+        let left = self.width.saturating_sub(self.picture(depth) + MARGIN);
+        left / CHARACTER
+    }
+
+    /// Puts the picture of the row number `row` before the box `name`, or behind it on a narrow
+    /// page. `open` is `None` without children. `lines` holds for each level above whether more
+    /// rows of it follow, and last for the row itself. A click on the arrow has the identifier
+    /// `a1` and one on the icon `i1`.
+    pub fn row(
         self,
         row: usize,
         node: Option<&Node>,
         open: Option<bool>,
         lines: &[bool],
+        mut name: Value,
     ) -> Value {
-        let step = self.step;
-        let lines = &lines[lines.len().saturating_sub(self.levels)..];
-        let left = step * lines.len();
+        // The rows below the last level share its line and have none of their own.
+        let deep = lines.len() >= self.levels;
+        let shown = lines.len().min(self.levels);
+        let (above, last) = lines.split_at(shown.saturating_sub(1));
+        let left = self.step * shown;
         let middle = HEIGHT / 2;
+        let line = |level: usize| self.step * level + 6;
         let mut path = String::new();
-        let line = |level: usize| step * level + 6;
-        if let Some((more, above)) = lines.split_last() {
-            for (level, _) in above.iter().enumerate().filter(|(_, more)| **more) {
-                path += &format!("M{}.5 0V{HEIGHT}", line(level));
-            }
+        for (level, _) in above.iter().enumerate().filter(|(_, more)| **more) {
+            path += &format!("M{}.5 0V{HEIGHT}", line(level));
+        }
+        if shown > 0 {
             let x = line(above.len());
-            let bottom = if *more { HEIGHT } else { middle };
+            let more = last.contains(&true) || deep && open == Some(true);
+            let bottom = if more { HEIGHT } else { middle };
             let end = if open.is_some() { left + 2 } else { left + 13 };
             path += &format!("M{x}.5 0V{bottom}M{x}.5 {middle}.5H{end}");
         }
-        if open == Some(true) {
+        if open == Some(true) && !deep {
             path += &format!("M{}.5 {}V{HEIGHT}", left + 6, middle + 5);
         }
         let arrow = match open {
@@ -87,7 +117,12 @@ impl Grid {
             None => String::new(),
         };
         let (color, icon) = node.map_or(("none", ""), icon);
-        let width = left + ICON;
+        let picture = left + ICON;
+        let width = if narrow(self.width) {
+            self.width
+        } else {
+            picture
+        };
         let source = format!(
             "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {width} {HEIGHT}' fill='none' \
          stroke-linecap='round' stroke-linejoin='round'>\
@@ -97,11 +132,21 @@ impl Grid {
             left + 14,
             middle - 8,
         );
+        let mut svg = json!({"type":"svg","source":source,"width":width,"height":HEIGHT});
+        if narrow(self.width) {
+            if let Some(spans) = name["children"][0]["spans"].as_array_mut() {
+                let pad = "\u{a0}".repeat(picture.div_ceil(CHARACTER));
+                spans.insert(0, json!({"text":pad}));
+            }
+            name["backdrop"] = svg;
+            return json!({"type":"box","gap":0,"children":[name]});
+        }
         let mut hotspots = vec![json!({"x":left + 13,"y":0,"w":ICON - 13,"h":HEIGHT,
         "id":format!("i{row}")})];
         if open.is_some() {
             hotspots.push(json!({"x":left,"y":0,"w":13,"h":HEIGHT,"id":format!("a{row}")}));
         }
-        json!({"type":"svg","source":source,"width":width,"height":HEIGHT,"hotspots":hotspots})
+        svg["hotspots"] = json!(hotspots);
+        json!({"type":"box","direction":"row","gap":0,"children":[svg,name]})
     }
 }

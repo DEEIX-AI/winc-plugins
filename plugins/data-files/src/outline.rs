@@ -1,6 +1,6 @@
 //! The outline of the document in the editor, a section below the file tree.
 
-use crate::branch::Grid;
+use crate::branch::{self, Grid};
 use crate::open::{Open, STEP};
 use crate::page::{
     Link, MAX_ROWS, Row, clip, explain, is_file, muted, named, open_file, pixels, title,
@@ -16,11 +16,6 @@ use std::time::{Duration, Instant};
 /// How long a document must be left alone before it is read again.
 const SETTLE: Duration = Duration::from_millis(300);
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
-/// Logical pixels that a monospaced character takes, and those beside the name of a row.
-const CHARACTER: usize = 7;
-const MARGIN: usize = 12;
-/// Characters of a name in the narrowest section.
-const MIN_COLUMNS: usize = 12;
 
 /// The document in the editor.
 struct Current {
@@ -80,7 +75,9 @@ fn visit(
     before: &mut Found,
     after: &mut Option<Found>,
 ) {
-    if node.at.0 > 0 && node.at <= caret {
+    if way.is_empty() {
+        // The document itself has no row.
+    } else if node.at.0 > 0 && node.at <= caret {
         if node.at > before.1 || (node.at == before.1 && way.starts_with(&before.0)) {
             before.0.clone_from(way);
             before.1 = node.at;
@@ -205,7 +202,9 @@ impl Outline {
             }
             return;
         }
-        if let Some(doc) = self.doc.take() {
+        if let Some(doc) = self.doc.take()
+            && self.root.is_some()
+        {
             self.kept.insert(doc.id, std::mem::take(&mut self.open));
         }
         self.root = None;
@@ -293,7 +292,13 @@ impl Outline {
                 self.render();
                 self.reveal();
             }
-            false => self.draw(),
+            false => {
+                let last = self.marked;
+                self.draw();
+                if self.marked != last {
+                    self.reveal();
+                }
+            }
         }
     }
 
@@ -305,11 +310,15 @@ impl Outline {
             let depth = self.open.depth(&root, &mut Path::new());
             let grid = Grid::new(self.width, depth);
             self.walk(&root, &mut Path::new(), &mut Vec::new(), grid);
+            if self.rows.len() >= MAX_ROWS {
+                let text = self.link.host.tr("outline.rows");
+                self.nodes.push(muted(text));
+            }
             self.root = Some(root);
         }
         self.marked = self.current();
-        if let Some(i) = self.marked {
-            self.nodes[i]["children"][1]["selected"] = json!(true);
+        if let Some(name) = self.marked.and_then(|i| branch::name(&mut self.nodes[i])) {
+            name["selected"] = json!(true);
         }
         let id = self.doc.as_ref().map_or(0, |doc| doc.id);
         let mut tree = json!({"type":"box","id":format!("t{id}"),"grow":true,"gap":0});
@@ -359,8 +368,7 @@ impl Outline {
             return;
         }
         for (i, selected) in [(last, false), (row, true)] {
-            if let Some(node) = i.and_then(|i| self.nodes.get_mut(i)) {
-                let name = &mut node["children"][1];
+            if let Some(name) = i.and_then(|i| branch::name(self.nodes.get_mut(i)?)) {
                 name["selected"] = json!(selected);
                 let name = name.clone();
                 self.update(&name);
@@ -403,10 +411,10 @@ impl Outline {
             }
             path.push(seg);
             let open = (child.len() > 0).then(|| self.open.shown(path, child).is_some());
-            let max = self.columns(lines.len(), grid);
-            let spans = label(&path[path.len() - 1], child, max);
-            let branch = grid.draw(self.rows.len(), Some(child), open, lines);
-            self.row(Row::Value(path.clone()), branch, spans);
+            let spans = label(&path[path.len() - 1], child, grid.columns(lines.len()));
+            let row = grid.row(self.rows.len(), Some(child), open, lines, self.name(spans));
+            self.nodes.push(row);
+            self.rows.push(Row::Value(path.clone()));
             if open == Some(true) {
                 lines.push(false);
                 self.walk(child, path, lines, grid);
@@ -420,20 +428,10 @@ impl Outline {
         self.rest(Row::More(path.clone()), "more", left, lines, grid);
     }
 
-    /// Characters of the name of a row with `depth` lines.
-    fn columns(&self, depth: usize, grid: Grid) -> usize {
-        let left = self.width.saturating_sub(grid.width(depth) + MARGIN);
-        (left / CHARACTER).max(MIN_COLUMNS)
-    }
-
-    fn row(&mut self, row: Row, branch: Value, spans: Vec<Value>) {
-        self.nodes
-            .push(json!({"type":"box","direction":"row","gap":0,"children":[
-                branch,
-                {"type":"box","id":format!("r{}", self.rows.len()),"click":true,"gap":0,
-                 "children":[{"type":"text","mono":true,"spans":spans}]},
-            ]}));
-        self.rows.push(row);
+    /// The box with the name of the next row.
+    fn name(&self, spans: Vec<Value>) -> Value {
+        json!({"type":"box","id":format!("r{}", self.rows.len()),"click":true,"gap":0,
+               "children":[{"type":"text","mono":true,"spans":spans}]})
     }
 
     /// Adds `row` for the `n` values that are not shown, if there are any.
@@ -441,14 +439,15 @@ impl Outline {
         if n > 0 && self.rows.len() < MAX_ROWS {
             let messages = self.link.host.messages();
             let text = messages.format(key, &[("n", &n.to_string())]);
-            let branch = grid.draw(self.rows.len(), None, None, lines);
-            let spans = vec![json!({"text":text,"dim":true,"italic":true})];
-            self.row(row, branch, spans);
+            let name = self.name(vec![json!({"text":text,"dim":true,"italic":true})]);
+            let node = grid.row(self.rows.len(), None, None, lines, name);
+            self.nodes.push(node);
+            self.rows.push(row);
         }
     }
 
     /// A click on the arrow of a row (`a1`) opens or closes it. A click on its name (`r1`) or icon
-    /// (`i1`) goes to the value.
+    /// (`i1`) goes to the value, and on a narrow page also opens or closes it.
     fn click(&mut self, id: &str) {
         let Some((kind, Ok(i))) = id.split_at_checked(1).map(|(k, n)| (k, n.parse::<usize>()))
         else {
@@ -464,7 +463,11 @@ impl Outline {
         match row {
             Row::Value(_) if kind != "a" && is_file(&doc.place) => {
                 self.target = Some((path.clone(), node.at));
-                return open_file(&self.link.host, &doc.place, node.at);
+                open_file(&self.link.host, &doc.place, node.at);
+                if !branch::narrow(self.width) || node.len() == 0 {
+                    return self.mark();
+                }
+                self.open.toggle(path, node);
             }
             Row::Value(_) => self.open.toggle(path, node),
             Row::More(_) => drop(self.open.extend(path, node, false)),

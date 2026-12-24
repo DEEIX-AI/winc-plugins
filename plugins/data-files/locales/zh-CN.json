@@ -13,6 +13,7 @@
   "empty": "文档是空的。",
   "outline.none": "打开数据文件后在此显示大纲。",
   "outline.empty": "没有可列出的内容。",
+  "outline.rows": "行数过多，请折叠一部分。",
   "problem": "第 {line} 行第 {column} 列：{reason}",
   "problem.syntax": "{detail}",
   "problem.extra": "值结束后还有多余的内容。",

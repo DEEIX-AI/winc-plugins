@@ -13,6 +13,7 @@
   "empty": "The document is empty.",
   "outline.none": "Open a data file to see its outline.",
   "outline.empty": "There is nothing to list.",
+  "outline.rows": "Too many rows. Collapse some.",
   "problem": "Line {line}, column {column}: {reason}",
   "problem.syntax": "{detail}",
   "problem.extra": "unexpected text after the end of the value.",

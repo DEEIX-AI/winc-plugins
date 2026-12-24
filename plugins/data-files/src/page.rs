@@ -35,6 +35,8 @@ const WIDTH: usize = 240;
 pub const MAX_ROWS: usize = 900;
 /// Characters of a value in a row.
 const MAX_CELL: usize = 60;
+/// Columns of a row that its name leaves to the value.
+const VALUE: usize = 12;
 /// Characters of the path of a search result.
 const MAX_PATH: usize = 500;
 /// Characters of a value in the details. As Markdown it takes less than the 256 KiB that Winc
@@ -364,6 +366,11 @@ struct View {
     note: Option<(String, bool)>,
 }
 
+/// The columns that `text` takes.
+fn columns(text: &str) -> usize {
+    text.chars().map(width).sum()
+}
+
 /// `text` cut to `max` columns.
 pub fn clip(text: &str, max: usize) -> String {
     let (mut used, mut cut) = (0, 0);
@@ -412,12 +419,21 @@ fn code(text: &str, language: &str) -> Value {
 }
 
 /// The text on one line that tells the object `node` apart from others. In XML it may be an
-/// attribute.
+/// attribute, and otherwise is the first one.
 pub fn title(node: &Node) -> Option<String> {
+    let plain = |n: &&Node| matches!(n.kind, Kind::Text(_) | Kind::Number(_));
     let title = TITLES.iter().find_map(|key| {
-        node.member(key)
-            .or_else(|| node.member(&format!("@{key}")))
-            .filter(|n| matches!(n.kind, Kind::Text(_) | Kind::Number(_)))
+        let member = node.member(key);
+        let member = member.or_else(|| node.member(&format!("@{key}")));
+        member.filter(plain)
+    });
+    let title = title.or_else(|| {
+        let Kind::Map(members) = &node.kind else {
+            return None;
+        };
+        let mut own =
+            (members.iter()).filter(|(key, _)| key.starts_with('@') && !key.starts_with("@xmlns"));
+        own.next().map(|(_, node)| node).filter(plain)
     });
     Some(write::plain(title?).replace(['\n', '\r'], " "))
 }
@@ -454,14 +470,14 @@ fn cell(node: &Node, max: usize) -> Vec<Value> {
 }
 
 /// The first members of the container `node` on one line.
-fn peek(node: &Node) -> String {
+fn peek(node: &Node, max: usize) -> String {
     let mut text = String::new();
     for (seg, child) in node.children() {
         if !text.is_empty() {
             text.push_str(", ");
         }
         if let Seg::Key(key) = &seg {
-            text.push_str(&format!("{}: ", named(key, MAX_PEEK)));
+            text.push_str(&format!("{}: ", named(key, max)));
         }
         match &child.kind {
             Kind::Text(value) => text.push_str(&Value::from(clip(value, 24)).to_string()),
@@ -469,11 +485,11 @@ fn peek(node: &Node) -> String {
             Kind::Map(members) => text.push_str(&format!("{{{}}}", members.len())),
             _ => text.push_str(&write::plain(child)),
         }
-        if text.chars().count() > MAX_PEEK {
+        if text.chars().count() > max {
             break;
         }
     }
-    clip(&text, MAX_PEEK)
+    clip(&text, max)
 }
 
 /// Whether the values at `path` can be compared across the items of a list.
@@ -591,11 +607,17 @@ pub fn explain(host: &Host, problem: &read::Problem) -> String {
     messages.format("problem", &args)
 }
 
-/// Puts `branch` before the last of `rows`.
-fn beside(branch: Value, rows: &mut [Value]) {
-    if let Some(row) = rows.last_mut() {
-        let name = row.take();
-        *row = json!({"type":"box","direction":"row","gap":0,"children":[branch,name]});
+/// Puts the picture of the row number `row` beside its name, the last of `rows`.
+fn beside(
+    grid: Grid,
+    row: usize,
+    node: Option<&Node>,
+    open: Option<bool>,
+    lines: &[bool],
+    rows: &mut [Value],
+) {
+    if let Some(last) = rows.last_mut() {
+        *last = grid.row(row, node, open, lines, last.take());
     }
 }
 
@@ -1128,32 +1150,40 @@ impl View {
         if self.rows.len() >= MAX_ROWS {
             return;
         }
+        let row = self.rows.len();
         let shown = self.open.shown(path, node);
         let open = (node.len() > 0).then_some(shown.is_some());
-        let branch = grid.draw(self.rows.len(), Some(node), open, lines);
+        let left = grid.columns(lines.len());
+        let max = left.saturating_sub(VALUE).clamp(1, MAX_CELL);
+        let name = match path.last() {
+            Some(Seg::Key(key)) => named(key, max),
+            Some(Seg::Index(i)) => i.to_string(),
+            None => clip(&self.data.name, max),
+        };
+        let left = left.saturating_sub(columns(&name) + 2);
         let mut spans = vec![match path.last() {
-            Some(Seg::Key(key)) => {
-                json!({"text":named(key, MAX_CELL),"bold":node.is_container()})
-            }
-            Some(Seg::Index(i)) => json!({"text":i.to_string(),"dim":true}),
-            None => json!({"text":self.data.name,"bold":true}),
+            Some(Seg::Index(_)) => json!({"text":name,"dim":true}),
+            _ => json!({"text":name,"bold":node.is_container()}),
         }];
         spans.push(json!({"text":"  "}));
         if node.len() > 0 {
-            spans.extend(cell(node, 0).into_iter().take(1));
-            if shown.is_none() && !self.data.secret {
-                spans.push(json!({"text":format!("  {}", peek(node)),"dim":true}));
+            let count = cell(node, 0).swap_remove(0);
+            let left = left.saturating_sub(columns(count["text"].as_str().unwrap_or("")) + 2);
+            spans.push(count);
+            if shown.is_none() && !self.data.secret && left >= VALUE {
+                let text = format!("  {}", peek(node, left.min(MAX_PEEK)));
+                spans.push(json!({"text":text,"dim":true}));
             }
         } else {
-            spans.extend(self.cell(node, path, MAX_CELL));
+            spans.extend(self.cell(node, path, left.saturating_sub(2).clamp(1, MAX_CELL)));
         }
         self.row(Row::Value(path.clone()), spans, rows);
-        beside(branch, rows);
+        beside(grid, row, Some(node), open, lines, rows);
         let Some(shown) = shown else { return };
         let left = node.len() - shown.end;
         lines.push(true);
         if self.rest(Row::Before(path.clone()), shown.start, rows) {
-            beside(grid.draw(self.rows.len() - 1, None, None, lines), rows);
+            beside(grid, self.rows.len() - 1, None, None, lines, rows);
         }
         for i in shown.clone() {
             let Some((seg, child)) = node.child(i) else {
@@ -1168,7 +1198,7 @@ impl View {
         lines.pop();
         lines.push(false);
         if self.rows.len() < MAX_ROWS && self.rest(Row::More(path.clone()), left, rows) {
-            beside(grid.draw(self.rows.len() - 1, None, None, lines), rows);
+            beside(grid, self.rows.len() - 1, None, None, lines, rows);
         }
         lines.pop();
     }
@@ -1619,7 +1649,6 @@ fn name(hint: &Hint) -> &'static str {
 /// Lines of a label and a text.
 fn facts(facts: &[(&str, String)]) -> Value {
     let mut spans = Vec::new();
-    let columns = |label: &str| label.chars().map(width).sum::<usize>();
     let widest = facts.iter().map(|(label, _)| columns(label)).max();
     for (i, (label, text)) in facts.iter().enumerate() {
         let start = if i > 0 { "\n" } else { "" };
