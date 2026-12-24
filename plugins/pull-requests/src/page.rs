@@ -29,8 +29,8 @@ const MAX_LINES: usize = 3000;
 /// Characters of all comments on the page, and of one of them.
 const MAX_TEXT: usize = 500_000;
 const MAX_COMMENT: usize = 65_536;
-/// Bytes of both sides of a file in the diff editor.
-const MAX_DIFF: usize = 900_000;
+/// Bytes of both sides of a file in the diff editor, as the message to Winc has them.
+const MAX_DIFF: usize = 1_000_000;
 /// Characters kept of a title or a name.
 const MAX_NAME: usize = 200;
 /// Pages kept to go back to.
@@ -1152,7 +1152,8 @@ impl View {
             });
             let old = old.map_err(|_| host.tr("failed").to_owned())??;
             let texts = [old, new?];
-            if texts.iter().map(String::len).sum::<usize>() > MAX_DIFF {
+            let size = |text: &String| json!(text).to_string().len();
+            if texts.iter().map(size).sum::<usize>() > MAX_DIFF {
                 return Err(host.tr("toolarge").to_owned());
             }
             if texts.iter().any(|text| text.contains('\0')) {
@@ -1877,7 +1878,8 @@ impl View {
             }
         };
         place(None, &mut nodes);
-        if file.patch.is_none() {
+        let moved = file.status == 'R' && file.added + file.removed == 0;
+        if file.patch.is_none() && !moved {
             nodes.push(muted(host.tr("nopatch")));
         }
         if !lines.is_empty() {
