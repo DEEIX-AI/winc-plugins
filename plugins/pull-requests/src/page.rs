@@ -10,7 +10,7 @@ use crate::patch::{self, Kind, Line};
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -245,6 +245,8 @@ struct View {
     viewed: HashSet<(u64, String)>,
     /// Counts the texts that were sent. A field is empty under a new number.
     sent: u64,
+    /// Whether the last event had to wait for the server.
+    waited: bool,
     /// A message at the top and whether it is an error.
     note: Option<(String, bool)>,
 }
@@ -425,6 +427,7 @@ impl View {
             trail: Vec::new(),
             viewed: HashSet::new(),
             sent: 0,
+            waited: false,
             note: None,
         }
     }
@@ -447,14 +450,24 @@ impl View {
             }
             self.result(|view| view.connect());
         }
-        for (method, p) in events {
+        let mut queue = VecDeque::new();
+        while let Some((method, p)) = queue.pop_front().or_else(|| events.recv().ok()) {
             let id = p["id"].as_str().unwrap_or_default();
             if method == "winc/input" {
                 self.typed(id, p["value"].as_str().unwrap_or_default());
                 continue;
             }
+            if !matches!(&*method, "winc/click" | "winc/submit" | "winc/change") {
+                continue;
+            }
             self.note = None;
+            self.waited = false;
             self.result(|view| view.event(&method, id, &p));
+            if self.waited {
+                // The clicks in between were for what the page showed before.
+                queue.extend(events.try_iter());
+                queue.retain(|(method, _)| !matches!(&**method, "winc/click" | "winc/submit"));
+            }
         }
     }
 
@@ -479,6 +492,7 @@ impl View {
 
     /// Says that the page waits for the server.
     fn busy(&mut self) {
+        self.waited = true;
         let text = muted(self.link.host.tr("busy"));
         self.link.update("status", 8, vec![text]);
     }
