@@ -22,6 +22,9 @@ use winc_plugin::{Call, Fault, Handler, Host, Reply};
 const TAB: usize = 4;
 /// Characters shown of a branch.
 const MAX_BRANCH: usize = 40;
+/// Characters of the columns with the names and the times of the checks.
+const MAX_CHECK: usize = 60;
+const TIME: usize = 8;
 /// Lines of a diff in one text node, which allows 64 links.
 const CHUNK: usize = 60;
 /// Lines shown of a diff.
@@ -1621,12 +1624,16 @@ impl View {
         if !buttons.is_empty() {
             nodes.push(row(buttons));
         }
+        let names = (pull.checks.iter().map(|check| &check.name))
+            .chain(pull.waiting.iter().map(|(_, name)| name));
+        let widest = names.map(|name| name.chars().count()).max();
+        let widest = widest.unwrap_or_default().min(MAX_CHECK);
+        let pad = |name: &str| " ".repeat(widest.saturating_sub(name.chars().count()));
+        let mut rows = Vec::new();
         for (_, name) in &pull.waiting {
-            let text = clip(name, MAX_NAME);
-            nodes.push(
-                json!({"type":"text","spans":[{"text":"○  ","fg":"ansi:yellow"},
-                {"text":text,"bold":true},dim(format!("  {}", host.tr("waiting")))]}),
-            );
+            let name = clip(name, MAX_NAME);
+            let label = format!("{}  {:>TIME$}  {}", pad(&name), "", host.tr("waiting"));
+            rows.push(json!([{"text":"○  ","fg":"ansi:yellow","bold":true},name,dim(label)]));
         }
         if pull.checks.is_empty() && pull.waiting.is_empty() {
             nodes.push(muted(host.tr("nochecks")));
@@ -1640,13 +1647,17 @@ impl View {
             let checks = pull.checks.iter().enumerate();
             for (i, check) in checks.filter(|(_, check)| check.state == state) {
                 let (sign, color) = sign(state);
-                let mut name = json!({"text":clip(&check.name, MAX_NAME)});
+                let title = clip(&check.name, MAX_NAME);
+                let time = check.seconds.filter(|s| *s > 0).map(duration);
+                let time = format!("{}  {:>TIME$}", pad(&title), time.unwrap_or_default());
+                let mut name = json!({"text":title});
                 if check.url.starts_with("https://") {
                     name["link"] = check.url.as_str().into();
                 }
                 let mut spans = vec![
                     json!({"text":format!("{sign}  "),"fg":color,"bold":true}),
                     name,
+                    dim(time),
                 ];
                 let label = check.label.to_lowercase();
                 let label = match label.as_str() {
@@ -1660,9 +1671,6 @@ impl View {
                 if !label.is_empty() {
                     spans.push(dim(format!("  {label}")));
                 }
-                if let Some(seconds) = check.seconds {
-                    spans.push(dim(format!("  {}", duration(seconds))));
-                }
                 if check.required {
                     spans.push(dim(format!("  {}", host.tr("required"))));
                 }
@@ -1670,9 +1678,13 @@ impl View {
                     spans.push(json!("  "));
                     spans.push(json!({"text":host.tr("play"),"link":format!("j{i}")}));
                 }
-                nodes.push(json!({"type":"text","spans":spans}));
+                rows.push(spans.into());
             }
         }
+        let rows = (rows.into_iter())
+            .map(|spans| json!({"type":"text","mono":true,"spans":spans}))
+            .collect::<Vec<_>>();
+        nodes.push(json!({"type":"box","gap":4,"children":rows}));
         nodes
     }
 
@@ -1780,6 +1792,22 @@ impl View {
         if open.more {
             nodes.push(muted(host.tr("morefiles")));
         }
+        let mut rows = Vec::new();
+        let name = |file: &File| {
+            file.path
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .count()
+        };
+        let widest = open.files.iter().map(name).max().unwrap_or_default();
+        let widest = widest.min(MAX_BRANCH);
+        let digits = |count: fn(&File) -> u64| {
+            let most = open.files.iter().map(count).max().unwrap_or_default();
+            most.to_string().len()
+        };
+        let (added, removed) = (digits(|file| file.added), digits(|file| file.removed));
         let mut last = None;
         for (i, file) in open.files.iter().enumerate() {
             let shown = open.file == Some(i);
@@ -1789,7 +1817,7 @@ impl View {
             };
             if last != Some(folder) && !(folder.is_empty() && last.is_none()) {
                 let text = if folder.is_empty() { "/" } else { folder };
-                nodes.push(json!({"type":"text","mono":true,"muted":true,"text":text}));
+                rows.push(json!({"type":"text","mono":true,"muted":true,"text":text}));
             }
             last = Some(folder);
             let color = match file.status {
@@ -1801,16 +1829,20 @@ impl View {
             let mut spans = vec![
                 json!({"text":if shown { "▾ " } else { "▸ " },"dim":true}),
                 json!({"text":format!("{} ", file.status),"fg":color}),
-                json!({"text":name,"bold":true}),
+                json!({"text":format!("{name:<widest$}"),"bold":true}),
             ];
+            for (sign, count, width, color) in [
+                ('+', file.added, added, "ansi:green"),
+                ('−', file.removed, removed, "ansi:red"),
+            ] {
+                let text = match count {
+                    0 => String::new(),
+                    count => format!("{sign}{count}"),
+                };
+                spans.push(json!({"text":format!("  {text:>0$}", width + 1),"fg":color}));
+            }
             if file.old_path != file.path {
                 spans.push(dim(format!("  ← {}", file.old_path)));
-            }
-            if file.added > 0 {
-                spans.push(json!({"text":format!("  +{}", file.added),"fg":"ansi:green"}));
-            }
-            if file.removed > 0 {
-                spans.push(json!({"text":format!("  −{}", file.removed),"fg":"ansi:red"}));
             }
             let threads = |resolved: bool| {
                 (open.pull.threads.iter())
@@ -1831,7 +1863,7 @@ impl View {
                     _ => json!({"text":format!("  {text}"),"fg":"ansi:yellow"}),
                 });
             }
-            nodes.push(row(vec![
+            rows.push(row(vec![
                 json!({"type":"checkbox","id":format!("v{i}"),"value":file.viewed,
                     "tooltip":host.tr("view.tip")}),
                 json!({"type":"box","id":format!("f{i}"),"click":true,"selected":shown,
@@ -1839,9 +1871,10 @@ impl View {
             ]));
             if shown {
                 let diff = self.patch(open, file, left);
-                nodes.push(json!({"type":"box","id":"patch","gap":8,"children":diff}));
+                rows.push(json!({"type":"box","id":"patch","gap":8,"children":diff}));
             }
         }
+        nodes.push(json!({"type":"box","gap":2,"children":rows}));
         nodes
     }
 
