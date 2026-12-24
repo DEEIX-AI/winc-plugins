@@ -14,8 +14,6 @@ const FILES: usize = 20;
 const DISCUSSIONS: usize = 100;
 const NOTES: usize = 100;
 const JOBS: usize = 100;
-/// The lowest access level that may close the issues of others.
-const PLANNER: u64 = 15;
 /// Pages of discussions read of a merge request.
 const MAX_PAGES: usize = 10;
 
@@ -28,8 +26,6 @@ pub struct Client {
     branch: String,
     /// Whether the project requires, allows or forbids squashing.
     squash: String,
-    /// The access level of the user in the project.
-    access: u64,
 }
 
 /// Reads the state of a pipeline or a job.
@@ -160,17 +156,12 @@ impl Client {
             user: String::new(),
             branch: String::new(),
             squash: String::new(),
-            access: 0,
         };
         client.user = text(&client.get("user")?["username"]);
         let project = format!("projects/{}", encode(&client.repo.path));
         let project = client.get(&project)?;
         client.branch = text(&project["default_branch"]);
         client.squash = text(&project["squash_option"]);
-        let access = |key: &str| project["permissions"][key]["access_level"].as_u64();
-        client.access = access("project_access")
-            .max(access("group_access"))
-            .unwrap_or_default();
         Ok(client)
     }
 
@@ -233,6 +224,22 @@ impl Client {
         failed.map_or(Ok(()), |reason| Err(text(reason)))
     }
 
+    /// Whether the user has each of the `rights` to the `kind` with `number`.
+    fn rights<const N: usize>(&self, kind: &str, number: u64, rights: [&str; N]) -> [bool; N] {
+        let query = format!(
+            "query($path:ID!,$iid:String!){{project(fullPath:$path){{
+              {kind}(iid:$iid){{userPermissions{{{}}}}}}}}}",
+            rights.join(" ")
+        );
+        let variables = json!({"path":self.repo.path,"iid":number.to_string()});
+        let body = json!({"query":query,"variables":variables});
+        let reply = (self.api("graphql", Some(("POST", body))))
+            .and_then(|output| output.json(&self.host))
+            .unwrap_or_default();
+        let found = &reply["data"]["project"][kind]["userPermissions"];
+        rights.map(|right| found[right] == true)
+    }
+
     pub fn list(&self, filter: Filter, search: &str, after: Option<&str>) -> Result<List, String> {
         let page = after.and_then(|page| page.parse().ok()).unwrap_or(1);
         let mut path =
@@ -286,19 +293,19 @@ impl Client {
     pub fn issue(&self, number: u64) -> Result<Issue, String> {
         let path = self.at(&format!("issues/{number}"));
         let notes = format!("{path}/notes?order_by=created_at&sort=desc&per_page={NOTES}");
-        let (v, notes) = thread::scope(|scope| {
+        let (v, rights, notes) = thread::scope(|scope| {
             let v = scope.spawn(|| self.get(&path));
+            let rights = scope.spawn(|| self.rights("issue", number, ["updateIssue"]));
             let notes = self.get(&notes);
-            (v.join(), notes)
+            (v.join(), rights.join(), notes)
         });
         let v = v.map_err(|_| self.host.tr("failed").to_owned())??;
+        let [writes] = rights.unwrap_or_default();
         let notes = notes?;
         let summary = topic(&v);
         let assignees: Vec<String> = items(&v["assignees"])
             .map(|user| text(&user["username"]))
             .collect();
-        let writes =
-            self.access >= PLANNER || summary.author == self.user || assignees.contains(&self.user);
         let action = match summary.state {
             State::Open => Action::Close,
             _ => Action::Reopen,
@@ -337,12 +344,15 @@ impl Client {
 
     pub fn pull(&self, number: u64) -> Result<Pull, String> {
         let path = self.at(&format!("merge_requests/{number}"));
-        let (v, discussions) = thread::scope(|scope| {
+        let rights = ["updateMergeRequest", "canApprove"];
+        let (v, rights, discussions) = thread::scope(|scope| {
             let v = scope.spawn(|| self.get(&path));
+            let rights = scope.spawn(|| self.rights("mergeRequest", number, rights));
             let discussions = self.discussions(number);
-            (v.join(), discussions)
+            (v.join(), rights.join(), discussions)
         });
         let v = v.map_err(|_| self.host.tr("failed").to_owned())??;
+        let [writes, approves] = rights.unwrap_or_default();
         let (discussions, partial) = discussions?;
         let commits = &v["diff_refs"];
         let (mut comments, mut threads) = (Vec::new(), Vec::new());
@@ -385,7 +395,6 @@ impl Client {
         comments.sort_by(|a, b| a.at.cmp(&b.at));
         let summary = summary(&v, &self.branch);
         let mine = summary.author == self.user;
-        let writes = v["user"]["can_merge"] == true;
         let open = matches!(summary.state, State::Open | State::Draft);
         let pipeline = &v["head_pipeline"];
         let (checks, more) = self.jobs(pipeline);
@@ -393,28 +402,19 @@ impl Client {
         let actions = [
             (open && writes && pipeline.is_null(), Action::Start),
             (
-                open && (mine || writes) && merge.status == "merge.behind",
+                open && writes && merge.status == "merge.behind",
                 Action::Update,
             ),
             (
-                open && (mine || writes) && merge.status == "merge.scheduled",
+                open && writes && merge.status == "merge.scheduled",
                 Action::Unschedule,
             ),
+            (writes && summary.state == State::Draft, Action::Ready),
+            (writes && summary.state == State::Open, Action::Draft),
+            (writes && open, Action::Close),
+            (writes && summary.state == State::Closed, Action::Reopen),
             (
-                (mine || writes) && summary.state == State::Draft,
-                Action::Ready,
-            ),
-            (
-                (mine || writes) && summary.state == State::Open,
-                Action::Draft,
-            ),
-            ((mine || writes) && open, Action::Close),
-            (
-                (mine || writes) && summary.state == State::Closed,
-                Action::Reopen,
-            ),
-            (
-                (mine || writes) && summary.checks == Some(Checks::Failed),
+                writes && summary.checks == Some(Checks::Failed),
                 Action::Rerun,
             ),
         ];
@@ -426,7 +426,8 @@ impl Client {
                 .filter(|(can, _)| *can)
                 .map(|(_, action)| action)
                 .collect(),
-            mine,
+            approves: approves && !mine,
+            requests: writes && !mine,
             summary,
             id: String::new(),
             url: text(&v["web_url"]),

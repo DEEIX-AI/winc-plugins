@@ -1466,9 +1466,13 @@ impl View {
         if open.tab < 2 {
             let mut buttons = Vec::new();
             let state = open.pull.summary.state;
-            if !open.pull.mine && matches!(state, State::Open | State::Draft) {
-                buttons.push(self.button("approve", "winc:check"));
-                buttons.push(json!({"type":"button","id":"changes","text":host.tr("changes")}));
+            if matches!(state, State::Open | State::Draft) {
+                if open.pull.approves {
+                    buttons.push(self.button("approve", "winc:check"));
+                }
+                if open.pull.requests {
+                    buttons.push(json!({"type":"button","id":"changes","text":host.tr("changes")}));
+                }
             }
             nodes.extend(self.form(&open.comment, buttons));
         }

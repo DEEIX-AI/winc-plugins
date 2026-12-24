@@ -336,8 +336,9 @@ pub struct Pull {
     pub id: String,
     pub url: String,
     pub body: String,
-    /// Whether the user opened it.
-    pub mine: bool,
+    /// Whether the user can approve it and request changes.
+    pub approves: bool,
+    pub requests: bool,
     pub merge: Merge,
     pub checks: Vec<Check>,
     /// The workflow runs that wait for an approval, by identifier and name.
