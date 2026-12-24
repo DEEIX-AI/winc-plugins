@@ -191,10 +191,8 @@ fn drawing(mark: &Mark, space: &Space, colour: [u8; 3]) -> Res<String> {
                 for sign in [-0.5, 0.5] {
                     commands.push(values(&[*u, *v]) + " m");
                     commands.push(
-                        values(&[
-                            u - (dx + sign * dy) * scale,
-                            v - (dy - sign * dx) * scale,
-                        ]) + " l",
+                        values(&[u - (dx + sign * dy) * scale, v - (dy - sign * dx) * scale])
+                            + " l",
                     );
                 }
             }
@@ -234,7 +232,14 @@ pub fn write_mark(
     handle.set_flags(FLAG_PRINT)?;
     // PDFium writes the resources of an appearance only for a translucent annotation, and some
     // viewers ignore the colour of an appearance without resources.
-    handle.set_color(rgb, if mark.is_text() { alpha } else { alpha.min(254) })?;
+    handle.set_color(
+        rgb,
+        if mark.is_text() {
+            alpha
+        } else {
+            alpha.min(254)
+        },
+    )?;
     if mark.tool == "pen" {
         let points: Vec<(f64, f64)> = mark
             .points()?

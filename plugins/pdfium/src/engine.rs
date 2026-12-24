@@ -4,7 +4,7 @@ use crate::annotations::{Space, identify, write_mark};
 use crate::lettering::{fit, prepare};
 use crate::model::{Failure, Mark, Res, bound, marks_size, marks_value, require};
 use crate::native::{
-    Bitmap, Doc, OBJECT_FORM, OBJECT_IMAGE, Page, RENDER_ANNOT, RENDER_LIMITED_IMAGE_CACHE,
+    Bitmap, Doc, Form, OBJECT_FORM, OBJECT_IMAGE, Page, RENDER_ANNOT, RENDER_LIMITED_IMAGE_CACHE,
     RENDER_REVERSE_BYTE_ORDER, lib, ok,
 };
 use crate::text::{TextData, extract};
@@ -65,13 +65,14 @@ fn guard_images(page: &Page) -> Res<()> {
 }
 
 /// The pixels `[x, y, w, h]` of the page drawn at `size`, as RGBA.
-fn raster(page: &Page, size: [u32; 2], rect: [u32; 4]) -> Res<Vec<u8>> {
+fn raster(page: &Page, form: Option<&Form>, size: [u32; 2], rect: [u32; 4]) -> Res<Vec<u8>> {
     let [x, y, w, h] = rect;
     bound(0 < w && w <= 512 && 0 < h && h <= 512)?;
     let mut bitmap = Bitmap::new(w, h)?;
     bitmap.fill(w, h, 0xffff_ffff);
     bitmap.render(
         page,
+        form,
         [-(x as i32), -(y as i32)],
         [size[0] as i32, size[1] as i32],
         RENDER_ANNOT | RENDER_REVERSE_BYTE_ORDER | RENDER_LIMITED_IMAGE_CACHE,
@@ -105,6 +106,7 @@ pub struct Document {
     source: Arc<Vec<u8>>,
     tile_page: Option<Page>,
     tile_index: Option<usize>,
+    form: Option<Form>,
     doc: Doc,
     editable: bool,
     copy: bool,
@@ -122,6 +124,7 @@ impl Document {
             source,
             tile_page: None,
             tile_index: None,
+            form: Form::new(&doc),
             editable: overlays
                 && doc.security_revision() == -1
                 && doc.signatures() == 0
@@ -203,7 +206,7 @@ impl Document {
             self.tile_index = Some(index);
         }
         let page = self.tile_page.as_ref().ok_or(Failure::Failed)?;
-        raster(page, size, rect)
+        raster(page, self.form.as_ref(), size, rect)
     }
 
     pub fn text(&self, index: usize, geometry: bool, links: bool) -> Res<TextData> {

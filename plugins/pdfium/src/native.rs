@@ -192,6 +192,37 @@ impl Doc {
     }
 }
 
+/// The state that PDFium needs to draw the form fields of a document.
+pub struct Form {
+    handle: FPDF_FORMHANDLE,
+    _info: Box<FPDF_FORMFILLINFO>,
+    _doc: Doc,
+}
+
+impl Form {
+    /// `None` for a document without a form.
+    pub fn new(doc: &Doc) -> Option<Self> {
+        if unsafe { lib().FPDF_GetFormType(doc.raw()) } == 0 {
+            return None;
+        }
+        // SAFETY: a zeroed structure holds only absent callbacks and null pointers.
+        let mut info: Box<FPDF_FORMFILLINFO> = Box::new(unsafe { std::mem::zeroed() });
+        info.version = 1;
+        let handle = unsafe { lib().FPDFDOC_InitFormFillEnvironment(doc.raw(), &mut *info) };
+        (!handle.is_null()).then(|| Self {
+            handle,
+            _info: info,
+            _doc: doc.clone(),
+        })
+    }
+}
+
+impl Drop for Form {
+    fn drop(&mut self) {
+        unsafe { lib().FPDFDOC_ExitFormFillEnvironment(self.handle) };
+    }
+}
+
 struct PageInner {
     handle: FPDF_PAGE,
     doc: Doc,
@@ -510,7 +541,15 @@ impl Bitmap {
         };
     }
 
-    pub fn render(&self, page: &Page, origin: [i32; 2], size: [i32; 2], flags: c_int) {
+    /// Draws the page with its form fields.
+    pub fn render(
+        &self,
+        page: &Page,
+        form: Option<&Form>,
+        origin: [i32; 2],
+        size: [i32; 2],
+        flags: c_int,
+    ) {
         unsafe {
             lib().FPDF_RenderPageBitmap(
                 self.handle,
@@ -521,7 +560,20 @@ impl Bitmap {
                 size[1],
                 0,
                 flags,
-            )
+            );
+            if let Some(form) = form {
+                lib().FPDF_FFLDraw(
+                    form.handle,
+                    self.handle,
+                    page.raw(),
+                    origin[0],
+                    origin[1],
+                    size[0],
+                    size[1],
+                    0,
+                    flags,
+                );
+            }
         };
     }
 }
