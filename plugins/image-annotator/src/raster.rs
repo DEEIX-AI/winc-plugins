@@ -196,7 +196,7 @@ fn raw_profile(info: &png::Info) -> Result<Option<Vec<u8>>, RpcError> {
     Ok(Some(bytes))
 }
 
-fn convert_row(color: ColorType, opaque: bool, source: &[u8], target: &mut [u8]) {
+fn convert_row(color: ColorType, source: &[u8], target: &mut [u8]) {
     match color {
         ColorType::Rgba => target.copy_from_slice(&source[..target.len()]),
         ColorType::Rgb => {
@@ -207,12 +207,7 @@ fn convert_row(color: ColorType, opaque: bool, source: &[u8], target: &mut [u8])
         }
         ColorType::GrayscaleAlpha => {
             for (out, pixel) in target.chunks_exact_mut(4).zip(source.chunks_exact(2)) {
-                out.copy_from_slice(&[
-                    pixel[0],
-                    pixel[0],
-                    pixel[0],
-                    if opaque { 255 } else { pixel[1] },
-                ]);
+                out.copy_from_slice(&[pixel[0], pixel[0], pixel[0], pixel[1]]);
             }
         }
         _ => {
@@ -238,14 +233,6 @@ pub fn decode(data: &[u8], available: u64, cancel: &Cancel) -> Result<Image, Rpc
     if depth != BitDepth::Eight {
         return Err(malformed());
     }
-    // A transparent gray value is honoured only for a value of zero in shallow images.
-    let shallow = matches!(reader.info().bit_depth, BitDepth::Two | BitDepth::Four);
-    let key = reader
-        .info()
-        .trns
-        .as_ref()
-        .map(|t| t.iter().any(|b| *b != 0));
-    let opaque = shallow && key == Some(true);
     let row = width as usize * 4;
     let mut rgba = vec![0u8; row * height as usize];
     if reader.info().interlaced {
@@ -254,7 +241,7 @@ pub fn decode(data: &[u8], available: u64, cancel: &Cancel) -> Result<Image, Rpc
         let line = reader.output_line_size(width).ok_or_else(malformed)?;
         for (target, source) in rgba.chunks_exact_mut(row).zip(buffer.chunks_exact(line)) {
             cancel.check()?;
-            convert_row(color, opaque, source, target);
+            convert_row(color, source, target);
         }
     } else {
         for target in rgba.chunks_exact_mut(row) {
@@ -263,7 +250,7 @@ pub fn decode(data: &[u8], available: u64, cancel: &Cancel) -> Result<Image, Rpc
                 .next_row()
                 .map_err(|_| malformed())?
                 .ok_or_else(malformed)?;
-            convert_row(color, opaque, source.data(), target);
+            convert_row(color, source.data(), target);
         }
     }
     reader.finish().map_err(|_| malformed())?;
