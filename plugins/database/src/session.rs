@@ -557,7 +557,7 @@ impl Session {
         };
         data.unsearchable = searched.is_empty();
         let names: Vec<String> = shown.iter().map(|c| clip(&c.name, MAX_NAME)).collect();
-        let mut sorts = vec![host.tr("sort").to_owned()];
+        let mut sorts = vec![host.tr("sort.none").to_owned()];
         sorts.extend((names.iter()).flat_map(|name| [format!("{name} ↑"), format!("{name} ↓")]));
         let value = match self.sort {
             0 => 0,
