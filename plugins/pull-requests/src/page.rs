@@ -765,15 +765,21 @@ impl View {
                 self.load(next.as_deref())
             }
             ("winc/click", "back") => {
-                self.leave();
-                self.trail.clear();
+                let left = self.leave();
+                let first = self.trail.drain(..).next().or(left);
                 self.link.send(
                     "winc/setTitle",
                     json!({"title":self.link.host.tr("page.review")}),
                 );
                 if self.list.entries.is_empty() {
                     self.busy();
-                    return self.load(None);
+                    self.load(None)?;
+                }
+                let number = first.map(|shown| shown.summary().number);
+                if self.list.entries.iter().any(|s| Some(s.number) == number) {
+                    self.show();
+                    let id = format!("n{}", number.unwrap_or_default());
+                    self.link.go("winc/reveal", &id);
                 }
                 Ok(())
             }
