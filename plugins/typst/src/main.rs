@@ -3,6 +3,7 @@ mod fonts;
 mod layer;
 mod map;
 mod memory;
+mod parts;
 mod protocol;
 mod raster;
 mod world;

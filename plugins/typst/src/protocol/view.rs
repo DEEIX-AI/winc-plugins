@@ -2,10 +2,10 @@ use super::*;
 use crate::engine::{self, Diagnostic, Snapshot};
 use crate::layer::{Layer, Target};
 use crate::map::Place;
-use crate::world::{FILE_LIMIT, Project};
+use crate::parts;
+use crate::world::{FILE_LIMIT, Project, ReadFile, Version, version};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::SystemTime;
 use typst::diag::{FileError, FileResult};
 use typst::foundations::Bytes;
 use typst::introspection::PagedPosition;
@@ -16,18 +16,15 @@ use winc_plugin::TileRequest;
 /// Anchors in one reply to a scroll request.
 const ANCHORS: usize = 128;
 
-type Version = (SystemTime, u64);
-
 // Binary files the last layouts read, with the state of the file on disk.
 static FILES: LazyLock<Mutex<HashMap<PathBuf, (Version, Bytes)>>> = LazyLock::new(Mutex::default);
 
-fn version(path: &Path) -> Option<Version> {
-    let meta = path.metadata().ok()?;
-    Some((meta.modified().ok()?, meta.len()))
-}
+// Files the current layout asked for, with their state before they were read.
+static USED: LazyLock<Mutex<HashMap<PathBuf, Option<Version>>>> = LazyLock::new(Mutex::default);
 
 fn include(path: &Path) -> FileResult<Bytes> {
     let version = version(path);
+    USED.lock().unwrap().insert(path.into(), version);
     let mut files = FILES.lock().unwrap();
     if let Some((known, bytes)) = files.get(path)
         && Some(*known) == version
@@ -51,6 +48,7 @@ fn include(path: &Path) -> FileResult<Bytes> {
 }
 
 fn remote_include(path: &Path) -> FileResult<Bytes> {
+    USED.lock().unwrap().insert(path.into(), None);
     read(path).map(|(Read::Text(bytes) | Read::Binary(bytes))| bytes)
 }
 
@@ -90,7 +88,7 @@ fn problem(host: &Value, problem: Diagnostic, severity: &str) -> Value {
     let mut message = problem.message;
     let path = problem.location.and_then(|location| {
         let name = location.path.as_ref().and_then(|path| path.file_name());
-        if let Some(name) = name.filter(|_| severity == "error" && !location.root) {
+        if let Some(name) = name.filter(|_| severity == "error" && !location.document) {
             message = format!("{}: {message}", name.to_string_lossy());
         }
         location.path
@@ -129,13 +127,15 @@ fn open(mut spec: Value, shown: bool) -> Result<(View, Value), RpcError> {
     };
     let host = &spec["remote"]["host"];
     let root = spec["root"].as_str().map(Path::new);
-    let project = if host.is_string() {
-        let path = spec["remote"]["path"].as_str().map(Path::new);
-        Project::new(path, root, text, remote_include)
+    let local = !host.is_string();
+    let (path, read): (_, ReadFile) = if local {
+        (&spec["path"], include)
     } else {
-        Project::new(spec["path"].as_str().map(Path::new), root, text, include)
-    }
-    .map_err(|_| invalid())?;
+        (&spec["remote"]["path"], remote_include)
+    };
+    let path = path.as_str().map(Path::new);
+    let main = path.and_then(|path| parts::main_of(path, &text, root, local));
+    let project = Project::new(path, main.as_deref(), root, text, read).map_err(|_| invalid())?;
     let caps = ViewCaps::from_value(&spec);
     let mut doc = engine::compile(project).map_err(|errors| compile_error(host, errors, shown))?;
     if doc.pages().len() > caps.limit("pages", 4096) as usize {
@@ -212,10 +212,10 @@ impl View {
         if !(0.0..=width).contains(&x) || !(0.0..=height).contains(&y) {
             return Err(invalid());
         }
-        let source = |file: Value, root: bool, line: usize, column: usize| {
+        let source = |file: Value, document: bool, line: usize, column: usize| {
             json!({"source":{"path":file["path"],"remote":file["remote"],
-                "document":root.then_some(&self.spec["document"]),
-                "revision":root.then_some(&self.spec["revision"]),
+                "document":document.then_some(&self.spec["document"]),
+                "revision":document.then_some(&self.spec["revision"]),
                 "line":line,"column":column}})
         };
         if p["purpose"] == "scroll" {
@@ -231,7 +231,7 @@ impl View {
             return Ok(Value::Null);
         };
         let file = location(&self.spec["remote"]["host"], loc.path.as_deref());
-        Ok(source(file, loc.root, loc.at.0, loc.at.1))
+        Ok(source(file, loc.document, loc.at.0, loc.at.1))
     }
 
     fn point(&self, place: Place) -> Value {
@@ -371,6 +371,7 @@ pub fn worker() {
         };
         let mut pixels = vec![];
         let layout = m["method"] == LAYOUT;
+        let host = m["spec"]["remote"]["host"].clone();
         let response = if layout {
             MESSAGES.select(m["spec"]["locale"].as_str().unwrap_or_default());
             open(m["spec"].take(), !views.is_empty()).map(|(view, body)| {
@@ -386,6 +387,15 @@ pub fn worker() {
         };
         let compiled = layout && response.is_ok();
         let mut body = response.unwrap_or_else(|e| json!({"error":e.to_value(&MESSAGES)}));
+        if layout {
+            let used = std::mem::take(&mut *USED.lock().unwrap());
+            let files = used.into_iter().map(|(path, version)| {
+                let mut file = location(&host, Some(&path));
+                file["version"] = json!(version);
+                file
+            });
+            body["files"] = files.collect();
+        }
         use std::io::Write;
         if !pixels.is_empty() {
             body["pixels"] = json!(pixels.len());

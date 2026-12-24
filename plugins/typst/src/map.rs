@@ -1,4 +1,4 @@
-//! Relates lines of the main file to places on the pages.
+//! Relates lines of the document in the editor to places on the pages.
 
 use crate::engine::Cursor;
 use crate::world::Project;
@@ -170,7 +170,7 @@ fn increasing(candidates: &[Anchor]) -> Vec<Anchor> {
 
 impl SourceMap {
     pub fn new(world: &Project, doc: &PagedDocument) -> Self {
-        let source = world.source(world.main()).unwrap();
+        let source = world.document();
         let mut walk = Walk {
             ranges: HashMap::new(),
             skipped: vec![],
@@ -209,6 +209,8 @@ impl SourceMap {
             }
         }
         let mut anchors = increasing(&candidates);
+        // The ends of a part are not those of the pages.
+        let whole = source.id() == world.main();
         let top = Place {
             page: 0,
             x: 0.0,
@@ -216,7 +218,7 @@ impl SourceMap {
         };
         if anchors
             .first()
-            .is_some_and(|a| a.line > 0 && a.place.key() > top.key())
+            .is_some_and(|a| whole && a.line > 0 && a.place.key() > top.key())
         {
             anchors.insert(
                 0,
@@ -233,7 +235,7 @@ impl SourceMap {
                 y: lowest.min(page.frame.height().to_pt()),
             };
             let line = lines.len() - 1;
-            if line > last.line && place.key() > last.place.key() {
+            if whole && line > last.line && place.key() > last.place.key() {
                 anchors.push(Anchor { line, place });
             }
         }
