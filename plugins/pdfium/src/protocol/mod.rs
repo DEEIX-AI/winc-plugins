@@ -38,9 +38,6 @@ const HISTORIES: i64 = 32 << 20;
 pub struct Limits {
     pub pages: u64,
     pub page_side: u64,
-    pub pixel_side: u64,
-    pub tile_side: u64,
-    pub inline_tile_side: u64,
     pub layer_bytes: u64,
     pub page_text_bytes: u64,
     pub page_clusters: u64,
@@ -56,9 +53,6 @@ impl Default for Limits {
         Self {
             pages: 4096,
             page_side: 1_000_000,
-            pixel_side: 131072,
-            tile_side: 512,
-            inline_tile_side: 256,
             layer_bytes: 524288,
             page_text_bytes: 262144,
             page_clusters: 65536,
@@ -77,9 +71,6 @@ impl Limits {
         Self {
             pages: caps.limit("pages", defaults.pages),
             page_side: caps.limit("pageSide", defaults.page_side),
-            pixel_side: caps.limit("pixelSide", defaults.pixel_side),
-            tile_side: caps.limit("tileSide", defaults.tile_side),
-            inline_tile_side: caps.limit("inlineTileSide", defaults.inline_tile_side),
             layer_bytes: caps.limit("layerBytes", defaults.layer_bytes),
             page_text_bytes: caps.limit("pageTextBytes", defaults.page_text_bytes),
             page_clusters: caps.limit("pageClusters", defaults.page_clusters),
@@ -92,8 +83,7 @@ impl Limits {
     }
 
     pub fn to_value(&self) -> Value {
-        json!({"pages":self.pages,"pageSide":self.page_side,"pixelSide":self.pixel_side,
-            "tileSide":self.tile_side,"inlineTileSide":self.inline_tile_side,
+        json!({"pages":self.pages,"pageSide":self.page_side,
             "layerBytes":self.layer_bytes,"pageTextBytes":self.page_text_bytes,
             "pageClusters":self.page_clusters,"pageLinks":self.page_links,
             "pageObjects":self.page_objects,"strokePoints":self.stroke_points,
@@ -206,11 +196,11 @@ struct State {
 }
 
 impl State {
-    /// The files of open documents and pending save destinations.
     fn session(&self, view: u64) -> Res<&Session> {
         self.views.get(&view).ok_or(Failure::Stale)
     }
 
+    /// The files of open documents and pending save destinations.
     fn protected(&self) -> Vec<PathBuf> {
         let mut paths: Vec<PathBuf> = Vec::new();
         paths.extend(
@@ -891,7 +881,7 @@ mod tests {
     #[test]
     fn negotiated_limits_never_exceed_the_defaults() {
         let init = json!({"protocol":1,"capabilities":{"documentView":{"version":1,"formats":["rgbaFile"],
-            "limits":{"tileSide":256,"fileBytes":1099511627776u64}}}});
+            "limits":{"pages":256,"fileBytes":1099511627776u64}}}});
         let caps = ViewCaps {
             formats: vec!["rgbaFile".into()],
             features: Vec::new(),
@@ -899,9 +889,8 @@ mod tests {
         };
         let limits = Limits::negotiated(&caps);
         assert_eq!(
-            (limits.tile_side, limits.file_bytes),
+            (limits.pages, limits.file_bytes),
             (256, Limits::default().file_bytes)
         );
-        assert_eq!(limits.inline_tile_side, 256);
     }
 }

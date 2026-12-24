@@ -83,5 +83,4 @@ saved history position. Edits made since that version remain dirty.
 
 `winc/releaseView` with a snapshot releases only that snapshot. A stale snapshot
 does not affect its replacement. Omitting the snapshot releases the entire view.
-The plugin increments the version after a successful revert. Winc has yet to
-confirm that version rule.
+The plugin increments the version after a successful revert.
