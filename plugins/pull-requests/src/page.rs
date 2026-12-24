@@ -235,6 +235,8 @@ struct View {
     repos: Vec<Repo>,
     repo: usize,
     client: Option<Client>,
+    /// The file of the tab until its page was read.
+    path: Option<String>,
     /// The text of the address field, shown without a repository.
     address: String,
     search: String,
@@ -426,6 +428,7 @@ impl View {
             repos: Vec::new(),
             repo: 0,
             client: None,
+            path: None,
             address: String::new(),
             search: String::new(),
             issues: false,
@@ -452,7 +455,7 @@ impl View {
         );
         self.busy();
         if let Some(path) = path {
-            self.result(|view| view.start(path));
+            self.result(|view| view.start(path.to_owned()));
         } else {
             let remotes = run(&self.link.host, &["git", "remote", "-v"], "");
             if let Ok(output) = remotes {
@@ -482,11 +485,13 @@ impl View {
     }
 
     /// Shows what the file at `path` stands for.
-    fn start(&mut self, path: &str) -> Result<(), String> {
+    fn start(&mut self, path: String) -> Result<(), String> {
         let host = &self.link.host;
-        let (repo, goal) = read_marker(path).ok_or_else(|| host.tr("failed").to_owned())?;
-        self.client = Some(Client::new(host, repo.clone())?);
-        self.repos = vec![repo];
+        let found = read_marker(&path);
+        self.path = Some(path);
+        let (repo, goal) = found.ok_or_else(|| host.tr("failed").to_owned())?;
+        self.repos = vec![repo.clone()];
+        self.client = Some(Client::new(host, repo)?);
         let found = self.find(goal)?;
         self.enter(found);
         Ok(())
@@ -624,6 +629,7 @@ impl View {
         let title = format!("{} {}", s.name(), clip(&s.title, MAX_NAME));
         self.link.send("winc/setTitle", json!({"title":title}));
         self.leave();
+        self.path = None;
         let place = self.place(&shown);
         *shown.comment() = self.kept.remove(&place).unwrap_or_default();
         match shown {
@@ -633,8 +639,11 @@ impl View {
         self.sent += 1;
     }
 
-    /// Reads the shown pull request or issue again.
+    /// Reads what the page shows again.
     fn reread(&mut self) -> Result<(), String> {
+        if let Some(path) = self.path.clone() {
+            return self.start(path);
+        }
         if self.topic.is_some() {
             return self.refresh();
         }
