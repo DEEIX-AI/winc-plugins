@@ -164,7 +164,8 @@ impl Client {
 
     /// Asks for `path`, or sends the body of `change` to it with the method it names.
     fn api(&self, path: &str, change: Option<(&str, Value)>) -> Result<Output, String> {
-        let hostname = format!("--hostname={}", self.repo.host);
+        let host = self.repo.host.split(':').next().unwrap_or_default();
+        let hostname = format!("--hostname={host}");
         let mut argv = vec!["glab", "api", &hostname];
         let method = change.as_ref().map(|(name, _)| format!("--method={name}"));
         if let Some(method) = &method {
