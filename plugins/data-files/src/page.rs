@@ -2,6 +2,7 @@
 
 use crate::infer::{self, Hint};
 use crate::open::{Open, STEP};
+use crate::outline::Outline;
 use crate::read;
 use crate::value::{Kind, Node, Path, Seg, one_line, show};
 use crate::write::{self, Unfit};
@@ -28,7 +29,7 @@ const KEPT_TIMEOUT: Duration = Duration::from_secs(1);
 /// The thread of a tab descends into nested values.
 const STACK: usize = 64 << 20;
 /// Rows on the page.
-const MAX_ROWS: usize = 1000;
+pub const MAX_ROWS: usize = 1000;
 /// Characters of a value in a row.
 const MAX_CELL: usize = 60;
 /// Characters of the path of a search result.
@@ -97,6 +98,10 @@ struct State {
     tabs: HashMap<u64, Tab>,
     /// Where the last closed page of each document sends what it keeps.
     closed: HashMap<u64, Receiver<Kept>>,
+    /// The tab of the outline.
+    outline: Option<(u64, Sender<(String, Value)>)>,
+    /// The current tab of the editor as Winc described it.
+    editor: Value,
 }
 
 #[derive(Default)]
@@ -174,6 +179,23 @@ impl Handler for Plugin {
                     let _ = tab.events.send((method.to_owned(), Value::Null));
                 }
             }
+            "winc/activeEditorChanged" | "winc/selectionChanged" => {
+                if let Some((_, events)) = &state.outline {
+                    let _ = events.send((method.to_owned(), p.clone()));
+                }
+                if method == "winc/activeEditorChanged" {
+                    state.editor = p;
+                }
+            }
+            "winc/pageOpened" if p["page"] == "outline" => {
+                let Some(tab) = p["tab"].as_u64() else { return };
+                let (events, received) = channel();
+                state.outline = Some((tab, events));
+                let outline = Outline::new(Link::new(host, &p, tab), &p["width"]);
+                let editor = state.editor.clone();
+                let _ = (thread::Builder::new().stack_size(STACK))
+                    .spawn(move || outline.run(&editor, received));
+            }
             "winc/pageOpened" => {
                 let (Some(tab), Some(document)) =
                     (p["tab"].as_u64(), p["preview"]["document"].as_u64())
@@ -190,12 +212,7 @@ impl Handler for Plugin {
                 state.tabs.insert(tab, entry);
                 let last = state.closed.remove(&document);
                 let mut view = View {
-                    link: Link {
-                        host: host.clone(),
-                        page: p["page"].as_str().unwrap_or_default().to_owned(),
-                        tab,
-                        sent: HashMap::new(),
-                    },
+                    link: Link::new(host, &p, tab),
                     docs: state.docs.clone(),
                     document,
                     data: Data::default(),
@@ -222,13 +239,19 @@ impl Handler for Plugin {
                 });
             }
             "winc/pageClosed" => {
-                if let Some(tab) = p["tab"].as_u64().and_then(|tab| state.tabs.remove(&tab)) {
+                let id = p["tab"].as_u64();
+                if let Some(tab) = id.and_then(|id| state.tabs.remove(&id)) {
                     state.closed.insert(tab.document, tab.kept);
+                } else if state.outline.as_ref().map(|(tab, _)| *tab) == id {
+                    state.outline = None;
                 }
             }
             _ => {
-                if let Some(tab) = p["tab"].as_u64().and_then(|t| state.tabs.get(&t)) {
-                    let _ = tab.events.send((method.to_owned(), p));
+                let Some(id) = p["tab"].as_u64() else { return };
+                let outline = state.outline.as_ref().filter(|(tab, _)| *tab == id);
+                let tab = state.tabs.get(&id).map(|tab| &tab.events);
+                if let Some(events) = tab.or(outline.map(|(_, events)| events)) {
+                    let _ = events.send((method.to_owned(), p));
                 }
             }
         }
@@ -240,16 +263,26 @@ impl Handler for Plugin {
 }
 
 /// Sends the parts of a page that changed.
-struct Link {
-    host: Host,
-    page: String,
-    tab: u64,
+pub struct Link {
+    pub host: Host,
+    pub page: String,
+    pub tab: u64,
     /// The hash of each part as Winc has it.
     sent: HashMap<&'static str, u64>,
 }
 
 impl Link {
-    fn render(&mut self, nodes: Value) {
+    /// The page `tab` that `p` describes.
+    fn new(host: &Host, p: &Value, tab: u64) -> Self {
+        Self {
+            host: host.clone(),
+            page: p["page"].as_str().unwrap_or_default().to_owned(),
+            tab,
+            sent: HashMap::new(),
+        }
+    }
+
+    pub fn render(&mut self, nodes: Value) {
         self.sent.clear();
         self.host.notify(
             "winc/render",
@@ -290,7 +323,7 @@ struct Hits {
     invalid: bool,
 }
 
-enum Row {
+pub enum Row {
     Value(Path),
     /// Shows more children of the container, or more results.
     More(Path),
@@ -326,7 +359,7 @@ struct View {
 }
 
 /// `text` cut to `max` columns.
-fn clip(text: &str, max: usize) -> String {
+pub fn clip(text: &str, max: usize) -> String {
     let (mut used, mut cut) = (0, 0);
     for (end, c) in text.char_indices() {
         if used < max {
@@ -341,7 +374,7 @@ fn clip(text: &str, max: usize) -> String {
 }
 
 /// `key` as a row shows it.
-fn named(key: &str, max: usize) -> String {
+pub fn named(key: &str, max: usize) -> String {
     match key {
         "" => "\"\"".to_owned(),
         _ => clip(&one_line(key), max),
@@ -353,7 +386,7 @@ fn width(c: char) -> usize {
     1 + usize::from(c >= '\u{1100}' && !('\u{2000}'..'\u{2e80}').contains(&c))
 }
 
-fn muted(text: impl Into<String>) -> Value {
+pub fn muted(text: impl Into<String>) -> Value {
     json!({"type":"text","muted":true,"text":text.into()})
 }
 
@@ -374,7 +407,7 @@ fn code(text: &str, language: &str) -> Value {
 
 /// The text on one line that tells the object `node` apart from others. In XML it may be an
 /// attribute.
-fn title(node: &Node) -> Option<String> {
+pub fn title(node: &Node) -> Option<String> {
     let title = TITLES.iter().find_map(|key| {
         node.member(key)
             .or_else(|| node.member(&format!("@{key}")))
@@ -535,6 +568,40 @@ fn pattern(query: &str) -> Option<Regex> {
         .ok()
 }
 
+/// What `problem` is and where.
+pub fn explain(host: &Host, problem: &read::Problem) -> String {
+    let messages = host.messages();
+    let detail = match problem.key {
+        "problem.repeated" => clip(&one_line(&problem.detail), MAX_CELL),
+        _ => clip(&problem.detail, MAX_CODE),
+    };
+    let reason = messages.format(problem.key, &[("detail", &detail)]);
+    let (line, column) = problem.at;
+    let args = [
+        ("line", &*line.to_string()),
+        ("column", &*column.to_string()),
+        ("reason", &*reason),
+    ];
+    messages.format("problem", &args)
+}
+
+/// Whether `place` names a file.
+pub fn is_file(place: &Value) -> bool {
+    place["path"].is_string() || place["remote"].is_object()
+}
+
+/// Opens the file at `place` as text at a line and column.
+pub fn open_file(host: &Host, place: &Value, (line, column): (u32, u32)) {
+    let mut p = json!({"view":"text","line":line,"column":column});
+    let key = if place["path"].is_string() {
+        "path"
+    } else {
+        "remote"
+    };
+    p[key] = place[key].clone();
+    host.notify("winc/openFile", p);
+}
+
 impl View {
     fn run(mut self, events: Receiver<(String, Value)>) -> Kept {
         let host = self.link.host.clone();
@@ -609,8 +676,7 @@ impl View {
         let Some(doc) = doc else {
             return self.draw();
         };
-        let name = doc.name.to_ascii_lowercase();
-        let lines = name.ends_with(".jsonl") || name.ends_with(".ndjson");
+        let lines = read::has_lines(&doc.name);
         self.data.name = doc.name;
         self.data.place = doc.place;
         self.data.secret = doc.language == "dotenv";
@@ -618,7 +684,7 @@ impl View {
         self.problem = None;
         match read::read(&doc.text, &doc.language, lines) {
             Ok((root, repeated)) => {
-                self.problem = repeated.map(|key| (self.describe(&key), true));
+                self.problem = repeated.map(|key| (explain(&self.link.host, &key), true));
                 let first = self.data.root.is_none();
                 self.data.root = Some(root);
                 if first
@@ -642,26 +708,10 @@ impl View {
                 self.problem = Some((self.link.host.tr("empty").to_owned(), false));
             }
             Err(problem) => {
-                self.problem = Some((self.describe(&problem), true));
+                self.problem = Some((explain(&self.link.host, &problem), true));
             }
         }
         self.draw();
-    }
-
-    fn describe(&self, problem: &read::Problem) -> String {
-        let messages = self.link.host.messages();
-        let detail = match problem.key {
-            "problem.repeated" => clip(&one_line(&problem.detail), MAX_CELL),
-            _ => clip(&problem.detail, MAX_CODE),
-        };
-        let reason = messages.format(problem.key, &[("detail", &detail)]);
-        let (line, column) = problem.at;
-        let args = [
-            ("line", &*line.to_string()),
-            ("column", &*column.to_string()),
-            ("reason", &*reason),
-        ];
-        messages.format("problem", &args)
     }
 
     fn search(&mut self) {
@@ -981,7 +1031,7 @@ impl View {
             self.data.root = Some(root);
         }
         let mut source = button(&host, "source", "winc:file-code");
-        source["disabled"] = json!(!(placed && self.saved()));
+        source["disabled"] = json!(!(placed && is_file(&self.data.place)));
         self.link.update("source", source);
         let mut collapse = button(&host, "collapse", "winc:layers");
         let flat = self.data.root.as_ref().is_none_or(|root| root.len() == 0);
@@ -1247,20 +1297,15 @@ impl View {
         nodes
     }
 
-    /// Whether the document is a file.
-    fn saved(&self) -> bool {
-        self.data.place["path"].is_string() || self.data.place["remote"].is_object()
-    }
-
     /// The menu that saves the selected container or the search results, or a disabled one.
     fn formats(&self, enabled: bool) -> Value {
         let host = &self.link.host;
-        let tip = match self.saved() {
+        let tip = match is_file(&self.data.place) {
             true => "save.tip",
             false => "unsaved",
         };
         json!({"type":"select","compact":true,"id":"save","icon":"winc:save",
-            "tooltip":host.tr(tip),"disabled":!(enabled && self.saved()),
+            "tooltip":host.tr(tip),"disabled":!(enabled && is_file(&self.data.place)),
             "options":FORMATS,"value":null})
     }
 
@@ -1312,19 +1357,8 @@ impl View {
         let root = self.data.root.as_ref();
         let node = self.selected.as_ref().and_then(|path| root?.at_path(path));
         if let Some(node) = node {
-            self.open_file(self.data.place.clone(), node.at);
+            open_file(&self.link.host, &self.data.place, node.at);
         }
-    }
-
-    fn open_file(&self, place: Value, (line, column): (u32, u32)) {
-        let mut p = json!({"view":"text","line":line,"column":column});
-        let key = if place["path"].is_string() {
-            "path"
-        } else {
-            "remote"
-        };
-        p[key] = place[key].clone();
-        self.link.host.notify("winc/openFile", p);
     }
 
     /// Writes the selected value or the search results to a new file and opens it.
@@ -1375,7 +1409,7 @@ impl View {
                 let args = [("name", name.unwrap_or_default())];
                 self.note = Some((host.messages().format("saved", &args), false));
             }
-            Ok(place) => self.open_file(place, (1, 1)),
+            Ok(place) => open_file(host, &place, (1, 1)),
             Err(reason) => self.note = Some((reason, true)),
         }
     }

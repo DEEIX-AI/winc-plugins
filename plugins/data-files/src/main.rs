@@ -1,6 +1,7 @@
 mod infer;
 mod ini;
 mod open;
+mod outline;
 mod page;
 mod read;
 mod value;

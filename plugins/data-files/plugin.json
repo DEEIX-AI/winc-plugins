@@ -31,6 +31,12 @@
         "preview": {
           "languages": ["json", "yaml", "toml", "xml", "ini", "properties", "dotenv"]
         }
+      },
+      {
+        "id": "outline",
+        "title": "%page.outline%",
+        "icon": "winc:list",
+        "where": "section"
       }
     ]
   }

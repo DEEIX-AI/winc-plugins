@@ -7,6 +7,8 @@ use saphyr_parser::{Event, Parser, ScalarStyle};
 use std::collections::{HashMap, HashSet};
 use toml::de::{DeTable, DeValue};
 
+/// The languages that [`read`] takes, by the names of Winc.
+pub const LANGUAGES: [&str; 7] = ["json", "yaml", "toml", "xml", "ini", "properties", "dotenv"];
 pub const MAX_DEPTH: usize = 200;
 /// Values that the aliases of a YAML document may add.
 const MAX_ALIASED: usize = 1_000_000;
@@ -21,6 +23,12 @@ pub struct Problem {
 }
 
 pub type Read<T> = Result<T, Problem>;
+
+/// Whether each line of the file `name` is a JSON value.
+pub fn has_lines(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    name.ends_with(".jsonl") || name.ends_with(".ndjson")
+}
 
 /// Reads `text` of the language `language`. `lines` reads any number of JSON values.
 /// The problem is the first key that an object repeats.
