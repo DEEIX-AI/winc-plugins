@@ -826,6 +826,7 @@ impl View {
             ("winc/input", "find") => {
                 let query = p["value"].as_str().unwrap_or_default();
                 if query != self.query {
+                    self.note = None;
                     self.query = query.to_owned();
                     self.shown = STEP;
                     self.selected = (!self.searching()).then(Path::new);
