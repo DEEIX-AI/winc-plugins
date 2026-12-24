@@ -282,7 +282,7 @@ impl Client {
         let mut reply: Value = serde_json::from_str(&output.stdout).unwrap_or_default();
         let answered = |v: &Value| {
             v.as_object()
-                .is_some_and(|data| data.values().any(|v| !v.is_null()))
+                .is_some_and(|data| data.values().all(|v| !v.is_null()))
         };
         match answered(&reply["data"]) {
             true => Ok(reply["data"].take()),
@@ -337,11 +337,21 @@ impl Client {
         read: fn(&Value) -> Summary,
     ) -> Result<List, String> {
         let query = format!(
-            "query($q:String!,$after:String){{search(type:ISSUE,query:$q,first:30,after:$after){{
+            "query($owner:String!,$name:String!,$q:String!,$after:String){{
+              repository(owner:$owner,name:$name){{nameWithOwner}}
+              search(type:ISSUE,query:$q,first:30,after:$after){{
                 pageInfo{{hasNextPage endCursor}} nodes{{... on {kind}}}}}}}"
         );
         let scope = format!("repo:{} sort:updated-desc {filter}", self.repo.path);
-        let found = self.graphql(&query, json!({"q":scope,"after":after}))?;
+        let mut variables = self.about(0);
+        variables["q"] = scope.into();
+        variables["after"] = after.into();
+        let found = self.graphql(&query, variables)?;
+        let path = text(&found["repository"]["nameWithOwner"]);
+        if !path.eq_ignore_ascii_case(&self.repo.path) {
+            let host = self.repo.host.clone();
+            return Self::new(&self.host, Repo { host, path }).search(filter, kind, after, read);
+        }
         let found = &found["search"];
         let more = found["pageInfo"]["hasNextPage"] == true;
         Ok(List {
