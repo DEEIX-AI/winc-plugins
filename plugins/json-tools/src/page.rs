@@ -1320,7 +1320,7 @@ impl View {
                 ),
             }
             rows.push(
-                json!({"type":"box","id":format!("g{i}"),"click":true,"gap":0,
+                json!({"type":"box","id":format!("g{i}"),"click":group.value.is_some(),"gap":0,
                 "selected":self.group == Some(i),
                 "children":[{"type":"text","mono":true,"spans":spans}]}),
             );
