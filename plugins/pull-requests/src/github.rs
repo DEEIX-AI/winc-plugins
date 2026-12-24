@@ -20,11 +20,11 @@ const DETAILS: &str = "id url body viewerDidAuthor baseRefOid headRefOid isCross
     mergeable mergeStateStatus isMergeQueueEnabled isInMergeQueue autoMergeRequest{mergeMethod} viewerCanMergeAsAdmin
     viewerCanEnableAutoMerge viewerCanDisableAutoMerge viewerCanClose viewerCanReopen
     viewerCanUpdate viewerCanUpdateBranch
-    comments(last:100){totalCount nodes{author{login} body createdAt}}
-    reviews(last:100){totalCount nodes{author{login} body state submittedAt}}
+    comments(last:100){totalCount nodes{author{login} body createdAt isMinimized}}
+    reviews(last:100){totalCount nodes{author{login} body state submittedAt isMinimized}}
     reviewThreads(last:100){totalCount nodes{id path line diffSide subjectType isResolved
       isOutdated viewerCanReply viewerCanResolve viewerCanUnresolve
-      comments(first:50){totalCount nodes{databaseId author{login} body createdAt}}}}
+      comments(first:50){totalCount nodes{databaseId author{login} body createdAt isMinimized}}}}
 ";
 const CHECKS: &str = "statusCheckRollup{contexts(first:100,after:$after){
     pageInfo{hasNextPage endCursor} nodes{
@@ -230,6 +230,11 @@ fn author(v: &Value) -> String {
     v["author"]["login"].as_str().unwrap_or("ghost").to_owned()
 }
 
+/// The comments of `list` that nobody has hidden.
+fn shown(list: &Value) -> impl Iterator<Item = &Value> {
+    items(&list["nodes"]).filter(|c| c["isMinimized"] != true)
+}
+
 fn comment(v: &Value, at: &str) -> Comment {
     Comment {
         author: author(v),
@@ -382,7 +387,7 @@ impl Client {
               repository(owner:$owner,name:$name){{issueOrPullRequest(number:$number){{__typename
                 ... on Issue{{{ISSUE} url body viewerCanClose viewerCanReopen milestone{{title}}
                 assignees(first:10){{nodes{{login}}}}
-                comments(last:100){{totalCount nodes{{author{{login}} body createdAt}}}}}}}}}}}}"
+                comments(last:100){{totalCount nodes{{author{{login}} body createdAt isMinimized}}}}}}}}}}}}"
         );
         let reply = self.graphql(&query, self.about(number))?;
         let v = &reply["repository"]["issueOrPullRequest"];
@@ -411,7 +416,7 @@ impl Client {
                 .filter(|(can, _)| *can)
                 .map(|(_, action)| action)
                 .collect(),
-            comments: items(&v["comments"]["nodes"])
+            comments: shown(&v["comments"])
                 .map(|c| comment(c, "createdAt"))
                 .collect(),
             partial: left_out(&v["comments"]),
@@ -450,13 +455,19 @@ impl Client {
         if v.is_null() {
             return Err(self.host.tr("failed").to_owned());
         }
-        let mut comments: Vec<Comment> = items(&v["comments"]["nodes"])
+        let mut comments: Vec<Comment> = shown(&v["comments"])
             .map(|c| comment(c, "createdAt"))
             .collect();
         comments.extend(
-            items(&v["reviews"]["nodes"])
+            (items(&v["reviews"]["nodes"]))
                 .filter(|r| r["state"] != "PENDING")
-                .map(|r| comment(r, "submittedAt"))
+                .map(|r| match r["isMinimized"] == true {
+                    true => Comment {
+                        body: String::new(),
+                        ..comment(r, "submittedAt")
+                    },
+                    false => comment(r, "submittedAt"),
+                })
                 .filter(|r| r.verdict.is_some() || !r.body.is_empty()),
         );
         comments.sort_by(|a, b| a.at.cmp(&b.at));
@@ -475,7 +486,7 @@ impl Client {
             resolved: t["isResolved"] == true,
             replies: t["viewerCanReply"] == true,
             resolves: t["viewerCanResolve"] == true || t["viewerCanUnresolve"] == true,
-            comments: items(&t["comments"]["nodes"])
+            comments: shown(&t["comments"])
                 .map(|c| comment(c, "createdAt"))
                 .collect(),
         });
