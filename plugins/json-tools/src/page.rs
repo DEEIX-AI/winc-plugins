@@ -1357,11 +1357,15 @@ impl View {
         let host = &self.link.host;
         let Some(root) = &self.data.root else { return };
         let list;
+        let mut paths = Vec::new();
         let node = match &self.selected {
             Some(path) => root.at_path(path),
             None => {
                 let mut nodes = Vec::new();
-                find(root, self.query.trim(), &mut |_, node| nodes.push(node));
+                find(root, self.query.trim(), &mut |path, node| {
+                    paths.push(path.clone());
+                    nodes.push(node);
+                });
                 list = copied(nodes.into_iter(), MAX_COPIED * 100);
                 list.as_ref()
             }
@@ -1381,8 +1385,11 @@ impl View {
             Ok(text) if text.len() > MAX_FILE => Err(host.tr("size").to_owned()),
             Ok(text) => self.write(&text, extension),
             Err(Unfit { key, path }) => {
-                let base = self.selected.clone().unwrap_or_default();
-                let path = show(&[base, path].concat());
+                let (base, rest) = match (&self.selected, path.split_first()) {
+                    (None, Some((Seg::Index(i), rest))) => (&paths[*i], rest),
+                    (base, _) => (base.as_ref().unwrap_or(&path), &path[..]),
+                };
+                let path = show(&[base, rest].concat());
                 Err(host.messages().format(key, &[("path", &path)]))
             }
         };
