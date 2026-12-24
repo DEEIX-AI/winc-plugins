@@ -485,7 +485,10 @@ impl Client {
         let failed = |c: &Check| c.state == Checks::Failed && c.run.is_some();
         let actions = [
             (!waiting.is_empty(), Action::Allow),
-            (can("viewerCanUpdateBranch") && open, Action::Update),
+            (
+                can("viewerCanUpdateBranch") && open && v["mergeable"] != "CONFLICTING",
+                Action::Update,
+            ),
             (can("viewerCanDisableAutoMerge"), Action::Unschedule),
             (
                 can("viewerCanUpdate") && summary.state == State::Draft,
