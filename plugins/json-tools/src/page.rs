@@ -82,7 +82,6 @@ struct Doc {
 type Docs = Arc<Mutex<HashMap<u64, Doc>>>;
 
 /// What a page keeps of a document until it is shown again.
-#[derive(Default)]
 struct Kept {
     open: HashMap<String, Range<usize>>,
     selected: Option<Path>,
