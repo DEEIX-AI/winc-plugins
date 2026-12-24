@@ -8,6 +8,7 @@ use jiff::Timestamp;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::thread;
+use std::time::Duration;
 use winc_plugin::Host;
 
 const SUMMARY: &str = "number title state isDraft updatedAt headRefName baseRefName reviewDecision
@@ -31,6 +32,9 @@ const CHECKS: &str = "statusCheckRollup{contexts(first:100,after:$after){
         isRequired(pullRequestNumber:$number)
         checkSuite{workflowRun{databaseId event workflow{name}}}}
       ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number)}}}}";
+/// How long GitHub needs to find out whether a pull request can be merged. The first question
+/// starts that.
+const MERGEABLE: Duration = Duration::from_secs(2);
 /// Pages of checks read of a pull request.
 const MAX_PAGES: usize = 10;
 /// Files of a request, small enough for the output limit with the longest patches.
@@ -420,6 +424,15 @@ impl Client {
                 pullRequest(number:$number){{{SUMMARY} {DETAILS} rollup:{CHECKS}}}}}}}"
         );
         let mut reply = self.graphql(&query, self.about(number))?;
+        let writes = matches!(
+            reply["repository"]["viewerPermission"].as_str(),
+            Some("WRITE" | "MAINTAIN" | "ADMIN")
+        );
+        let v = &reply["repository"]["pullRequest"];
+        if writes && v["state"] == "OPEN" && v["mergeable"] == "UNKNOWN" {
+            thread::sleep(MERGEABLE);
+            reply = self.graphql(&query, self.about(number))?;
+        }
         let repository = &mut reply["repository"];
         let v = repository["pullRequest"].take();
         if v.is_null() {
@@ -454,10 +467,6 @@ impl Client {
                 .map(|c| comment(c, "createdAt"))
                 .collect(),
         });
-        let writes = matches!(
-            repository["viewerPermission"].as_str(),
-            Some("WRITE" | "MAINTAIN" | "ADMIN")
-        );
         let (checks, more) = self.checks(number, &v["rollup"]["contexts"])?;
         let summary = summary(&v);
         let open = matches!(summary.state, State::Open | State::Draft);
