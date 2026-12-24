@@ -497,18 +497,16 @@ impl View {
         self.link.update("status", 8, vec![text]);
     }
 
+    /// Keeps what the user typed, except into a field whose text was sent since.
     fn typed(&mut self, id: &str, value: &str) {
-        if let Some(topic) = &mut self.topic
-            && id.starts_with("comment")
-        {
-            value.clone_into(&mut topic.comment);
-            return;
-        }
-        let field = match (id, &mut self.open) {
-            ("address", _) => &mut self.address,
-            ("search", _) => &mut self.search,
-            (id, Some(open)) if id.starts_with("draft") => &mut open.draft,
-            (id, Some(open)) if id.starts_with("comment") => &mut open.comment,
+        let current = |name: &str| id.strip_prefix(name) == Some(&self.sent.to_string());
+        let (comment, draft) = (current("comment"), current("draft"));
+        let field = match (&mut self.open, &mut self.topic) {
+            _ if id == "address" => &mut self.address,
+            _ if id == "search" => &mut self.search,
+            (Some(open), _) if draft => &mut open.draft,
+            (Some(open), _) if comment => &mut open.comment,
+            (_, Some(topic)) if comment => &mut topic.comment,
             _ => return,
         };
         *field = value.to_owned();
@@ -675,7 +673,6 @@ impl View {
 
     /// Reads the comments again after one was sent.
     fn refresh(&mut self) -> Result<(), String> {
-        self.sent += 1;
         if let (Some(client), Some(topic)) = (&self.client, &mut self.topic)
             && let Some(issue) = client.issue(topic.issue.summary.number)?
         {
@@ -827,6 +824,7 @@ impl View {
                 }
                 client.comment_on_issue(number, body)?;
                 topic.comment.clear();
+                self.sent += 1;
                 "done.comment"
             }
         };
@@ -1009,6 +1007,7 @@ impl View {
             None => client.comment(&open.pull, body)?,
         }
         open.comment.clear();
+        self.sent += 1;
         let key = match verdict {
             Some(Verdict::Approved) => "done.approved",
             Some(Verdict::Changes) => "done.changed",
@@ -1054,6 +1053,7 @@ impl View {
         }
         open.target = None;
         open.draft.clear();
+        self.sent += 1;
         self.refresh()
     }
 
