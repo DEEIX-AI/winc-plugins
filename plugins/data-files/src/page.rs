@@ -31,6 +31,10 @@ const KEPT_TIMEOUT: Duration = Duration::from_secs(1);
 const STACK: usize = 64 << 20;
 /// Logical pixels of a page when Winc does not tell them.
 const WIDTH: usize = 240;
+/// The least width of a page with the whole toolbar on one line, and with a button for each view
+/// in it.
+const ONE_LINE: usize = 420;
+const VIEW_BUTTONS: usize = 540;
 /// Rows on the page.
 pub const MAX_ROWS: usize = 900;
 /// Characters of a value in a row.
@@ -647,20 +651,8 @@ pub fn open_file(host: &Host, place: &Value, (line, column): (u32, u32)) {
 
 impl View {
     fn run(mut self, events: Receiver<(String, Value)>) -> Kept {
-        let host = self.link.host.clone();
         self.link.render(json!([
-            {"type":"box","direction":"row","gap":8,"children":[
-                {"type":"box","gap":2,"children":[
-                    {"type":"box","children":[]},
-                    {"type":"input","id":"find","placeholder":host.tr("find"),
-                     "tooltip":host.tr("find.tip"),"keys":["up","down","enter","escape"]},
-                ]},
-                {"type":"select","kind":"buttons","id":"mode","value":usize::from(self.columns),
-                 "options":[host.tr("mode.tree"),host.tr("mode.columns")]},
-                button(&host, "collapse", "winc:layers"),
-                button(&host, "source", "winc:file-code"),
-                self.formats(false),
-            ]},
+            self.bar(false, false, false),
             {"type":"box","id":"note","children":[]},
             {"type":"box","id":"tree","grow":true,"children":[]},
             {"type":"box","id":"info","children":[]},
@@ -897,7 +889,7 @@ impl View {
                 }
             }
             ("winc/change", "save") => {
-                self.link.sent.remove("save");
+                self.link.sent.remove("bar");
                 if let Some(format) = p["value"].as_u64() {
                     self.save(format as usize);
                 }
@@ -1077,14 +1069,10 @@ impl View {
             };
             self.data.root = Some(root);
         }
-        let mut source = button(&host, "source", "winc:file-code");
-        source["disabled"] = json!(!(placed && is_file(&self.data.place)));
-        self.link.update("source", source);
-        let mut collapse = button(&host, "collapse", "winc:layers");
         let flat = self.data.root.as_ref().is_none_or(|root| root.len() == 0);
-        collapse["disabled"] = json!(flat || self.columns || self.searching());
-        self.link.update("collapse", collapse);
-        self.link.update("save", self.formats(whole));
+        let collapse = !(flat || self.columns || self.searching());
+        let bar = self.bar(collapse, placed, whole);
+        self.link.update("bar", bar);
         let group = |id: &str, gap: u64, children: Vec<Value>| json!({"type":"box","id":id,"gap":gap,"children":children});
         self.link.update("note", group("note", 8, note));
         let mut tree = group("tree", 0, rows);
@@ -1100,6 +1088,37 @@ impl View {
             details["maxHeight"] = json!(INFO_HEIGHT);
         }
         self.link.update("info", details);
+    }
+
+    /// The toolbar. `collapse`, `source` and `save` tell whether their controls are enabled.
+    fn bar(&self, collapse: bool, source: bool, save: bool) -> Value {
+        let host = &self.link.host;
+        let find = json!({"type":"box","gap":2,"children":[
+            {"type":"box","children":[]},
+            {"type":"input","id":"find","placeholder":host.tr("find"),
+             "tooltip":host.tr("find.tip"),"keys":["up","down","enter","escape"]},
+        ]});
+        let mut mode = json!({"type":"select","id":"mode","value":usize::from(self.columns),
+            "options":[host.tr("mode.tree"),host.tr("mode.columns")]});
+        match self.width < VIEW_BUTTONS {
+            true => mode["compact"] = json!(true),
+            false => mode["kind"] = json!("buttons"),
+        }
+        let mut all = button(host, "collapse", "winc:layers");
+        all["disabled"] = json!(!collapse);
+        let mut place = button(host, "source", "winc:file-code");
+        place["disabled"] = json!(!(source && is_file(&self.data.place)));
+        let save = self.formats(save);
+        let row =
+            |children: Value| json!({"type":"box","direction":"row","gap":8,"children":children});
+        let mut bar = match self.width < ONE_LINE {
+            true => json!({"type":"box","gap":8,"children":[
+                find, row(json!([row(json!([mode, all])), place, save])),
+            ]}),
+            false => row(json!([find, mode, all, place, save])),
+        };
+        bar["id"] = json!("bar");
+        bar
     }
 
     /// Adds a row for `path` that shows `spans`.
