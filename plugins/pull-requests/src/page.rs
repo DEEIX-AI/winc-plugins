@@ -106,7 +106,7 @@ impl Handler for Plugin {
                     host: host.clone(),
                     page: p["page"].as_str().unwrap_or_default().to_owned(),
                     tab,
-                    sent: HashMap::new(),
+                    sent: None,
                 });
                 view.apart = self.apart.clone();
                 let path = p["path"].as_str().map(str::to_owned);
@@ -126,13 +126,13 @@ impl Handler for Plugin {
     }
 }
 
-/// Sends the parts of a page that changed.
+/// Sends what a page shows.
 struct Link {
     host: Host,
     page: String,
     tab: u64,
-    /// The hash of each part as Winc has it.
-    sent: HashMap<&'static str, u64>,
+    /// The hash of the nodes that Winc has.
+    sent: Option<u64>,
 }
 
 impl Link {
@@ -148,14 +148,14 @@ impl Link {
         self.host.request_then(method, params, |_, _| ());
     }
 
-    /// Replaces the children of the box `id`.
-    fn update(&mut self, id: &'static str, gap: u64, children: Vec<Value>) {
-        let node = json!({"type":"box","id":id,"gap":gap,"children":children});
+    /// Shows `nodes` if they differ from what the page has.
+    fn render(&mut self, nodes: Vec<Value>) {
+        let nodes = Value::from(nodes);
         let mut hasher = DefaultHasher::new();
-        node.to_string().hash(&mut hasher);
+        nodes.to_string().hash(&mut hasher);
         let hash = hasher.finish();
-        if self.sent.insert(id, hash) != Some(hash) {
-            self.send("winc/update", json!({"id":id,"node":node}));
+        if self.sent.replace(hash) != Some(hash) {
+            self.send("winc/render", json!({"width":"wide","nodes":nodes}));
         }
     }
 }
@@ -258,12 +258,23 @@ struct View {
     sent: u64,
     /// Whether the last event had to wait for the server.
     waited: bool,
-    /// A message at the top and whether it is an error.
+    /// Whether the page waits for the server now.
+    waits: bool,
+    /// A message and whether it is an error.
     note: Option<(String, bool)>,
 }
 
 fn muted(text: impl Into<String>) -> Value {
     json!({"type":"text","muted":true,"text":text.into()})
+}
+
+/// The question `text` with the `buttons` that answer it at the right.
+fn ask(text: String, mut buttons: Vec<Value>) -> Value {
+    // The empty box moves the question down to the texts of the buttons.
+    let text =
+        json!({"type":"box","gap":4,"children":[{"type":"box"},{"type":"text","text":text}]});
+    buttons.insert(0, text);
+    row(buttons)
 }
 
 fn row(children: Vec<Value>) -> Value {
@@ -427,18 +438,13 @@ impl View {
             kept: HashMap::new(),
             sent: 0,
             waited: false,
+            waits: false,
             note: None,
         }
     }
 
     /// Handles `events`. A tab for a reference has the `path` of its file.
     fn run(&mut self, path: Option<&str>, events: Receiver<(String, Value)>) {
-        self.link.send(
-            "winc/render",
-            json!({"width":"wide","nodes":[
-                {"type":"box","id":"head"},{"type":"box","id":"status"},{"type":"box","id":"main"}
-            ]}),
-        );
         self.busy();
         if let Some(path) = path {
             self.result(|view| view.start(path.to_owned()));
@@ -488,14 +494,15 @@ impl View {
         if let Err(reason) = work(self) {
             self.note = Some((reason, true));
         }
+        self.waits = false;
         self.show();
     }
 
     /// Says that the page waits for the server.
     fn busy(&mut self) {
         self.waited = true;
-        let text = muted(self.link.host.tr("busy"));
-        self.link.update("status", 8, vec![text]);
+        self.waits = true;
+        self.show();
     }
 
     /// Keeps what the user typed, except into a field whose text was sent since.
@@ -660,7 +667,8 @@ impl View {
         }
         self.enter(found);
         self.show();
-        self.link.go("winc/reveal", "head");
+        let place = self.main().0;
+        self.link.go("winc/reveal", &place);
         Ok(())
     }
 
@@ -1165,42 +1173,113 @@ impl View {
             })
     }
 
+    /// Shows the page: the controls, the content, which scrolls between them, and the comment form.
     fn show(&mut self) {
-        let head = self.head();
-        self.link.update("head", 12, head);
-        let note = self.note.as_ref().map(|(text, error)| match error {
-            true => json!({"type":"text","tone":"error","text":text}),
-            false => json!({"type":"text","tone":"success","text":text}),
-        });
-        self.link.update("status", 8, note.into_iter().collect());
-        let main = match (&self.open, &self.topic) {
-            (Some(open), _) => self.pull(open),
-            (_, Some(topic)) => self.issue(topic),
-            _ => self.entries(),
+        let head = match (&self.open, &self.topic) {
+            (Some(open), _) => vec![self.bar(&open.pull.url)],
+            (_, Some(topic)) => vec![self.bar(&topic.issue.url)],
+            _ => self.head(),
         };
-        self.link.update("main", 8, main);
+        let (id, gap, nodes) = self.main();
+        let foot = self.foot();
+        self.link.render(vec![
+            json!({"type":"box","children":head}),
+            json!({"type":"box","id":id,"grow":true,"gap":gap,"children":nodes}),
+            json!({"type":"box","gap":8,"children":foot}),
+        ]);
+    }
+
+    /// The identifier, the gap and the nodes of the part that scrolls.
+    fn main(&self) -> (String, u64, Vec<Value>) {
+        match (&self.open, &self.topic) {
+            (Some(open), _) => {
+                let mut nodes = self.top(open);
+                nodes.push(self.pull(open));
+                (format!("p{}", open.pull.summary.number), 12, nodes)
+            }
+            (_, Some(topic)) => {
+                let mut nodes = self.top_of_issue(topic);
+                nodes.extend(self.issue(topic));
+                (format!("i{}", topic.issue.summary.number), 12, nodes)
+            }
+            _ => ("list".to_owned(), 4, self.entries()),
+        }
+    }
+
+    /// The comment form, and that the page waits or what became of the last action.
+    fn foot(&self) -> Vec<Value> {
+        let host = &self.link.host;
+        let colored =
+            |text: &str, color: &str| json!({"type":"text","spans":[{"text":text,"fg":color}]});
+        let note = match &self.note {
+            _ if self.waits => Some(muted(host.tr("busy"))),
+            Some((text, true)) => Some(colored(text, "ansi:red")),
+            Some((text, false)) => Some(colored(text, "ansi:green")),
+            None => None,
+        };
+        let (comment, mut buttons) = match (&self.open, &self.topic) {
+            (Some(open), _) => (&open.comment, self.verdicts(open)),
+            (_, Some(topic)) => (&topic.comment, Vec::new()),
+            _ if self.error().is_some() => return Vec::new(),
+            _ => return note.into_iter().collect(),
+        };
+        // The empty box moves the note down to the texts of the buttons.
+        let mut line = vec![json!({"type":"box"})];
+        line.extend(note);
+        buttons.insert(0, json!({"type":"box","gap":4,"children":line}));
+        buttons.push(json!({"type":"button","id":"comment","primary":true,
+            "text":host.tr("comment")}));
+        vec![
+            json!({"type":"separator"}),
+            json!({"type":"input","id":format!("comment{}", self.sent),"multiline":true,
+                "value":comment,"placeholder":host.tr("write")}),
+            row(buttons),
+        ]
+    }
+
+    /// The buttons that review a pull request.
+    fn verdicts(&self, open: &Open) -> Vec<Value> {
+        let mut buttons = Vec::new();
+        if matches!(open.pull.summary.state, State::Open | State::Draft) {
+            if open.pull.requests {
+                let text = self.link.host.tr("changes");
+                buttons.push(json!({"type":"button","id":"changes","text":text}));
+            }
+            if open.pull.approves {
+                buttons.push(self.button("approve", "winc:check"));
+            }
+        }
+        buttons
+    }
+
+    /// The error that the empty list shows in place of entries.
+    fn error(&self) -> Option<&str> {
+        let (text, error) = self.note.as_ref()?;
+        (*error && !self.waits && self.list.entries.is_empty()).then_some(text)
     }
 
     fn button(&self, id: &str, icon: &str) -> Value {
         json!({"type":"button","id":id,"icon":icon,"text":self.link.host.tr(id)})
     }
 
+    /// A button that shows only its icon.
+    fn small(&self, id: &str, icon: &str) -> Value {
+        let mut button = self.button(id, icon);
+        button["compact"] = true.into();
+        button
+    }
+
     fn head(&self) -> Vec<Value> {
         let host = &self.link.host;
-        let mut refresh = self.button("refresh", "winc:refresh");
-        refresh["compact"] = true.into();
-        if let Some(open) = &self.open {
-            return self.top(open, refresh);
-        }
-        if let Some(topic) = &self.topic {
-            return self.top_of_issue(topic, refresh);
-        }
         if self.repos.is_empty() {
             return vec![
                 muted(host.tr("norepo")),
-                json!({"type":"input","id":"address","value":self.address,
-                    "label":host.tr("address"),"placeholder":"https://github.com/owner/name"}),
-                json!({"type":"button","id":"connect","primary":true,"text":host.tr("connect")}),
+                row(vec![
+                    json!({"type":"box","children":[{"type":"input","id":"address",
+                        "value":self.address,"placeholder":"https://github.com/owner/name"}]}),
+                    json!({"type":"button","id":"connect","primary":true,
+                        "text":host.tr("connect")}),
+                ]),
             ];
         }
         let filters: Vec<&str> = (self.filters().iter())
@@ -1215,12 +1294,13 @@ impl View {
             .collect();
         let filter = json!({"type":"select","id":"filter","kind":"buttons","options":filters,
             "value":self.filter});
-        let mut pages = [json!({"type":"box"}), json!({"type":"box"})];
-        pages[usize::from(self.issues)] = json!({"type":"box","children":[filter]});
-        let kinds = json!({"type":"tabs","id":"kind","children":pages,
-            "titles":[host.tr("kind.pulls"),host.tr("kind.issues")],
-            "selected":usize::from(self.issues)});
-        let mut controls = Vec::new();
+        let search = json!({"type":"input","id":"search","value":self.search,
+            "placeholder":host.tr("search"),"tooltip":host.tr("search.tip")});
+        // The empty box moves the field down to the middle of the buttons.
+        let mut controls = vec![
+            filter,
+            json!({"type":"box","gap":2,"children":[{"type":"box"},search]}),
+        ];
         if self.repos.len() > 1 {
             let names: Vec<&str> = self.repos.iter().map(|r| r.path.as_str()).collect();
             controls.push(
@@ -1228,24 +1308,24 @@ impl View {
                 "tooltip":host.tr("repo")}),
             );
         }
-        controls.push(json!({"type":"input","id":"search","value":self.search,
-            "placeholder":host.tr("search"),"tooltip":host.tr("search.tip")}));
-        controls.push(refresh);
-        controls.extend(self.web());
         if self.issues && self.client.is_some() {
-            controls.push(json!({"type":"button","id":"new","text":host.tr("newissue")}));
+            controls.push(self.small("new", "winc:add"));
         }
-        vec![row(controls), kinds]
+        controls.push(self.small("refresh", "winc:refresh"));
+        controls.extend(self.web());
+        let mut pages = [json!({"type":"box"}), json!({"type":"box"})];
+        pages[usize::from(self.issues)] = row(controls);
+        vec![json!({"type":"tabs","id":"kind","children":pages,
+            "titles":[host.tr("kind.pulls"),host.tr("kind.issues")],
+            "selected":usize::from(self.issues)})]
     }
 
     /// The button with the icon of the platform, which opens the web page.
     fn web(&self) -> Option<Value> {
-        let (icon, name) = match self.client.as_ref()? {
-            Client::GitHub(_) => ("icons/github.svg", "GitHub"),
-            Client::GitLab(_) => ("icons/gitlab.svg", "GitLab"),
-        };
-        Some(json!({"type":"button","id":"web","icon":icon,"text":name,
-            "tooltip":self.link.host.tr("web")}))
+        Some(match self.client.as_ref()? {
+            Client::GitHub(_) => self.small("web", "icons/github.svg"),
+            Client::GitLab(_) => self.small("web", "icons/gitlab.svg"),
+        })
     }
 
     /// The address of the repository.
@@ -1255,19 +1335,17 @@ impl View {
     }
 
     /// The controls above a pull request or an issue whose web page is `url`.
-    fn bar(&self, refresh: Value, url: &str) -> Value {
+    fn bar(&self, url: &str) -> Value {
         let host = &self.link.host;
-        let mut controls = Vec::new();
+        let mut controls = vec![self.button("back", "winc:list")];
         if let Some(last) = self.trail.last() {
             let number = last.summary().name();
             let text = (host.messages()).format("return", &[("number", &number)]);
             controls.push(json!({"type":"button","id":"return","text":text}));
         }
-        controls.push(self.button("back", "winc:list"));
-        controls.push(refresh);
-        let mut apart = self.button("apart", "winc:add");
-        apart["compact"] = true.into();
-        controls.push(apart);
+        controls.push(json!({"type":"box"}));
+        controls.push(self.small("refresh", "winc:refresh"));
+        controls.push(self.small("apart", "winc:export"));
         if url.starts_with("https://") {
             controls.extend(self.web());
         }
@@ -1275,7 +1353,7 @@ impl View {
     }
 
     /// The nodes above the text of an issue.
-    fn top_of_issue(&self, topic: &Topic, refresh: Value) -> Vec<Value> {
+    fn top_of_issue(&self, topic: &Topic) -> Vec<Value> {
         let host = &self.link.host;
         let issue = &topic.issue;
         let s = &issue.summary;
@@ -1286,7 +1364,6 @@ impl View {
             dim(format!("  {}", time(host, &s.updated)))
         ]);
         let mut nodes = vec![
-            self.bar(refresh, &issue.url),
             json!({"type":"heading","text":clip(&s.title, MAX_NAME * 2)}),
             json!({"type":"text","spans":about}),
         ];
@@ -1318,8 +1395,7 @@ impl View {
             buttons.push(button("dismiss", "cancel"));
             let number = s.name();
             let text = (host.messages()).format("issue.ask", &[("number", &number)]);
-            nodes.push(json!({"type":"box","style":"card","gap":8,
-                "children":[{"type":"text","text":text},row(buttons)]}));
+            nodes.push(ask(text, buttons));
         } else {
             for action in [Action::Close, Action::Reopen] {
                 if issue.actions.contains(&action) {
@@ -1335,12 +1411,11 @@ impl View {
         let mut left = MAX_TEXT;
         let mut nodes = vec![json!({"type":"separator"})];
         nodes.extend(self.talk(&issue.body, issue.partial, &issue.comments, &mut left));
-        nodes.extend(self.form(&topic.comment, Vec::new()));
         nodes
     }
 
     /// The nodes above the tabs of a pull request.
-    fn top(&self, open: &Open, refresh: Value) -> Vec<Value> {
+    fn top(&self, open: &Open) -> Vec<Value> {
         let host = &self.link.host;
         let pull = &open.pull;
         let s = &pull.summary;
@@ -1357,7 +1432,6 @@ impl View {
             dim(format!("  {}", time(host, &s.updated)))
         ]);
         let mut nodes = vec![
-            self.bar(refresh, &pull.url),
             json!({"type":"heading","text":clip(&s.title, MAX_NAME * 2)}),
             json!({"type":"text","spans":about}),
         ];
@@ -1449,21 +1523,13 @@ impl View {
         let number = open.pull.summary.name();
         let to = clip(&open.pull.summary.to, MAX_BRANCH);
         let values = [("number", number.as_str()), ("branch", to.as_str())];
-        let mut nodes = Vec::new();
         let mut buttons = Vec::new();
-        match confirm {
+        let question = match confirm {
             Confirm::Close => {
-                nodes.push(json!({"type":"text",
-                    "text":host.messages().format("close.ask", &values)}));
                 buttons.push(button("confirm", "close", true));
+                "close.ask"
             }
             Confirm::Merge => {
-                nodes.push(json!({"type":"text",
-                    "text":host.messages().format("merge.ask", &values)}));
-                if !merge.ready {
-                    nodes.push(json!({"type":"text","tone":"warning",
-                        "text":host.tr(merge.status)}));
-                }
                 let methods: Vec<&str> = (merge.methods.iter())
                     .map(|method| match method {
                         Method::Merge => host.tr("method.merge"),
@@ -1472,8 +1538,8 @@ impl View {
                     })
                     .collect();
                 if methods.len() > 1 {
-                    nodes.push(json!({"type":"select","id":"method","kind":"buttons",
-                    "options":methods,"value":open.method}));
+                    buttons.push(json!({"type":"select","id":"method","options":methods,
+                        "value":open.method}));
                 }
                 if merge.now {
                     buttons.push(button("confirm", "merge", true));
@@ -1481,11 +1547,11 @@ impl View {
                 if merge.later {
                     buttons.push(button("later", "later", !merge.now));
                 }
+                "merge.ask"
             }
-        }
+        };
         buttons.push(button("dismiss", "cancel", false));
-        nodes.push(row(buttons));
-        json!({"type":"box","style":"card","gap":8,"children":nodes})
+        ask(host.messages().format(question, &values), buttons)
     }
 
     fn entries(&self) -> Vec<Value> {
@@ -1504,7 +1570,9 @@ impl View {
                     {"type":"text","spans":title},{"type":"text","spans":facts(host, s)}]})
             })
             .collect();
-        if nodes.is_empty() && self.client.is_some() && self.note.is_none() {
+        if let Some(text) = self.error() {
+            nodes.push(json!({"type":"text","tone":"error","text":text}));
+        } else if nodes.is_empty() && self.client.is_some() && !self.waits {
             let key = if self.issues { "none.issues" } else { "none" };
             nodes.push(muted(host.tr(key)));
         }
@@ -1514,7 +1582,8 @@ impl View {
         nodes
     }
 
-    fn pull(&self, open: &Open) -> Vec<Value> {
+    /// The tabs of a pull request.
+    fn pull(&self, open: &Open) -> Value {
         let host = &self.link.host;
         let count = open.files.len().to_string();
         let checks = &open.pull.checks;
@@ -1536,22 +1605,7 @@ impl View {
             _ => pages[2] = self.checks(&open.pull),
         }
         let children = pages.map(|nodes| json!({"type":"box","gap":8,"children":nodes}));
-        let mut nodes = vec![json!({"type":"tabs","id":"tabs","titles":titles,
-            "selected":open.tab,"children":children})];
-        if open.tab < 2 {
-            let mut buttons = Vec::new();
-            let state = open.pull.summary.state;
-            if matches!(state, State::Open | State::Draft) {
-                if open.pull.approves {
-                    buttons.push(self.button("approve", "winc:check"));
-                }
-                if open.pull.requests {
-                    buttons.push(json!({"type":"button","id":"changes","text":host.tr("changes")}));
-                }
-            }
-            nodes.extend(self.form(&open.comment, buttons));
-        }
-        nodes
+        json!({"type":"tabs","id":"tabs","titles":titles,"selected":open.tab,"children":children})
     }
 
     /// The checks, those that need attention first.
@@ -1714,19 +1768,6 @@ impl View {
             nodes.extend(threads);
         }
         nodes
-    }
-
-    /// The field with the text of a comment or a review, and the `more` buttons for it.
-    fn form(&self, comment: &str, more: Vec<Value>) -> Vec<Value> {
-        let host = &self.link.host;
-        let mut buttons = vec![json!({"type":"button","id":"comment","text":host.tr("comment")})];
-        buttons.extend(more);
-        vec![
-            json!({"type":"separator"}),
-            json!({"type":"input","id":format!("comment{}", self.sent),"multiline":true,
-                "value":comment,"placeholder":host.tr("write")}),
-            row(buttons),
-        ]
     }
 
     fn files(&self, open: &Open, left: &mut usize) -> Vec<Value> {

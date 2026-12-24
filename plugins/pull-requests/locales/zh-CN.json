@@ -119,7 +119,7 @@
   "filter.assigned": "指派给我",
   "state.dropped": "Not planned",
   "none.issues": "没有 Issue。",
-  "newissue": "新建 Issue",
+  "new": "新建 Issue",
   "notfound": "找不到 #{number}。",
   "return": "← {number}",
   "apart": "在新标签页打开",

@@ -119,7 +119,7 @@
   "filter.assigned": "Assigned to Me",
   "state.dropped": "Not planned",
   "none.issues": "No issues.",
-  "newissue": "New Issue",
+  "new": "New Issue",
   "notfound": "#{number} was not found.",
   "return": "← {number}",
   "apart": "Open in New Tab",
