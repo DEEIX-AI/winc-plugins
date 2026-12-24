@@ -65,7 +65,7 @@ The button with the arrow out of a frame opens a pull request or an issue in a n
 - **Files** lists the changed files. Click one to see its diff with the threads between the lines.
   Click a line number to comment on that line. **Open Diff** shows the whole file on both sides.
 - Tick a file once you have viewed it. **Viewed, Next File** does that and opens the next one.
-- **Approve** and **Request Changes** send the text in the field below as a review.
+- **Approve** and **Request Changes** send the text in the comment field as a review.
 
 Comments and reviews are sent as soon as you press the button or Cmd+Enter (Ctrl+Enter on Windows
 and Linux) in the field. They are not collected as drafts. A comment that you have not sent is still
@@ -86,7 +86,7 @@ Issue** opens the web page, where the templates of the repository are.
   pipeline and **Run** starts a manual job.
 - **Re-run Failed** repeats the failed jobs.
 - **Merge** asks for the method and merges the commit that the page shows. If the branch has new
-  commits, the server refuses. **Merge When Ready** merges once everything required has passed, or
+  commits, the server refuses. **Auto-merge** merges once everything required has passed, or
   adds the pull request to the merge queue of the branch.
 - **Update Branch**, **Convert to Draft**, **Ready for Review**, **Close** and **Reopen** do what
   they do on the web page.
