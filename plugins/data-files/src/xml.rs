@@ -114,9 +114,9 @@ impl Reader<'_> {
     /// The namespaces that `node` itself declares.
     fn namespaces(&self, node: Element) -> Vec<(String, Node)> {
         let range = node.range();
-        // A child that comes from an entity lies in front of the element.
-        let child = node.first_child().map(|child| child.range().start);
-        let end = child.filter(|child| *child > range.start);
+        // A child that comes from an entity may lie in front of the element.
+        let starts = node.children().map(|child| child.range().start);
+        let end = starts.filter(|start| *start > range.start).min();
         let tag = &self.text[range.start..end.unwrap_or(range.end)];
         if !tag.contains("xmlns") {
             return Vec::new();
