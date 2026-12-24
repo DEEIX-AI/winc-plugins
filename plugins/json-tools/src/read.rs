@@ -369,6 +369,9 @@ pub fn plain(text: &str) -> Kind {
         "true" | "True" | "TRUE" => Kind::Bool(true),
         "false" | "False" | "FALSE" => Kind::Bool(false),
         "NaN" | "Infinity" | "+Infinity" | "-Infinity" => Kind::Text(text.to_owned()),
+        "+NaN" | "-NaN" | "+.nan" | "-.nan" | "+.NaN" | "-.NaN" | "+.NAN" | "-.NAN" => {
+            Kind::Text(text.to_owned())
+        }
         _ if text.bytes().all(|b| b.is_ascii_digit()) => Kind::Number(text.into()),
         _ => match number(text) {
             Some(n) => Kind::Number(n),
