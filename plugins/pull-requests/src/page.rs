@@ -271,6 +271,11 @@ fn muted(text: impl Into<String>) -> Value {
     json!({"type":"text","muted":true,"text":text.into()})
 }
 
+/// `node`, a field in a row with buttons, in the middle of their height.
+fn level(node: Value) -> Value {
+    json!({"type":"box","gap":2,"children":[{"type":"box"},node]})
+}
+
 /// The question `text` with the `buttons` that answer it at the right.
 fn ask(text: String, mut buttons: Vec<Value>) -> Value {
     // The empty box moves the question down to the texts of the buttons.
@@ -463,6 +468,11 @@ impl View {
             let id = p["id"].as_str().unwrap_or_default();
             if method == "winc/input" {
                 self.typed(id, p["value"].as_str().unwrap_or_default());
+                continue;
+            }
+            // Winc scrolls only to the caret. The buttons below the field belong to it.
+            if method == "winc/focused" && id.starts_with("draft") {
+                self.link.go("winc/reveal", "field");
                 continue;
             }
             if !matches!(&*method, "winc/click" | "winc/submit" | "winc/change") {
@@ -1279,8 +1289,8 @@ impl View {
             return vec![
                 muted(host.tr("norepo")),
                 row(vec![
-                    json!({"type":"box","children":[{"type":"input","id":"address",
-                        "value":self.address,"placeholder":"https://github.com/owner/name"}]}),
+                    level(json!({"type":"input","id":"address","value":self.address,
+                        "placeholder":"https://github.com/owner/name"})),
                     json!({"type":"button","id":"connect","primary":true,
                         "text":host.tr("connect")}),
                 ]),
@@ -1300,11 +1310,7 @@ impl View {
             "value":self.filter});
         let search = json!({"type":"input","id":"search","value":self.search,
             "placeholder":host.tr("search"),"tooltip":host.tr("search.tip")});
-        // The empty box moves the field down to the middle of the buttons.
-        let mut controls = vec![
-            filter,
-            json!({"type":"box","gap":2,"children":[{"type":"box"},search]}),
-        ];
+        let mut controls = vec![filter, level(search)];
         if self.repos.len() > 1 {
             let names: Vec<&str> = self.repos.iter().map(|r| r.path.as_str()).collect();
             controls.push(
@@ -1875,20 +1881,21 @@ impl View {
     }
 
     /// The field for a comment on a line or a reply.
-    fn field(&self, open: &Open) -> Vec<Value> {
+    fn field(&self, open: &Open) -> Value {
         let host = &self.link.host;
         let send = match open.target {
             Some(Target::Thread(_)) => "reply",
             _ => "comment",
         };
-        vec![
+        let nodes = vec![
             json!({"type":"input","id":format!("draft{}", self.sent),"multiline":true,
                 "value":open.draft,"placeholder":host.tr("write")}),
             row(vec![
                 json!({"type":"button","id":"post","primary":true,"text":host.tr(send)}),
                 json!({"type":"button","id":"cancel","text":host.tr("cancel")}),
             ]),
-        ]
+        ];
+        json!({"type":"box","id":"field","gap":8,"children":nodes})
     }
 
     fn thread(&self, open: &Open, i: usize, thread: &Thread, left: &mut usize) -> Value {
@@ -1903,7 +1910,7 @@ impl View {
             nodes.extend(self.comment(comment, left));
         }
         if open.target == Some(Target::Thread(i)) {
-            nodes.extend(self.field(open));
+            nodes.push(self.field(open));
         } else {
             let mut buttons = Vec::new();
             if thread.replies {
@@ -1986,8 +1993,7 @@ impl View {
             let mut below = Vec::new();
             place(Some(i), &mut below);
             if open.target == Some(Target::Line(i)) {
-                below.push(json!({"type":"box","style":"card","gap":8,
-                    "children":self.field(open)}));
+                below.push(json!({"type":"box","style":"card","children":[self.field(open)]}));
             }
             if !below.is_empty() || links == CHUNK || i + 1 == shown.len() {
                 let spans = std::mem::take(&mut spans);
