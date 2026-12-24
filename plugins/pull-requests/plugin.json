@@ -38,6 +38,10 @@
         "opens": ["*.winc-github", "*.winc-gitlab"]
       }
     ],
+    "fileIcons": [
+      { "icon": "icons/github.svg", "extensions": ["winc-github"] },
+      { "icon": "icons/gitlab.svg", "extensions": ["winc-gitlab"] }
+    ],
     "settings": [
       {
         "key": "references",
