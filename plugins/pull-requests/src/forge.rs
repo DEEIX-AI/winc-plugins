@@ -276,7 +276,7 @@ pub struct Check {
     pub seconds: Option<i64>,
     /// The run that holds the check.
     pub run: Option<String>,
-    /// The job that waits for a manual start.
+    /// The address that starts the job, when it waits for that.
     pub job: Option<String>,
 }
 

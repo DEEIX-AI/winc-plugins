@@ -38,7 +38,8 @@ fn checks(status: &str) -> Checks {
     }
 }
 
-fn check(v: &Value) -> Check {
+/// Reads a job of the project at `path`.
+fn check(v: &Value, path: &str) -> Check {
     let status = text(&v["status"]);
     let state = match checks(&status) {
         Checks::Failed if v["allow_failure"] == true => Checks::Skipped,
@@ -51,7 +52,7 @@ fn check(v: &Value) -> Check {
         required: false,
         seconds: v["duration"].as_f64().map(|seconds| seconds as i64),
         run: None,
-        job: (status == "manual").then(|| v["id"].to_string()),
+        job: (status == "manual").then(|| format!("{path}/jobs/{}/play", v["id"])),
         label: status,
     }
 }
@@ -446,20 +447,22 @@ impl Client {
         let Some(id) = pipeline["id"].as_u64() else {
             return (Vec::new(), false);
         };
-        let path = format!("projects/{}/pipelines/{id}/jobs", pipeline["project_id"]);
+        let project = format!("projects/{}", pipeline["project_id"]);
         let mut jobs: Vec<Check> = Vec::new();
         let mut more = false;
         for page in 1..=MAX_PAGES {
             let found = self
-                .get(&format!("{path}?per_page={JOBS}&page={page}"))
+                .get(&format!(
+                    "{project}/pipelines/{id}/jobs?per_page={JOBS}&page={page}"
+                ))
                 .unwrap_or_default();
-            jobs.extend(items(&found).map(check));
+            jobs.extend(items(&found).map(|job| check(job, &project)));
             more = items(&found).count() == JOBS;
             if !more {
                 break;
             }
         }
-        let whole = check(pipeline);
+        let whole = check(pipeline, &project);
         let failed = |job: &Check| job.state == Checks::Failed;
         if jobs.is_empty() || failed(&whole) && !jobs.iter().any(failed) {
             jobs.push(Check {
@@ -507,9 +510,7 @@ impl Client {
                 self.send("POST", &path, json!({}))
             }
             Action::Start => self.post(pull, "pipelines", json!({})),
-            Action::Play(job) => {
-                self.send("POST", &self.at(&format!("jobs/{job}/play")), json!({}))
-            }
+            Action::Play(job) => self.send("POST", job, json!({})),
             Action::Resolve { thread, resolved } => self.send(
                 "PUT",
                 &self.of(pull, &format!("/discussions/{thread}")),
