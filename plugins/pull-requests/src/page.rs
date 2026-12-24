@@ -142,6 +142,12 @@ impl Link {
         self.host.notify(method, params);
     }
 
+    /// Scrolls to the node `id`, or moves the keyboard focus there.
+    fn go(&self, method: &str, id: &str) {
+        let params = json!({"page":self.page,"tab":self.tab,"id":id});
+        self.host.request_then(method, params, |_, _| ());
+    }
+
     /// Replaces the children of the box `id`.
     fn update(&mut self, id: &'static str, gap: u64, children: Vec<Value>) {
         let node = json!({"type":"box","id":id,"gap":gap,"children":children});
@@ -625,7 +631,7 @@ impl View {
         }
         self.enter(found);
         self.show();
-        self.link.send("winc/reveal", json!({"id":"head"}));
+        self.link.go("winc/reveal", "head");
         Ok(())
     }
 
@@ -882,7 +888,7 @@ impl View {
             open.tab = 1;
             open.target = None;
             self.show();
-            (self.link).send("winc/reveal", json!({"id":format!("k{i}")}));
+            self.link.go("winc/reveal", &format!("k{i}"));
             return Ok(());
         }
         if let Some(i) = index(id, "f") {
@@ -970,7 +976,7 @@ impl View {
         let marked = self.mark(i, true);
         self.show();
         let shown = following.unwrap_or(i);
-        (self.link).send("winc/reveal", json!({"id":format!("v{shown}")}));
+        self.link.go("winc/reveal", &format!("v{shown}"));
         marked
     }
 
