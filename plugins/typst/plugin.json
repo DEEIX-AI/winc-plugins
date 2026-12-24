@@ -22,11 +22,13 @@
     "platforms": ["macos", "linux", "windows"]
   },
   "contributes": {
+    "fileIcons": [
+      { "icon": "icons/typst.svg", "extensions": ["typ"] }
+    ],
     "pages": [
       {
         "id": "typeset",
         "title": "%page.title%",
-        "icon": "icons/preview.svg",
         "where": "preview",
         "preview": {
           "languages": ["typst"],
