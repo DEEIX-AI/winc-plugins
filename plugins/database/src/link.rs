@@ -16,6 +16,21 @@ use winc_plugin::Host;
 const BUSY_AFTER: Duration = Duration::from_millis(300);
 /// The height of a button in logical pixels.
 pub const BUTTON: u32 = 28;
+/// The width of a page of the usual width and of a wide one in a window with enough space. A page
+/// opens with the usual width and becomes wide with its first content.
+const USUAL: u64 = 720;
+const WIDE: u64 = 1200;
+/// How long a page keeps its size before its content is fitted to it. Winc reports the sizes of a
+/// page that is being resized at least 100 ms apart, and those of a page in two panes in turn.
+const RESIZED_AFTER: Duration = Duration::from_millis(200);
+/// The height around the region of the query field: the rows above and below it and the gaps.
+const AROUND: u64 = 174;
+/// The space at both sides of a table cell in logical pixels.
+const CELL: usize = 18;
+/// The least width of a column with longer text. Winc breaks the text of a wider column into lines.
+const WRAP: usize = 115;
+/// Spaces that are wider than a page.
+const FILLER: usize = 600;
 
 /// The tabs of a page.
 const TABS: [&str; 3] = ["tab.data", "tab.structure", "tab.query"];
@@ -77,8 +92,10 @@ pub struct Shown {
     pub sql: String,
     /// Counts the texts put into the query field.
     pub sql_id: u64,
-    /// The width and height of the page, rounded up.
-    size: (u64, u64),
+    /// The size of the page.
+    pub size: Size,
+    /// The size of the result page.
+    pub result_size: Size,
     /// The name of the open database.
     pub title: String,
     /// Whether a query is running.
@@ -86,6 +103,51 @@ pub struct Shown {
     /// The result of the last query and the line below it.
     pub result: Vec<Value>,
     pub note: String,
+}
+
+/// The width and height of a page.
+#[derive(Clone, Copy, Default)]
+pub struct Size {
+    /// The size that the content is fitted to.
+    fit: (u64, u64),
+    /// The size that Winc told last.
+    last: (u64, u64),
+    /// The most width and height while the page is being resized.
+    most: Option<(u64, u64)>,
+    /// Counts the sizes.
+    count: u64,
+}
+
+impl Size {
+    /// The size of a page that has opened with the parameters `p`.
+    pub fn opened(p: &Value) -> Self {
+        let mut size = Self::default();
+        size.resized(p);
+        if size.last.0 == USUAL {
+            size.last.0 = WIDE;
+        }
+        size.settle();
+        size
+    }
+
+    /// Keeps the size from the event `p`. Whether it is a new one.
+    fn resized(&mut self, p: &Value) -> bool {
+        let side = |key: &str, last| p[key].as_f64().map_or(last, |side| side.round() as u64);
+        let (width, height) = (side("width", self.last.0), side("height", self.last.1));
+        if (width, height) == self.last {
+            return false;
+        }
+        let most = self.most.unwrap_or(self.fit);
+        self.most = Some((most.0.max(width), most.1.max(height)));
+        self.last = (width, height);
+        self.count += 1;
+        true
+    }
+
+    /// Takes the last size as the one to fit the content to.
+    fn settle(&mut self) {
+        (self.fit, self.most) = (self.last, None);
+    }
 }
 
 /// The value of `mutex`, also after a panic while it was locked.
@@ -125,6 +187,83 @@ pub fn space(width: u32, height: u32) -> Value {
     json!({"type":"svg","source":source,"width":width,"height":height,"alt":""})
 }
 
+/// The width of `text` in a table cell in logical pixels, rounded up a little.
+fn text_width(text: &str) -> usize {
+    let line = |line: &str| {
+        let tenths = line.chars().map(|c| match c {
+            '\u{200d}' | '\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}' => 0,
+            'i' | 'j' | 'l' | 'I' | '.' | ',' | ':' | ';' | '|' | '!' | '\'' => 28,
+            ' ' | 'f' | 't' | 'r' | '/' | '\\' | '(' | ')' | '[' | ']' | '{' | '}' => 38,
+            '-' | '1' | '*' | '"' => 52,
+            'a' | 'c' | 'k' | 's' | 'v' | 'x' | 'y' | 'z' | 'J' | '?' => 60,
+            'm' | 'w' | 'G' | 'M' | 'O' | 'Q' | 'W' | '@' | '%' => 97,
+            'a'..='z' | 'E' | 'F' | 'L' | '_' => 66,
+            'A'..='Z' | '&' => 82,
+            '\0'..='~' => 71,
+            '\u{7f}'..='\u{10ff}' => 74,
+            _ => 119,
+        });
+        tenths.sum::<usize>().div_ceil(10)
+    };
+    text.lines().map(line).max().unwrap_or_default()
+}
+
+/// Makes a table node fill the page with spaces in its header, which do not wrap onto a second
+/// line. They widen the widest column of text, or an empty last column when all text is short. That
+/// column has to become the widest one: Winc shares the space equally between the columns that are
+/// not complete, so that a wider column would be broken into lines.
+fn fill(table: &mut Value, width: usize) {
+    let text = |cell: &Value| text_width(cell.as_str().or(cell["text"].as_str()).unwrap_or(""));
+    let rows = table["head"].as_array().into_iter().flatten();
+    let rows = rows.chain(table["body"].as_array().into_iter().flatten());
+    let mut widths = Vec::new();
+    for row in rows.filter_map(Value::as_array) {
+        widths.resize(row.len().max(widths.len()), 0);
+        for (widest, cell) in widths.iter_mut().zip(row) {
+            *widest = text(cell).max(*widest);
+        }
+    }
+    let Some(head) = table["head"][0].as_array_mut() else {
+        return;
+    };
+    let total: usize = widths.iter().map(|w| w + CELL).sum();
+    let least = widths.iter().copied().fold(WRAP, usize::max);
+    // The header of a column that is not aligned to the left is an object.
+    let widest = (0..head.len())
+        .filter(|i| head[*i].is_string())
+        .max_by_key(|i| widths[*i]);
+    let text = widest.map_or(0, |i| widths[i]);
+    let spaces = " ".repeat(FILLER);
+    if text < WRAP && total + CELL + least <= width {
+        head.push(spaces.into());
+    } else if let Some(i) = widest
+        && total - text + least <= width
+    {
+        head[i] = (head[i].as_str().unwrap_or_default().to_owned() + &spaces).into();
+    }
+}
+
+/// Fits the tables in `node` to the `width` of the node.
+fn fit(node: &mut Value, width: usize) {
+    if node["type"] == "table" {
+        return fill(node, width);
+    }
+    let gap = node["gap"].as_u64().unwrap_or_default() as usize;
+    let row = node["direction"] == "row";
+    if let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) {
+        let boxes = if row { children.len().max(1) } else { 1 };
+        let width = (width / boxes).saturating_sub(gap * (boxes - 1));
+        children.iter_mut().for_each(|child| fit(child, width));
+    }
+}
+
+/// `nodes` with their tables fitted to a page of `size`.
+pub fn fitted(nodes: &[Value], size: &Size) -> Vec<Value> {
+    let mut nodes = nodes.to_vec();
+    (nodes.iter_mut()).for_each(|node| fit(node, size.fit.0 as usize));
+    nodes
+}
+
 /// Shows `text` as an error outside the page.
 pub fn alarm(host: &Host, text: &str) {
     host.notify("winc/notify", json!({"message":text,"level":"error"}));
@@ -146,12 +285,28 @@ impl Shown {
         json!({"type":"box","id":"status","children":children})
     }
 
-    /// The color of a field as a background that covers the page.
+    /// The color of a field as the background of the region of the query field, with round corners.
+    /// It has the size of the region, or covers more while the page is being resized.
     fn shade(&self) -> Value {
-        let source = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1 1\" \
-                      preserveAspectRatio=\"none\"><rect width=\"1\" height=\"1\" \
-                      fill=\"currentColor\" fill-opacity=\".05\"/></svg>";
-        json!({"type":"svg","source":source,"width":self.size.0,"height":self.size.1,"alt":""})
+        let step = |side: u64| side.next_multiple_of(200);
+        let most = self.size.most.map(|most| (step(most.0), step(most.1)));
+        let (width, height) = most.unwrap_or(self.size.fit);
+        let (width, height) = (width.max(1), height.saturating_sub(AROUND).max(1));
+        let source = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {height}\">\
+             <rect width=\"{width}\" height=\"{height}\" rx=\"6\" \
+             fill=\"currentColor\" fill-opacity=\".05\"/></svg>"
+        );
+        json!({"type":"svg","source":source,"width":width,"height":height,"alt":""})
+    }
+
+    /// The nodes in the region of the open view, except for the query field.
+    fn body(&self) -> &[Value] {
+        match self.view {
+            DATA => self.data.as_ref().map_or(&[], |data| &data.body),
+            QUERY => &[],
+            _ => self.structure.as_deref().unwrap_or_default(),
+        }
     }
 
     fn note(&self) -> &str {
@@ -182,7 +337,7 @@ impl Shown {
                     ]),
                 ));
                 let id = format!("rows-{}", data.region);
-                children.push(region(&id, &data.body));
+                children.push(region(&id, &fitted(self.body(), &self.size)));
                 pager = &data.pager;
             }
             QUERY => {
@@ -202,8 +357,7 @@ impl Shown {
                 children.push(editor);
             }
             _ => {
-                let body = self.structure.as_deref().unwrap_or_default();
-                children.push(region("structure", body));
+                children.push(region("structure", &fitted(self.body(), &self.size)));
             }
         }
         let mut line = vec![row(
@@ -291,26 +445,64 @@ impl Link {
         }
     }
 
-    /// Keeps the size of the page from an event.
-    pub fn resized(&self, p: &Value) {
+    /// Keeps the size of the page from an event and fits the page to it.
+    pub fn resized(self: &Arc<Self>, p: &Value) {
         let mut shown = self.shown();
-        let side = |key: &str, last: u64| {
-            p[key]
-                .as_f64()
-                .map_or(last, |side| (side as u64 / 200 + 1) * 200)
-        };
-        let size = (side("width", shown.size.0), side("height", shown.size.1));
-        if std::mem::replace(&mut shown.size, size) != size && shown.view == QUERY && shown.rendered
-        {
+        let shade = shown.shade();
+        if !shown.size.resized(p) {
+            return;
+        }
+        if shown.view == QUERY && !shown.head.is_empty() && shown.shade() != shade {
             self.update("all", shown.page(self));
         }
+        let count = shown.size.count;
+        self.settled(move |link, shown| {
+            if shown.size.count != count {
+                return;
+            }
+            let before = fitted(shown.body(), &shown.size);
+            shown.size.settle();
+            let changed = shown.view == QUERY || fitted(shown.body(), &shown.size) != before;
+            if changed && !shown.head.is_empty() {
+                link.update("all", shown.page(link));
+            }
+        });
     }
 
-    /// Forgets everything shown except the size of the page.
+    /// Keeps the size of the result page from an event and fits the result to it.
+    pub fn result_resized(self: &Arc<Self>, p: &Value) {
+        let mut shown = self.shown();
+        if !shown.result_size.resized(p) {
+            return;
+        }
+        let count = shown.result_size.count;
+        self.settled(move |link, shown| {
+            if shown.result_size.count != count {
+                return;
+            }
+            let before = fitted(&shown.result, &shown.result_size);
+            shown.result_size.settle();
+            if fitted(&shown.result, &shown.result_size) != before {
+                link.show_result(shown);
+            }
+        });
+    }
+
+    /// Runs `then` after a moment in which a page that is still being resized gets another size.
+    fn settled(self: &Arc<Self>, then: impl FnOnce(&Self, &mut Shown) + Send + 'static) {
+        let link = self.clone();
+        thread::spawn(move || {
+            thread::sleep(RESIZED_AFTER);
+            then(&link, &mut link.shown());
+        });
+    }
+
+    /// Forgets everything shown except the size of the pages.
     pub fn reset(&self) {
         let mut shown = self.shown();
         *shown = Shown {
             size: shown.size,
+            result_size: shown.result_size,
             ..Default::default()
         };
     }

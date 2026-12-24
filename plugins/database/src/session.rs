@@ -25,10 +25,6 @@ const MAX_VALUE: usize = 120;
 /// Characters of a table node. Winc shows none of a table with which its page takes more than
 /// 1,000,000 characters.
 const TABLE_TEXT: usize = 500_000;
-/// The widest page, the space at each side of a cell and a usual character in logical pixels.
-const PAGE: usize = 1136;
-const CELL: usize = 13;
-const CHARACTER: usize = 7;
 /// Characters of a definition.
 const MAX_DEFINITION: usize = 50_000;
 /// Characters taken from an editor into the query field.
@@ -138,9 +134,7 @@ fn cell_cap(lengths: &[usize], budget: usize) -> usize {
     low
 }
 
-/// A table node from `head` and `body`, its cells cut to fit [`TABLE_TEXT`] characters. An empty
-/// last column of spaces, which do not wrap onto a second line, takes the rest of the width when
-/// the text is narrower than the page.
+/// A table node from `head` and `body`, its cells cut to fit [`TABLE_TEXT`] characters.
 fn table(head: Vec<String>, body: Vec<Vec<String>>) -> Value {
     let lengths: Vec<usize> = (head.iter())
         .chain(body.iter().flatten())
@@ -149,17 +143,7 @@ fn table(head: Vec<String>, body: Vec<Vec<String>>) -> Value {
     let cap = cell_cap(&lengths, TABLE_TEXT);
     let cut = |row: Vec<String>| -> Vec<String> { row.iter().map(|t| clip(t, cap)).collect() };
     let body: Vec<Vec<String>> = body.into_iter().map(cut).collect();
-    let mut head = cut(head);
-    let widest = |i: usize| {
-        let cells = body.iter().chain([&head]).map(|row| row[i].chars().count());
-        cells.max().unwrap_or_default()
-    };
-    let width: usize = (0..head.len())
-        .map(|i| widest(i) * CHARACTER + 2 * CELL)
-        .sum();
-    if width < PAGE {
-        head.push(" ".repeat(PAGE / 2));
-    }
+    let head = cut(head);
     json!({"type":"table","head":[head],"body":body})
 }
 

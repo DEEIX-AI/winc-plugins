@@ -1,6 +1,6 @@
 //! The page of a query result in the pane beside an open database.
 
-use crate::link::{BUTTON, Link, Shown, alarm, beside, lock, muted, row, space};
+use crate::link::{BUTTON, Link, Shown, Size, alarm, beside, fitted, lock, muted, row, space};
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::ErrorKind;
@@ -117,9 +117,10 @@ impl Link {
         let _ = std::fs::remove_file(marker(self.tab));
     }
 
-    /// Fills the result page that has opened as `tab`.
-    pub fn result_opened(self: &Arc<Self>, tab: u64) {
-        let shown = self.shown();
+    /// Fills the result page that has opened as `tab` with the parameters `p`.
+    pub fn result_opened(self: &Arc<Self>, tab: u64, p: &Value) {
+        let mut shown = self.shown();
+        shown.result_size = Size::opened(p);
         *lock(&self.output) = Some(tab);
         self.show_result(&shown);
         if self.single.swap(false, Ordering::Relaxed) {
@@ -140,7 +141,7 @@ impl Link {
             &shown.note
         };
         let nodes = json!([
-            {"type":"box","id":"result","grow":true,"children":shown.result},
+            {"type":"box","id":"result","grow":true,"children":fitted(&shown.result, &shown.result_size)},
             row(0, json!([beside(note), space(1, BUTTON)])),
         ]);
         send(&self.host, tab, "winc/setTitle", json!({"title":title}));
