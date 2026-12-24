@@ -40,6 +40,8 @@ const MAX_CELL: usize = 60;
 /// Characters of a value in the details. As Markdown it takes less than the 256 KiB that Winc
 /// shows.
 const MAX_VALUE: usize = 87_000;
+/// Bytes of JSON written for the details. A column takes at most three.
+const MAX_JSON: usize = MAX_VALUE * 3;
 /// Characters of a code block.
 const MAX_CODE: usize = 2000;
 /// Values copied from the search results into the details.
@@ -1208,8 +1210,10 @@ impl View {
             if open.is_some() {
                 let found = self.hits.paths.iter().filter_map(|path| root.at_path(path));
                 values = match copied(found, MAX_COPIED) {
-                    Some(list) => code(&write::json(&list, true, MAX_VALUE), "json"),
-                    None => muted(host.tr("large")),
+                    Some(list) if list.len() == self.hits.total => {
+                        code(&write::json(&list, true, MAX_JSON), "json")
+                    }
+                    _ => muted(host.tr("large")),
                 };
             }
             nodes.push(json!({"type":"tabs","kind":"accordion","id":"sections",
@@ -1247,10 +1251,10 @@ impl View {
             let mut sections = [(); 2].map(|()| json!({"type":"box","children":[]}));
             match self.section {
                 Some(0) => {
-                    sections[0] = code(&write::json(node, true, MAX_VALUE), "json");
+                    sections[0] = code(&write::json(node, true, MAX_JSON), "json");
                 }
                 Some(1) => {
-                    let schema = write::json(&write::schema(node), true, MAX_VALUE);
+                    let schema = write::json(&write::schema(node), true, MAX_JSON);
                     sections[1] = code(&schema, "json");
                 }
                 _ => {}
@@ -1635,11 +1639,11 @@ fn describe(host: &Host, hint: &Hint) -> Vec<Value> {
             if !nodes.is_empty() {
                 out.push(facts(&nodes));
             }
-            out.push(code(&write::json(header, true, MAX_CODE), "json"));
-            out.push(code(&write::json(payload, true, MAX_VALUE), "json"));
+            out.push(code(&write::json(header, true, MAX_JSON), "json"));
+            out.push(code(&write::json(payload, true, MAX_JSON), "json"));
             out
         }
-        Hint::Json(node) => vec![code(&write::json(node, true, MAX_VALUE), "json")],
+        Hint::Json(node) => vec![code(&write::json(node, true, MAX_JSON), "json")],
         Hint::Uuid(version) => vec![facts(&[(host.tr("uuid.version"), version.to_string())])],
         Hint::Date | Hint::Email | Hint::Address => Vec::new(),
     }
