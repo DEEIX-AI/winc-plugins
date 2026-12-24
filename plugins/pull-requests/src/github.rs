@@ -564,7 +564,8 @@ impl Client {
     pub fn files(&self, number: u64) -> Result<(Vec<File>, bool), String> {
         let (viewed, files) = thread::scope(|scope| {
             let viewed = scope.spawn(|| self.viewed(number));
-            (viewed.join(), self.patches(number))
+            let files = self.patches(number);
+            (viewed.join(), files)
         });
         let (mut files, more) = files?;
         if let Ok(viewed) = viewed {

@@ -275,7 +275,8 @@ impl Client {
         let notes = format!("{path}/notes?order_by=created_at&sort=desc&per_page={NOTES}");
         let (v, notes) = thread::scope(|scope| {
             let v = scope.spawn(|| self.get(&path));
-            (v.join(), self.get(&notes))
+            let notes = self.get(&notes);
+            (v.join(), notes)
         });
         let v = v.map_err(|_| self.host.tr("failed").to_owned())??;
         let notes = notes?;
@@ -325,7 +326,8 @@ impl Client {
         let path = self.at(&format!("merge_requests/{number}"));
         let (v, discussions) = thread::scope(|scope| {
             let v = scope.spawn(|| self.get(&path));
-            (v.join(), self.discussions(number))
+            let discussions = self.discussions(number);
+            (v.join(), discussions)
         });
         let v = v.map_err(|_| self.host.tr("failed").to_owned())??;
         let (discussions, partial) = discussions?;

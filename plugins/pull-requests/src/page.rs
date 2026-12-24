@@ -551,7 +551,8 @@ impl View {
         };
         let (pull, files) = thread::scope(|scope| {
             let pull = scope.spawn(|| client.pull(number));
-            (pull.join(), client.files(number))
+            let files = client.files(number);
+            (pull.join(), files)
         });
         let pull = pull.map_err(|_| failed())??;
         let (mut files, more) = files?;
