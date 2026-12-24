@@ -372,7 +372,7 @@ impl Drop for Embedded {
 /// The wrapped text of the text marks and the fonts that draw them. The temporary pages go
 /// when it is dropped, last created first.
 pub struct Prepared {
-    pub lettering: HashMap<String, Lettering>,
+    pub lettering: Vec<Lettering>,
     fonts: Vec<Embedded>,
 }
 
@@ -383,7 +383,7 @@ impl Drop for Prepared {
 }
 
 pub fn prepare(doc: &Doc, marks: &[&Mark]) -> Res<Prepared> {
-    let mut layouts: Vec<(String, Vec<String>, Option<Face>)> = Vec::new();
+    let mut layouts: Vec<(Vec<String>, Option<Face>)> = Vec::new();
     let mut mappings: Vec<(Face, BTreeMap<char, u32>)> = Vec::new();
     for mark in marks.iter().filter(|m| m.is_text()) {
         let (lines, face, glyphs) = layout(doc, mark)?;
@@ -397,10 +397,10 @@ pub fn prepare(doc: &Doc, marks: &[&Mark]) -> Res<Prepared> {
                 None => mappings.push((face.clone(), glyphs)),
             }
         }
-        layouts.push((mark.uid.clone(), lines, face));
+        layouts.push((lines, face));
     }
     let mut prepared = Prepared {
-        lettering: HashMap::new(),
+        lettering: Vec::new(),
         fonts: Vec::new(),
     };
     let mut chosen: HashMap<Face, (FPDF_FONT, BTreeMap<char, u32>)> = HashMap::new();
@@ -413,19 +413,16 @@ pub fn prepare(doc: &Doc, marks: &[&Mark]) -> Res<Prepared> {
         chosen.insert(face, (embedded.font, glyphs));
         prepared.fonts.push(embedded);
     }
-    for (uid, lines, face) in layouts {
+    for (lines, face) in layouts {
         let (font, glyphs) = match face.as_ref().and_then(|f| chosen.get(f)) {
             Some((font, glyphs)) => (Some(*font), Some(glyphs.clone())),
             None => (None, None),
         };
-        prepared.lettering.insert(
-            uid,
-            Lettering {
-                lines,
-                font,
-                glyphs,
-            },
-        );
+        prepared.lettering.push(Lettering {
+            lines,
+            font,
+            glyphs,
+        });
     }
     Ok(prepared)
 }

@@ -145,7 +145,7 @@ impl Protocol {
                         "validate",
                         &args,
                         cancel,
-                        Duration::from_millis(4800),
+                        Duration::from_secs(28),
                         true,
                     )?;
                     let Output::Json(shape) = shape else {

@@ -215,7 +215,8 @@ impl Inner {
         }
         if task == "load" || !self.loaded.as_ref().is_some_and(|l| Arc::ptr_eq(l, source)) {
             self.loaded = None;
-            self.send(json!(["load", overlays]).to_string().as_bytes())?;
+            let pages = !matches!(task, "tile" | "text");
+            self.send(json!(["load", overlays, pages]).to_string().as_bytes())?;
             self.send(source)?;
             let layout = self.receive()?;
             self.loaded = Some(source.clone());
@@ -352,12 +353,15 @@ fn task(
 ) -> Res<Output> {
     if name == "load" {
         *document = None;
-        let overlays = args
-            .first()
-            .and_then(Value::as_bool)
-            .ok_or(Failure::Invalid)?;
+        let flag = |i: usize| args.get(i).and_then(Value::as_bool).ok_or(Failure::Invalid);
+        let (overlays, pages) = (flag(0)?, flag(1)?);
         let source = frame(input, 256 << 20)?;
-        let loaded = Document::new(Arc::new(source), overlays)?;
+        let source = Arc::new(source);
+        let loaded = if pages {
+            Document::new(source, overlays)?
+        } else {
+            Document::open(source, overlays)?
+        };
         let layout = json_output(&loaded.layout());
         *document = Some(loaded);
         return layout;

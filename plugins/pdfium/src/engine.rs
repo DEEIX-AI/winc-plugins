@@ -23,13 +23,8 @@ pub struct Layout {
     pub records: Vec<(usize, Vec<Value>)>,
 }
 
-struct Scan {
-    seen: usize,
-    pixels: u64,
-}
-
 /// Counts the objects of a page or form, with the images among them, against the limits.
-fn scan(page: &Page, form: Option<FPDF_PAGEOBJECT>, level: usize, state: &mut Scan) -> Res<()> {
+fn scan(page: &Page, form: Option<FPDF_PAGEOBJECT>, level: usize, seen: &mut usize) -> Res<()> {
     let count = unsafe {
         match form {
             None => lib().FPDFPage_CountObjects(page.raw()),
@@ -47,8 +42,8 @@ fn scan(page: &Page, form: Option<FPDF_PAGEOBJECT>, level: usize, state: &mut Sc
         if object.is_null() {
             return Err(Failure::Failed);
         }
-        bound(state.seen < 100000)?;
-        state.seen += 1;
+        bound(*seen < 100000)?;
+        *seen += 1;
         let kind = unsafe { lib().FPDFPageObj_GetType(object) };
         if kind == OBJECT_FORM {
             bound(level < 15)?;
@@ -56,18 +51,17 @@ fn scan(page: &Page, form: Option<FPDF_PAGEOBJECT>, level: usize, state: &mut Sc
         if kind == OBJECT_IMAGE {
             let (mut w, mut h) = (0u32, 0u32);
             ok(unsafe { lib().FPDFImageObj_GetImagePixelSize(object, &mut w, &mut h) })?;
-            state.pixels += u64::from(w) * u64::from(h);
-            bound(state.pixels <= 64_000_000 && w.max(h) <= 131072)?;
+            bound(w.max(h) <= 131072)?;
         }
         if kind == OBJECT_FORM {
-            scan(page, Some(object), level + 1, state)?;
+            scan(page, Some(object), level + 1, seen)?;
         }
     }
     Ok(())
 }
 
 fn guard_images(page: &Page) -> Res<()> {
-    scan(page, None, 0, &mut Scan { seen: 0, pixels: 0 })
+    scan(page, None, 0, &mut 0)
 }
 
 /// The pixels `[x, y, w, h]` of the page drawn at `size`, as RGBA.
@@ -120,10 +114,11 @@ pub struct Document {
 }
 
 impl Document {
-    pub fn new(source: Arc<Vec<u8>>, overlays: bool) -> Res<Self> {
+    /// The document without the sizes and marks of its pages.
+    pub fn open(source: Arc<Vec<u8>>, overlays: bool) -> Res<Self> {
         let doc = Doc::open(&source)?;
         let permissions = doc.permissions();
-        let mut document = Self {
+        let document = Self {
             source,
             tile_page: None,
             tile_index: None,
@@ -138,30 +133,41 @@ impl Document {
             doc,
         };
         bound(0 < document.doc.len() && document.doc.len() <= 4096)?;
-        let mut known = BTreeSet::new();
+        Ok(document)
+    }
+
+    pub fn new(source: Arc<Vec<u8>>, overlays: bool) -> Res<Self> {
+        let mut document = Self::open(source, overlays)?;
         let (mut total, mut entries) = (0usize, 0usize);
         for index in 0..document.doc.len() {
-            let page = document.doc.page(index)?;
+            // A document with an unreadable page is shown with a blank page in its place.
+            let Ok(page) = document.doc.page(index) else {
+                document.editable = false;
+                document.sizes.push([612.0, 792.0]);
+                document.foreign.push(Vec::new());
+                continue;
+            };
             let space = Space::new(&page)?;
             for side in space.size {
                 require(side.is_finite() && (0.001..=1_000_000.0).contains(&side))?;
             }
             document.sizes.push(space.size);
-            let (items, slots, foreign) = inspect_page(&page, &space, document.editable)?;
+            let (items, _, foreign) = inspect_page(&page, &space, document.editable)?;
             entries += foreign.len() + items.len();
             bound(entries <= 65536)?;
             document.foreign.push(foreign);
             if !items.is_empty() {
+                let mut known = BTreeSet::new();
                 for item in &items {
                     require(known.insert(item.uid.clone()))?;
                 }
                 total += marks_size(&items) - 2;
                 bound(total <= 4 << 20)?;
-                for slot in slots.iter().rev() {
-                    page.remove_annot(*slot)?;
-                }
                 document.marks.insert(index, items);
             }
+        }
+        if !document.editable {
+            document.marks.clear();
         }
         Ok(document)
     }
@@ -189,6 +195,10 @@ impl Document {
             require(index < self.doc.len())?;
             let page = self.doc.page(index)?;
             guard_images(&page)?;
+            let (_, slots, _) = inspect_page(&page, &Space::new(&page)?, self.editable)?;
+            for slot in slots.iter().rev() {
+                page.remove_annot(*slot)?;
+            }
             self.tile_page = Some(page);
             self.tile_index = Some(index);
         }
@@ -255,6 +265,7 @@ impl Document {
         {
             let marks: Vec<&Mark> = changes.values().flat_map(|(_, items)| items).collect();
             let prepared = prepare(&doc, &marks)?;
+            let mut lettering = prepared.lettering.iter();
             for (index, (prefix, items)) in &changes {
                 let page = doc.page(*index)?;
                 let space = Space::new(&page)?;
@@ -265,7 +276,8 @@ impl Document {
                     page.remove_annot(*slot)?;
                 }
                 for item in items {
-                    write_mark(&page, &space, item, prepared.lettering.get(&item.uid))?;
+                    let text = item.is_text().then(|| lettering.next()).flatten();
+                    write_mark(&page, &space, item, text)?;
                 }
             }
         }
