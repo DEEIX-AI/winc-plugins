@@ -364,7 +364,8 @@ impl Client {
         for discussion in &discussions {
             let first = &discussion["notes"][0];
             let place = &first["position"];
-            if !place.is_object() {
+            let settled = first["resolvable"] != true || first["resolved"] == true;
+            if !place.is_object() && settled {
                 comments.extend(items(&discussion["notes"]).filter_map(|note| {
                     match note["system"] == true {
                         true => system(note),
@@ -373,7 +374,7 @@ impl Client {
                 }));
                 continue;
             }
-            let current = place["head_sha"] == commits["head_sha"];
+            let current = !place.is_object() || place["head_sha"] == commits["head_sha"];
             let line = |key: &str| place[key].as_u64();
             let spot = match line("new_line") {
                 Some(line) => Some(Spot { old: false, line }),

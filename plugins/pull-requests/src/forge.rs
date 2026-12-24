@@ -264,6 +264,7 @@ pub struct Thread {
     pub node: String,
     /// What a reply refers to.
     pub id: String,
+    /// Empty when the thread is not about a file.
     pub path: String,
     /// `None` when the code has changed since or the thread is about the whole file.
     pub spot: Option<Spot>,

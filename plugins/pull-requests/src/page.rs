@@ -1697,6 +1697,13 @@ impl View {
                 let first = thread.comments.first()?;
                 let line = thread.spot.map(|spot| format!(":{}", spot.line));
                 let place = format!("{}{}", thread.path, line.unwrap_or_default());
+                if !open.files.iter().any(|file| file.path == thread.path) {
+                    let mut nodes = vec![self.thread(open, i, thread, left)];
+                    if !place.is_empty() {
+                        nodes.insert(0, json!({"type":"text","mono":true,"text":place}));
+                    }
+                    return Some(json!({"type":"box","gap":4,"children":nodes}));
+                }
                 let body = clean(&first.body);
                 let body = clip(body.lines().next().unwrap_or_default(), MAX_NAME);
                 Some(
