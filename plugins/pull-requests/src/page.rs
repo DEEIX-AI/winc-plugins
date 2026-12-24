@@ -213,6 +213,13 @@ enum Shown {
 }
 
 impl Shown {
+    fn comment(&mut self) -> &mut String {
+        match self {
+            Self::Pull(open) => &mut open.comment,
+            Self::Issue(topic) => &mut topic.comment,
+        }
+    }
+
     fn summary(&self) -> &Summary {
         match self {
             Self::Pull(open) => &open.pull.summary,
@@ -243,6 +250,8 @@ struct View {
     trail: Vec<Shown>,
     /// The viewed marks of merge requests, which GitLab does not store.
     viewed: HashSet<(u64, String)>,
+    /// The unsent comments of the pages that were left, by repository, kind and number.
+    kept: HashMap<(usize, bool, u64), String>,
     /// Counts the texts that were sent. A field is empty under a new number.
     sent: u64,
     /// Whether the last event had to wait for the server.
@@ -426,6 +435,7 @@ impl View {
             topic: None,
             trail: Vec::new(),
             viewed: HashSet::new(),
+            kept: HashMap::new(),
             sent: 0,
             waited: false,
             note: None,
@@ -596,15 +606,26 @@ impl View {
     /// Takes what the page shows in place of the list.
     fn leave(&mut self) -> Option<Shown> {
         let pull = self.open.take().map(|open| Shown::Pull(Box::new(open)));
-        pull.or_else(|| Some(Shown::Issue(Box::new(self.topic.take()?))))
+        let mut shown = pull.or_else(|| Some(Shown::Issue(Box::new(self.topic.take()?))))?;
+        let comment = std::mem::take(shown.comment());
+        self.kept.insert(self.place(&shown), comment);
+        Some(shown)
+    }
+
+    /// Where the comment of `shown` is kept.
+    fn place(&self, shown: &Shown) -> (usize, bool, u64) {
+        let pull = matches!(shown, Shown::Pull(_));
+        (self.repo, pull, shown.summary().number)
     }
 
     /// Shows `shown` in place of what the page has.
-    fn enter(&mut self, shown: Shown) {
+    fn enter(&mut self, mut shown: Shown) {
         let s = shown.summary();
         let title = format!("{} {}", s.name(), clip(&s.title, MAX_NAME));
         self.link.send("winc/setTitle", json!({"title":title}));
         self.leave();
+        let place = self.place(&shown);
+        *shown.comment() = self.kept.remove(&place).unwrap_or_default();
         match shown {
             Shown::Pull(open) => self.open = Some(*open),
             Shown::Issue(topic) => self.topic = Some(*topic),
@@ -626,6 +647,7 @@ impl View {
             new.file = shown.and_then(|f| new.files.iter().position(|n| n.path == f.path));
             new.tab = last.tab;
             new.comment = last.comment;
+            new.draft = last.draft;
             self.open = Some(*new);
         }
         Ok(())
@@ -682,6 +704,10 @@ impl View {
             let pull = client.pull(open.pull.summary.number)?;
             if pull.head != open.pull.head {
                 return self.reread();
+            }
+            if let Some(Target::Thread(i)) = open.target {
+                let same = |thread: &Thread| thread.node == open.pull.threads[i].node;
+                open.target = pull.threads.iter().position(same).map(Target::Thread);
             }
             open.pull = pull;
         }
@@ -861,7 +887,11 @@ impl View {
             "post" => return self.post(),
             "diff" => return self.diff(),
             "next" => return self.next(),
-            "cancel" => open.target = None,
+            "cancel" => {
+                open.target = None;
+                open.draft.clear();
+                self.sent += 1;
+            }
             "merge" => open.confirm = Some(Confirm::Merge),
             "close" => open.confirm = Some(Confirm::Close),
             "dismiss" => open.confirm = None,
@@ -916,8 +946,6 @@ impl View {
             .or_else(|| index(id, "t").map(Target::Thread));
         if target.is_some() && open.target != target {
             open.target = target;
-            open.draft.clear();
-            self.sent += 1;
         }
         Ok(())
     }
@@ -940,9 +968,6 @@ impl View {
         };
         if !done.is_empty() {
             self.note = Some((self.link.host.tr(done).to_owned(), false));
-        }
-        if let Some(open) = &mut self.open {
-            open.target = None;
         }
         self.refresh()
     }
