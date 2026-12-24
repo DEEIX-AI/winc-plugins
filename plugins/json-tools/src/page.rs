@@ -2,7 +2,7 @@
 
 use crate::infer::{self, Hint};
 use crate::read;
-use crate::value::{Kind, Node, Path, Seg, show};
+use crate::value::{Kind, Node, Path, Seg, one_line, show};
 use crate::write::{self, Unfit};
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
@@ -348,7 +348,10 @@ fn clip(text: &str, max: usize) -> String {
 
 /// `key` as a row shows it.
 fn named(key: &str, max: usize) -> String {
-    clip(if key.is_empty() { "\"\"" } else { key }, max)
+    match key {
+        "" => "\"\"".to_owned(),
+        _ => clip(&one_line(key), max),
+    }
 }
 
 /// The columns that `c` takes in a monospaced font, where CJK characters and emoji take two.
@@ -417,7 +420,7 @@ fn peek(node: &Node) -> String {
             text.push_str(", ");
         }
         if let Seg::Key(key) = &seg {
-            text.push_str(&format!("{key}: "));
+            text.push_str(&format!("{}: ", named(key, MAX_PEEK)));
         }
         match &child.kind {
             Kind::Text(value) => text.push_str(&Value::from(clip(value, 24)).to_string()),

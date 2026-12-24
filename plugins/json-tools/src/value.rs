@@ -120,11 +120,18 @@ pub fn show(path: &[Seg]) -> String {
             }
             Seg::Key(key) => {
                 let quoted = key.replace('\\', "\\\\").replace('\'', "\\'");
-                out += &format!("['{quoted}']");
+                out += &format!("['{}']", one_line(&quoted));
             }
         }
     }
     out
+}
+
+/// `key` with its line breaks and tabs as escapes.
+pub fn one_line(key: &str) -> String {
+    key.replace('\n', "\\n")
+        .replace('\r', "\\r")
+        .replace('\t', "\\t")
 }
 
 fn is_name(key: &str) -> bool {
