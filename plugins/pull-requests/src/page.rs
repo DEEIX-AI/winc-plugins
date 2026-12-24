@@ -478,7 +478,9 @@ impl View {
             if !matches!(&*method, "winc/click" | "winc/submit" | "winc/change") {
                 continue;
             }
-            self.note = None;
+            if !matches!(id, "tabs" | "web" | "new") {
+                self.note = None;
+            }
             self.waited = false;
             self.result(|view| view.event(&method, id, &p));
             if self.waited {
@@ -504,7 +506,10 @@ impl View {
 
     /// Runs `work`, shows its error and renders the page.
     fn result(&mut self, work: impl FnOnce(&mut Self) -> Result<(), String>) {
-        if let Err(reason) = work(self) {
+        // With a message there the action succeeded and only the reading after it failed.
+        if let Err(reason) = work(self)
+            && self.note.is_none()
+        {
             self.note = Some((reason, true));
         }
         self.waits = false;
@@ -1137,6 +1142,7 @@ impl View {
         open.target = None;
         open.draft.clear();
         self.sent[1] += 1;
+        self.note = Some((self.link.host.tr("done.comment").to_owned(), false));
         self.refresh()
     }
 
