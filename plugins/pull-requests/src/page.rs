@@ -730,6 +730,12 @@ impl View {
                 false => self.follow(goal),
             };
         }
+        // Cmd+Enter or Ctrl+Enter in a field is a click on its button.
+        let (method, id) = match (method, id) {
+            ("winc/submit", id) if id.starts_with("comment") => ("winc/click", "comment"),
+            ("winc/submit", id) if id.starts_with("draft") => ("winc/click", "post"),
+            other => other,
+        };
         match (method, id) {
             ("winc/submit", "address") | ("winc/click", "connect") => {
                 let Some(repo) = Repo::parse(&self.address) else {
@@ -974,6 +980,8 @@ impl View {
             .or_else(|| index(id, "t").map(Target::Thread));
         if target.is_some() && open.target != target {
             open.target = target;
+            self.show();
+            self.link.go("winc/focus", &format!("draft{}", self.sent));
         }
         Ok(())
     }
