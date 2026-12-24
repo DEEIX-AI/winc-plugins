@@ -519,11 +519,14 @@ fn merge(node: &mut Node, merged: Vec<Node>) {
 
 fn toml(text: &str) -> Read<Node> {
     let places = Places::new(text);
-    let table = DeTable::parse(text).map_err(|e| Problem {
+    let fail = |e: toml::de::Error| Problem {
         key: "problem.syntax",
         detail: e.message().to_owned(),
         at: places.at(e.span().map_or(0, |s| s.start)),
-    })?;
+    };
+    // `DeTable` accepts some words that are no numbers.
+    toml::from_str::<serde_json::Value>(text).map_err(fail)?;
+    let table = DeTable::parse(text).map_err(fail)?;
     let kind = toml_table(table.get_ref(), &places);
     Ok(Node { kind, at: (1, 1) })
 }
