@@ -6,9 +6,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use ttf_parser::{Permissions, name_id};
 
-/// A font file and the offset of one face in it.
-pub type Face = (PathBuf, usize);
+/// A font file and the index of one face in it.
+pub type Face = (PathBuf, u32);
 
 pub fn families() -> [&'static str; 3] {
     if cfg!(target_os = "macos") {
@@ -45,11 +46,14 @@ fn locations() -> Vec<PathBuf> {
         let home = home();
         found.extend(home.as_ref().map(|h| h.join(".fonts")));
         let data = std::env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .or_else(|| home.map(|h| h.join(".local/share")));
         found.extend(data.map(|d| d.join("fonts")));
-        let roots =
-            std::env::var("XDG_DATA_DIRS").unwrap_or_else(|_| "/usr/local/share:/usr/share".into());
+        let roots = std::env::var("XDG_DATA_DIRS")
+            .ok()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
         found.extend(
             roots
                 .split(':')
@@ -138,11 +142,6 @@ fn candidates() -> impl Iterator<Item = PathBuf> {
         }))
 }
 
-fn short(data: &[u8], offset: usize) -> Option<u16> {
-    let bytes = data.get(offset..offset.checked_add(2)?)?;
-    Some(u16::from_be_bytes([bytes[0], bytes[1]]))
-}
-
 fn long(data: &[u8], offset: usize) -> Option<u32> {
     let bytes = data.get(offset..offset.checked_add(4)?)?;
     Some(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
@@ -158,86 +157,26 @@ fn mapped(path: &Path) -> Option<Mmap> {
     unsafe { Mmap::map(&file) }.ok()
 }
 
-type Tag = [u8; 4];
-
-/// The table directory in order of first appearance. A repeated tag keeps its last record.
-struct Tables(Vec<(Tag, (usize, usize, u32))>);
-
-impl Tables {
-    fn read(data: &[u8], offset: usize) -> Option<Self> {
-        let count = short(data, offset.checked_add(4)?)? as usize;
-        if count > 256 {
-            return None;
-        }
-        let mut tables: Vec<(Tag, (usize, usize, u32))> = Vec::new();
-        for i in 0..count {
-            let at = offset + 12 + 16 * i;
-            let tag: Tag = data.get(at..at + 4)?.try_into().ok()?;
-            let checksum = long(data, at + 4)?;
-            let start = long(data, at + 8)? as usize;
-            let length = long(data, at + 12)? as usize;
-            match tables.iter_mut().find(|(t, _)| *t == tag) {
-                Some(entry) => entry.1 = (start, length, checksum),
-                None => tables.push((tag, (start, length, checksum))),
-            }
-        }
-        Some(Self(tables))
-    }
-
-    fn start(&self, tag: &Tag) -> Option<usize> {
-        self.0.iter().find(|(t, _)| t == tag).map(|(_, v)| v.0)
-    }
-}
-
-/// The family names of the name table (family and typographic family).
-fn names(data: &[u8], start: usize) -> Option<Vec<String>> {
-    let strings = start + short(data, start + 4)? as usize;
-    let mut found = Vec::new();
-    for i in 0..short(data, start + 2)? as usize {
-        let at = start + 6 + i * 12;
-        let field = |n: usize| short(data, at + 2 * n);
-        let (platform, kind, size, pos) =
-            (field(0)?, field(3)?, field(4)? as usize, field(5)? as usize);
-        if matches!(platform, 0 | 3) && matches!(kind, 1 | 16) {
-            let from = (strings + pos).min(data.len());
-            let to = (strings + pos + size).min(data.len());
-            let units = data[from..to]
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|b| u16::from_be_bytes(*b));
-            found.push(char::decode_utf16(units).filter_map(Result::ok).collect());
-        }
-    }
-    Some(found)
-}
-
-/// Calls `found(family, weight distance, face offset)` for each usable face. `None` when the
-/// file is malformed, possibly after some faces were reported.
-fn faces(data: &[u8], mut found: impl FnMut(String, u16, usize)) -> Option<()> {
-    let collection = data.get(..4) == Some(b"ttcf");
-    let count = if collection {
-        long(data, 8)? as usize
-    } else {
-        1
-    };
-    for i in 0..count.min(256) {
-        let offset = if collection {
-            long(data, 12 + i * 4)? as usize
-        } else {
-            0
+/// Calls `found(family, weight distance, face index)` for each usable face.
+fn faces(data: &[u8], mut found: impl FnMut(String, u16, u32)) {
+    for index in 0..ttf_parser::fonts_in_collection(data).unwrap_or(1).min(256) {
+        let Ok(face) = ttf_parser::Face::parse(data, index) else {
+            continue;
         };
-        let tables = Tables::read(data, offset)?;
-        let os2 = tables.start(b"OS/2")?;
-        if short(data, os2 + 8)? & 0x302 != 0 {
+        if face.permissions() == Some(Permissions::Restricted)
+            || !face.is_subsetting_allowed()
+            || !face.is_outline_embedding_allowed()
+        {
             continue;
         }
-        let weight = short(data, os2 + 4)?.abs_diff(400);
-        for family in names(data, tables.start(b"name")?)? {
-            found(family, weight, offset);
+        for name in face.names() {
+            if matches!(name.name_id, name_id::FAMILY | name_id::TYPOGRAPHIC_FAMILY)
+                && let Some(family) = name.to_string()
+            {
+                found(family, face.weight().to_number().abs_diff(400), index);
+            }
         }
     }
-    Some(())
 }
 
 /// The preferred installed faces in order of preference.
@@ -245,10 +184,10 @@ fn installed() -> &'static [Face] {
     static FACES: OnceLock<Vec<Face>> = OnceLock::new();
     FACES.get_or_init(|| {
         let order = families();
-        let mut choices: HashMap<String, (u16, PathBuf, usize)> = HashMap::new();
+        let mut choices: HashMap<String, (u16, PathBuf, u32)> = HashMap::new();
         for path in candidates() {
             if let Some(data) = mapped(&path) {
-                let _ = faces(&data, |family, weight, offset| {
+                faces(&data, |family, weight, offset| {
                     if order.contains(&family.as_str())
                         && choices.get(&family).is_none_or(|c| weight < c.0)
                     {
@@ -268,98 +207,6 @@ fn installed() -> &'static [Face] {
     })
 }
 
-/// A character map of a face.
-enum Lookup {
-    Segments { base: usize, size: usize },
-    Groups { base: usize, count: usize },
-}
-
-impl Lookup {
-    fn read(data: &[u8], start: usize) -> Option<Self> {
-        let mut maps: HashMap<u16, usize> = HashMap::new();
-        for i in 0..short(data, start + 2)? as usize {
-            let at = start + 4 + 8 * i;
-            let (platform, encoding, pos) = (
-                short(data, at)?,
-                short(data, at + 2)?,
-                long(data, at + 4)? as usize,
-            );
-            if platform == 0 || (platform == 3 && matches!(encoding, 1 | 10)) {
-                maps.insert(short(data, start + pos)?, start + pos);
-            }
-        }
-        if let Some(at) = maps.get(&12) {
-            let base = at + 16;
-            Some(Self::Groups {
-                base,
-                count: long(data, base - 4)? as usize,
-            })
-        } else {
-            let base = maps.get(&4)? + 14;
-            Some(Self::Segments {
-                base,
-                size: short(data, base - 8)? as usize,
-            })
-        }
-    }
-
-    /// The first index below `count` whose key is not below `code`.
-    fn search(count: usize, code: u32, key: impl Fn(usize) -> Option<u32>) -> Option<usize> {
-        let (mut low, mut high) = (0, count);
-        while low < high {
-            let mid = (low + high) / 2;
-            if key(mid)? < code {
-                low = mid + 1;
-            } else {
-                high = mid;
-            }
-        }
-        Some(low)
-    }
-
-    fn glyph(&self, data: &[u8], code: u32) -> Option<u32> {
-        match *self {
-            Self::Groups { base, count } => {
-                let index = Self::search(count, code, |i| long(data, base + 12 * i + 4))?;
-                if index < count {
-                    let first = long(data, base + 12 * index)?;
-                    let glyph = long(data, base + 12 * index + 8)?;
-                    if first <= code {
-                        return glyph.checked_add(code - first);
-                    }
-                }
-                Some(0)
-            }
-            Self::Segments { base, size } => {
-                let count = size / 2;
-                let index =
-                    Self::search(count, code, |i| short(data, base + 2 * i).map(u32::from))?;
-                if index == count {
-                    return Some(0);
-                }
-                let mut pos = base + size + 2 + 2 * index;
-                let first = u32::from(short(data, pos)?);
-                if code < first {
-                    return Some(0);
-                }
-                let delta = u32::from(short(data, pos + size)?);
-                pos += 2 * size;
-                let offset = short(data, pos)? as usize;
-                let glyph = if offset != 0 {
-                    u32::from(short(data, pos + offset + 2 * (code - first) as usize)?)
-                } else {
-                    code
-                };
-                Some(if glyph != 0 {
-                    glyph.wrapping_add(delta) & 0xffff
-                } else {
-                    0
-                })
-            }
-        }
-    }
-}
-
 /// The mapping and the advance widths per thousand units of the face that has every letter.
 pub struct Chosen {
     pub face: Face,
@@ -369,27 +216,18 @@ pub struct Chosen {
 
 fn measure(face: &Face, letters: &BTreeSet<char>) -> Option<Chosen> {
     let data = mapped(&face.0)?;
-    let tables = Tables::read(&data, face.1)?;
-    let lookup = Lookup::read(&data, tables.start(b"cmap")?)?;
-    let mut glyphs = BTreeMap::new();
+    let parsed = ttf_parser::Face::parse(&data, face.1).ok()?;
+    let units = f64::from(parsed.units_per_em());
+    let (mut glyphs, mut widths) = (BTreeMap::new(), HashMap::new());
     for ch in letters {
-        glyphs.insert(*ch, lookup.glyph(&data, u32::from(*ch))?);
-    }
-    let count = u32::from(short(&data, tables.start(b"maxp")? + 4)?);
-    let distinct: BTreeSet<_> = glyphs.values().collect();
-    if glyphs.values().any(|g| *g == 0 || *g >= count) || distinct.len() != glyphs.len() {
-        return None;
-    }
-    let units = f64::from(short(&data, tables.start(b"head")? + 18)?);
-    let last = usize::from(short(&data, tables.start(b"hhea")? + 34)?).checked_sub(1)?;
-    let metrics = tables.start(b"hmtx")?;
-    let mut widths = HashMap::new();
-    for (ch, gid) in &glyphs {
-        let advance = f64::from(short(&data, metrics + 4 * (*gid as usize).min(last))?);
-        if units == 0.0 {
-            return None;
-        }
+        let id = parsed.glyph_index(*ch).filter(|id| id.0 != 0)?;
+        let advance = f64::from(parsed.glyph_hor_advance(id)?);
+        glyphs.insert(*ch, u32::from(id.0));
         widths.insert(*ch, (advance * 1000.0 / units).round_ties_even());
+    }
+    let distinct: BTreeSet<_> = glyphs.values().collect();
+    if distinct.len() != glyphs.len() {
+        return None;
     }
     Some(Chosen {
         face: face.clone(),
@@ -444,18 +282,26 @@ pub fn font_data(face: &Face, glyphs: &BTreeMap<char, u32>) -> Res<Vec<u8>> {
         }
     }
     let data = mapped(&face.0).ok_or(Failure::Failed)?;
-    let offset = face.1;
-    let records = Tables::read(&data, offset).ok_or(Failure::Failed)?;
-    let wanted = 12 + 16 * records.0.len();
+    let failed = || Failure::Failed;
+    let offset = if data.starts_with(b"ttcf") {
+        long(&data, 12 + 4 * face.1 as usize).ok_or_else(failed)? as usize
+    } else {
+        0
+    };
+    let raw = ttf_parser::RawFace::parse(&data, face.1).map_err(|_| Failure::Failed)?;
+    let records = raw.table_records;
     let mut result = data
-        .get(offset..(offset + wanted).min(data.len()))
-        .ok_or(Failure::Failed)?
+        .get(offset..offset + 12 + 16 * usize::from(records.len()))
+        .ok_or_else(failed)?
         .to_vec();
     let directory = result.len();
     let mut total: u32 = 0;
     let mut adjustment = None;
-    for (i, (tag, (start, length, checksum))) in records.0.iter().copied().enumerate() {
-        let (mut length, mut checksum) = (length, checksum);
+    for (i, record) in records.into_iter().enumerate() {
+        let tag = record.tag.to_bytes();
+        let at = 12 + 16 * i;
+        let (start, mut length) = (record.offset as usize, record.length as usize);
+        let mut checksum = long(&result, at + 4).ok_or_else(failed)?;
         bound(start + length <= data.len())?;
         if &tag == b"head" {
             adjustment = Some(result.len() + 8);
@@ -470,11 +316,6 @@ pub fn font_data(face: &Face, glyphs: &BTreeMap<char, u32>) -> Res<Vec<u8>> {
         }
         bound(result.len() + length <= 128 << 20)?;
         total = total.wrapping_add(checksum);
-        let at = 12 + 16 * i;
-        result
-            .get_mut(at..at + 4)
-            .ok_or(Failure::Failed)?
-            .copy_from_slice(&tag);
         put_long(&mut result, at + 4, checksum).ok_or(Failure::Failed)?;
         let placed = result.len() as u32;
         put_long(&mut result, at + 8, placed).ok_or(Failure::Failed)?;
