@@ -1,7 +1,7 @@
 //! Logical Unicode and page-space geometry from PDFium text and link handles.
 
 use crate::annotations::Space;
-use crate::model::{Failure, Res, bound, require};
+use crate::model::{Res, bound};
 use crate::native::{ACTION_GOTO, ACTION_URI, Page, lib};
 use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -91,7 +91,11 @@ fn orient(groups: &mut [Group], start: usize) {
     }
 }
 
-/// The scalars of the text page with their character indexes.
+/// The code that PDFium gives a hyphen at the end of a line.
+const LINE_HYPHEN: u32 = 2;
+
+/// The scalars of the text page with their character indexes. A hyphen at the end of a line is
+/// left out, and a character without a valid code is shown as the replacement character.
 fn characters(handle: &crate::native::TextPage) -> Res<Vec<(i32, char)>> {
     let count = handle.count();
     bound((0..=262144).contains(&count))?;
@@ -102,19 +106,26 @@ fn characters(handle: &crate::native::TextPage) -> Res<Vec<(i32, char)>> {
             continue;
         }
         let mut code = handle.unicode(i);
+        if code == LINE_HYPHEN {
+            continue;
+        }
         let mut at = i;
         if let Some((first, high)) = lead.take() {
-            require((0xdc00..=0xdfff).contains(&code))?;
-            at = first;
-            code = 0x10000 + ((high - 0xd800) << 10) + code - 0xdc00;
-        } else if (0xd800..=0xdbff).contains(&code) {
+            if (0xdc00..=0xdfff).contains(&code) {
+                at = first;
+                code = 0x10000 + ((high - 0xd800) << 10) + code - 0xdc00;
+            } else {
+                found.push((first, char::REPLACEMENT_CHARACTER));
+            }
+        }
+        if (0xd800..=0xdbff).contains(&code) {
             lead = Some((i, code));
             continue;
         }
-        require(code > 0 && code <= 0x10ffff && !(0xdc00..=0xdfff).contains(&code))?;
-        found.push((at, char::from_u32(code).ok_or(Failure::Invalid)?));
+        let ch = char::from_u32(code).filter(|c| *c != '\0');
+        found.push((at, ch.unwrap_or(char::REPLACEMENT_CHARACTER)));
     }
-    require(lead.is_none())?;
+    found.extend(lead.map(|(first, _)| (first, char::REPLACEMENT_CHARACTER)));
     Ok(found)
 }
 
@@ -134,6 +145,11 @@ pub fn extract(page: &Page, geometry: bool, with_links: bool) -> Res<TextData> {
     let mut previous: Option<(f64, f64)> = None;
     let (mut line, mut line_start) = (0, 0);
     for (start, (i, ch)) in found.iter().copied().enumerate() {
+        if geometry && i > 0 && handle.unicode(i - 1) == LINE_HYPHEN {
+            orient(&mut data.groups, line_start);
+            line_start = data.groups.len();
+            line += 1;
+        }
         let mut bounds = None;
         let mut origin = None;
         let mut angle = 0;
