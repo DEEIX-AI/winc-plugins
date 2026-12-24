@@ -720,7 +720,7 @@ impl View {
                     self.uncover();
                 }
             }
-            Err(problem) if problem.key == "empty" || doc.text.trim().is_empty() => {
+            Err(problem) if problem.key == "empty" => {
                 self.data.root = None;
                 self.open.clear();
                 self.selected = None;
@@ -1105,7 +1105,13 @@ impl View {
             && self.selected.as_deref() != Some(path);
         match hidden {
             true => vec![json!({"text":HIDDEN,"dim":true})],
-            false => cell(node, max),
+            false => {
+                let mut spans = cell(node, max);
+                if self.data.secret && node.is_container() {
+                    spans.truncate(1);
+                }
+                spans
+            }
         }
     }
 
