@@ -111,7 +111,8 @@ pub fn required_height(mark: &Mark, lines: &[String]) -> f64 {
 pub fn fit(doc: &Doc, mark: &Mark, page_height: f64) -> Res<Value> {
     let (lines, _, _) = layout(doc, mark)?;
     let [_, y, _, height] = mark.rect()?;
-    let needed = required_height(mark, &lines);
+    // The last line keeps the room below its baseline.
+    let needed = 1.2 * lines.len() as f64 * mark.weight_f();
     if needed > page_height {
         return Err(Failure::Overflow);
     }

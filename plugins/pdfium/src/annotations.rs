@@ -81,7 +81,7 @@ fn bounding(mark: &Mark, space: &Space) -> Res<[f64; 4]> {
         mark.weight_f() / 2.0
     };
     if mark.tool == "arrow" {
-        pad += (mark.weight_f() * 4.0).max(6.0);
+        pad += (mark.weight_f() * 4.0).max(8.0);
     }
     let (x, y) = space.paper(x - pad, y - pad);
     let (u, v) = space.paper(u + pad, v + pad);
@@ -158,19 +158,24 @@ fn drawing(mark: &Mark, space: &Space, colour: [u8; 3]) -> Res<String> {
             if points.len() == 1 {
                 points.push(points[0]);
             }
-            commands.push(values(&[points[0].0, points[0].1]) + " m");
-            for (x, y, pressure) in &points[1..] {
-                match pressure {
-                    Some(pressure) if mark.tool == "pen" => {
-                        commands.push(values(&[width * pressure.max(0.1)]) + " w");
-                        commands.push(values(&[*x, *y]) + " l S");
-                        commands.push(values(&[*x, *y]) + " m");
+            // Neighbouring segments of the same width share one path, so that they do not
+            // overlap in a translucent stroke.
+            let mut last = None;
+            for pair in points.windows(2) {
+                let (x, y, pressure) = pair[1];
+                let tenths = match pressure {
+                    Some(pressure) if mark.tool == "pen" => (pressure * 10.0).round().max(1.0),
+                    _ => 10.0,
+                };
+                if last != Some(tenths) {
+                    if last.is_some() {
+                        commands.push("S".to_owned());
                     }
-                    _ => {
-                        commands.push(values(&[width]) + " w");
-                        commands.push(values(&[*x, *y]) + " l");
-                    }
+                    commands.push(values(&[width * tenths / 10.0]) + " w");
+                    commands.push(values(&[pair[0].0, pair[0].1]) + " m");
+                    last = Some(tenths);
                 }
+                commands.push(values(&[x, y]) + " l");
             }
         }
         "line" | "arrow" => {
@@ -181,14 +186,14 @@ fn drawing(mark: &Mark, space: &Space, colour: [u8; 3]) -> Res<String> {
             commands.push(values(&[*x, *y]) + " m");
             commands.push(values(&[*u, *v]) + " l");
             if mark.tool == "arrow" {
-                let angle = (y - v).atan2(x - u);
-                let radius = (4.0 * width).max(6.0).min((y - v).hypot(x - u));
-                for delta in [-0.48, 0.48] {
+                let (dx, dy) = (u - x, v - y);
+                let scale = ((4.0 * width).max(8.0) / dx.hypot(dy)).min(0.45);
+                for sign in [-0.5, 0.5] {
                     commands.push(values(&[*u, *v]) + " m");
                     commands.push(
                         values(&[
-                            u + radius * (angle + delta).cos(),
-                            v + radius * (angle + delta).sin(),
+                            u - (dx + sign * dy) * scale,
+                            v - (dy - sign * dx) * scale,
                         ]) + " l",
                     );
                 }
@@ -227,7 +232,9 @@ pub fn write_mark(
     let handle = page.create_annot(subtype(mark))?;
     handle.set_rect(bounding(mark, space)?)?;
     handle.set_flags(FLAG_PRINT)?;
-    handle.set_color(rgb, alpha)?;
+    // PDFium writes the resources of an appearance only for a translucent annotation, and some
+    // viewers ignore the colour of an appearance without resources.
+    handle.set_color(rgb, if mark.is_text() { alpha } else { alpha.min(254) })?;
     if mark.tool == "pen" {
         let points: Vec<(f64, f64)> = mark
             .points()?
