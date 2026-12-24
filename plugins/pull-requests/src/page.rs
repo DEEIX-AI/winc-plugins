@@ -22,8 +22,7 @@ use winc_plugin::{Call, Fault, Handler, Host, Reply};
 const TAB: usize = 4;
 /// Characters shown of a branch.
 const MAX_BRANCH: usize = 40;
-/// Characters of the columns with the names and the times of the checks.
-const MAX_CHECK: usize = 60;
+/// Characters of the column with the times of the checks.
 const TIME: usize = 8;
 /// Lines of a diff in one text node, which allows 64 links.
 const CHUNK: usize = 60;
@@ -1628,7 +1627,7 @@ impl View {
         let checks = &open.pull.checks;
         let failed = checks.iter().filter(|c| c.state == Checks::Failed).count();
         let all = match failed {
-            0 => checks.len().to_string(),
+            0 => (checks.len() + open.pull.waiting.len()).to_string(),
             n => format!("✗ {n}"),
         };
         let titles = [
@@ -1660,16 +1659,12 @@ impl View {
         if !buttons.is_empty() {
             nodes.push(row(buttons));
         }
-        let names = (pull.checks.iter().map(|check| &check.name))
-            .chain(pull.waiting.iter().map(|(_, name)| name));
-        let widest = names.map(|name| name.chars().count()).max();
-        let widest = widest.unwrap_or_default().min(MAX_CHECK);
-        let pad = |name: &str| " ".repeat(widest.saturating_sub(name.chars().count()));
         let mut rows = Vec::new();
         for (_, name) in &pull.waiting {
             let name = clip(name, MAX_NAME);
-            let label = format!("{}  {:>TIME$}  {}", pad(&name), "", host.tr("waiting"));
-            rows.push(json!([{"text":"○  ","fg":"ansi:yellow","bold":true},name,dim(label)]));
+            let sign = format!("○{:TIME$}  ", "");
+            let label = format!("  {}", host.tr("waiting"));
+            rows.push(json!([{"text":sign,"fg":"ansi:yellow","bold":true},name,dim(label)]));
         }
         if pull.checks.is_empty() && pull.waiting.is_empty() {
             nodes.push(muted(host.tr("nochecks")));
@@ -1683,25 +1678,23 @@ impl View {
             let checks = pull.checks.iter().enumerate();
             for (i, check) in checks.filter(|(_, check)| check.state == state) {
                 let (sign, color) = sign(state);
-                let title = clip(&check.name, MAX_NAME);
                 let time = check.seconds.filter(|s| *s > 0).map(duration);
-                let time = format!("{}  {:>TIME$}", pad(&title), time.unwrap_or_default());
-                let mut name = json!({"text":title});
+                let mut name = json!({"text":clip(&check.name, MAX_NAME)});
                 if check.url.starts_with("https://") {
                     name["link"] = check.url.as_str().into();
                 }
                 let mut spans = vec![
-                    json!({"text":format!("{sign}  "),"fg":color,"bold":true}),
+                    json!({"text":sign,"fg":color,"bold":true}),
+                    dim(format!("{:>TIME$}  ", time.unwrap_or_default())),
                     name,
-                    dim(time),
                 ];
-                let label = check.label.to_lowercase();
+                let label = check.label.to_lowercase().replace('_', " ");
                 let label = match label.as_str() {
-                    "success" | "failure" | "failed" | "error" => "",
+                    "success" | "failure" | "failed" | "error" | "manual" => "",
                     "cancelled" | "canceled" => host.tr("label.cancelled"),
                     "skipped" => host.tr("label.skipped"),
                     "queued" | "pending" | "waiting" | "created" => host.tr("label.queued"),
-                    "in_progress" | "running" => host.tr("label.running"),
+                    "in progress" | "running" => host.tr("label.running"),
                     label => label,
                 };
                 if !label.is_empty() {
