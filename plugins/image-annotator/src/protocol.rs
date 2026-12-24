@@ -697,7 +697,7 @@ impl State {
         Ok(result)
     }
 
-    fn save(&mut self, host: &Host, view: u64, p: &Value, cancel: &Cancel) -> Reply {
+    fn save(&mut self, view: u64, p: &Value, cancel: &Cancel) -> Reply {
         let limits = self.limits();
         if self.views[&view].pending.is_some() {
             return Err(conflict());
@@ -709,7 +709,6 @@ impl State {
         let guard = self.output_guard(Some(&destination));
         let protected: Vec<&Path> = guard.iter().map(PathBuf::as_path).collect();
         let m = self.views.get_mut(&view).expect("the view was looked up");
-        warn(host, m);
         let output = lease(handle)?;
         let mut stream = output.open_output(&protected, cap, cancel, false)?;
         draw::flatten(&m.image, &m.history.current().marks, &mut stream, cancel)?;
@@ -795,7 +794,7 @@ impl State {
             return Err(conflict());
         }
         if method == "winc/save" {
-            return self.save(host, view, &p, &cancel);
+            return self.save(view, &p, &cancel);
         }
         self.mount(host, &p, &cancel, Some(view))
     }
