@@ -17,6 +17,7 @@ pub const OBJECT_IMAGE: c_int = 3;
 pub const OBJECT_FORM: c_int = 5;
 pub const FONT_TRUETYPE: c_int = 2;
 pub const SUBSET_NEW_FONTS: u32 = 8;
+const ERROR_PASSWORD: c_ulong = 4;
 pub const ACTION_GOTO: c_ulong = 1;
 pub const ACTION_URI: c_ulong = 3;
 pub const BITMAP_BGRA: c_int = 4;
@@ -82,7 +83,14 @@ pub struct Doc(Rc<DocInner>);
 impl Doc {
     pub fn open(data: &Arc<Vec<u8>>) -> Res<Self> {
         let handle = unsafe { lib().FPDF_LoadMemDocument64(data, None) };
-        require(!handle.is_null()).map_err(|_| Failure::Failed)?;
+        if handle.is_null() {
+            let error = unsafe { lib().FPDF_GetLastError() };
+            return Err(if error == ERROR_PASSWORD {
+                Failure::Password
+            } else {
+                Failure::Failed
+            });
+        }
         Ok(Self(Rc::new(DocInner {
             handle,
             _data: Some(data.clone()),

@@ -15,7 +15,7 @@ use crate::native;
 use crate::text::TextData;
 use crate::worker::{Output, Worker};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -195,6 +195,8 @@ struct State {
     features: Vec<String>,
     limits: Limits,
     tabs: HashMap<u64, Location>,
+    /// The tabs that were told why their document is read-only.
+    told: HashSet<u64>,
     views: HashMap<u64, Session>,
     /// The staging file and destination of the save in progress.
     output: Vec<PathBuf>,
@@ -406,6 +408,7 @@ impl Protocol {
                 }
                 "winc/pageClosed" => {
                     state.tabs.remove(&tab);
+                    state.told.remove(&tab);
                     let views: Vec<u64> = state
                         .views
                         .iter()
@@ -552,9 +555,12 @@ impl Protocol {
             if revert {
                 released = state.drop_snapshot(view);
             }
+            let explain = overlays && session.readonly && state.told.insert(tab);
             state.views.insert(view, session);
             if revert {
                 vec![state.session(view)?.dirty()]
+            } else if explain {
+                vec![("winc/notify", json!({"message": self.host.tr("readonly")}))]
             } else {
                 Vec::new()
             }

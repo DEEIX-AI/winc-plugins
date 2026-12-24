@@ -14,6 +14,7 @@ pub enum Failure {
     Font,
     Glyph,
     Overflow,
+    Password,
     Invalid,
     Failed,
     Missing,
@@ -46,6 +47,7 @@ impl Failure {
             Self::Font => b"font",
             Self::Glyph => b"glyph",
             Self::Overflow => b"overflow",
+            Self::Password => b"password",
             _ => b"failed",
         }
     }
@@ -57,6 +59,7 @@ impl Failure {
             Self::Font,
             Self::Glyph,
             Self::Overflow,
+            Self::Password,
         ]
         .into_iter()
         .find(|f| f.status() == status)
@@ -76,6 +79,7 @@ impl Failure {
             Self::Glyph => RpcError::new(-32602, "glyph"),
             Self::Overflow => RpcError::new(-32602, "overflow"),
             Self::Font => RpcError::new(-32007, "font"),
+            Self::Password => RpcError::new(-32007, "password"),
             Self::Missing => RpcError::new(-32007, "missing"),
             Self::Failed if saving => RpcError::new(-32007, "save"),
             Self::Failed => Fault::Failed.into(),
