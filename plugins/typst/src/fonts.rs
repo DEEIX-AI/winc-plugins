@@ -8,11 +8,11 @@ use typst::{Library, LibraryExt};
 use typst_kit::fonts::{self, FontPath};
 
 #[cfg(target_os = "macos")]
-pub const FAMILIES: [&str; 3] = ["PingFang SC", "Hiragino Sans GB", "Songti SC"];
+const FAMILIES: [&str; 3] = ["PingFang SC", "Hiragino Sans GB", "Songti SC"];
 #[cfg(windows)]
-pub const FAMILIES: [&str; 3] = ["Microsoft YaHei", "SimSun", "DengXian"];
+const FAMILIES: [&str; 3] = ["Microsoft YaHei", "SimSun", "DengXian"];
 #[cfg(not(any(target_os = "macos", windows)))]
-pub const FAMILIES: [&str; 3] = [
+const FAMILIES: [&str; 3] = [
     "Noto Sans CJK SC",
     "Source Han Sans SC",
     "WenQuanYi Micro Hei",
@@ -29,11 +29,10 @@ enum Face {
 pub struct Catalogue {
     pub book: LazyHash<FontBook>,
     pub library: LazyHash<Library>,
-    pub has_cjk: bool,
     faces: Vec<Face>,
 }
 
-// Keep the index across layouts. The document owns the selected system fonts.
+// The index of all fonts, built once per process.
 pub static CATALOGUE: LazyLock<Catalogue> = LazyLock::new(|| {
     let mut book = FontBook::new();
     let mut faces = Vec::new();
@@ -52,19 +51,14 @@ pub static CATALOGUE: LazyLock<Catalogue> = LazyLock::new(|| {
             .map(|name| FontFamily::new(name))
             .filter(|family| book.contains_family(family.as_str())),
     );
-    let has_cjk = families.len() > 1;
     let mut library = Library::default();
     library.styles.set(TextElem::font, FontList(families));
     Catalogue {
         book: LazyHash::new(book),
         library: LazyHash::new(library),
-        has_cjk,
         faces,
     }
 });
-
-#[derive(Default)]
-pub struct Fonts(Mutex<Loaded>);
 
 #[derive(Default)]
 struct Loaded {
@@ -72,24 +66,25 @@ struct Loaded {
     faces: HashMap<usize, Option<Font>>,
 }
 
-impl Fonts {
-    pub fn get(&self, index: usize) -> Option<Font> {
-        match CATALOGUE.faces.get(index)? {
-            Face::Embedded(font) => Some(font.clone()),
-            Face::System(source) => {
-                let mut loaded = self.0.lock().ok()?;
-                let Loaded { files, faces } = &mut *loaded;
-                faces
-                    .entry(index)
-                    .or_insert_with(|| {
-                        let bytes = files
-                            .entry(source.path.clone())
-                            .or_insert_with(|| read(&source.path))
-                            .clone()?;
-                        Font::new(bytes, source.index)
-                    })
-                    .clone()
-            }
+static LOADED: LazyLock<Mutex<Loaded>> = LazyLock::new(Mutex::default);
+
+// All layouts of a process share the loaded font files.
+pub fn load(index: usize) -> Option<Font> {
+    match CATALOGUE.faces.get(index)? {
+        Face::Embedded(font) => Some(font.clone()),
+        Face::System(source) => {
+            let mut loaded = LOADED.lock().ok()?;
+            let Loaded { files, faces } = &mut *loaded;
+            faces
+                .entry(index)
+                .or_insert_with(|| {
+                    let bytes = files
+                        .entry(source.path.clone())
+                        .or_insert_with(|| read(&source.path))
+                        .clone()?;
+                    Font::new(bytes, source.index)
+                })
+                .clone()
         }
     }
 }
@@ -104,7 +99,6 @@ fn read(path: &Path) -> Option<Bytes> {
 // Map protected system collections only. User fonts can change in place and need an owned copy.
 mod mapping {
     use super::*;
-    use crate::memory::MAPPED;
     use memmap2::Mmap;
     use std::fs::File;
     use std::hash::{DefaultHasher, Hash};
@@ -127,12 +121,6 @@ mod mapping {
             } else {
                 &self.identity
             }
-        }
-    }
-
-    impl Drop for Mapped {
-        fn drop(&mut self) {
-            MAPPED.fetch_sub(self.map.len(), Relaxed);
         }
     }
 
@@ -181,8 +169,6 @@ mod mapping {
         }
         // The mapping is read-only and the file lies in a folder only the system changes.
         let map = unsafe { Mmap::map(&file) }.ok()?;
-        // Charge file mappings to the worker limit separately from heap measurements.
-        MAPPED.fetch_add(len, Relaxed);
         let identity =
             format!("{}\0{len}\0{:?}", path.display(), meta.modified().ok()).into_bytes();
         let ready = Arc::new(AtomicBool::new(false));

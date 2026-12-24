@@ -17,6 +17,8 @@ struct Process {
     child: Child,
     serial: u64,
     snapshots: VecDeque<(u64, Value)>,
+    /// Time the slowest good layout took.
+    cost: Duration,
 }
 impl Drop for Process {
     fn drop(&mut self) {
@@ -28,6 +30,8 @@ impl Process {
     fn spawn(serial: u64, tx: SyncSender<Event>) -> Result<Self, RpcError> {
         let mut child = Command::new(std::env::current_exe().map_err(|_| failed())?)
             .arg("--worker")
+            // The allocator of macOS then returns freed large blocks at once.
+            .env("MallocLargeCache", "0")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -58,7 +62,12 @@ impl Process {
             child,
             serial,
             snapshots: VecDeque::new(),
+            cost: Duration::ZERO,
         })
+    }
+    /// Whether the ended process reached its memory limit. A panic exits with a code of its own.
+    fn exhausted(&mut self) -> bool {
+        self.child.wait().is_ok_and(|s| s.code() != Some(101))
     }
     fn write(&mut self, v: &Value) -> Result<(), RpcError> {
         wire::write(self.child.stdin.as_mut().unwrap(), v).map_err(|_| failed())
@@ -71,9 +80,12 @@ struct Job {
     params: Value,
     key: Key,
     due: Instant,
+    /// A compile error that waits for a pause in typing.
+    error: Option<RpcError>,
 }
 struct Active {
     job: Job,
+    started: Instant,
     deadline: Instant,
     read: Option<u64>,
     cancelled: bool,
@@ -92,6 +104,10 @@ struct Server {
     serial: u64,
     tiles: Tiles,
     warned_fonts: bool,
+    /// The open folder and the folders added to the window.
+    folders: Vec<Value>,
+    /// Files with warnings, for every view.
+    warned: HashMap<u64, Vec<Value>>,
 }
 
 impl Server {
@@ -109,6 +125,8 @@ impl Server {
             serial: 0,
             tiles: Tiles::default(),
             warned_fonts: false,
+            folders: vec![Value::Null],
+            warned: HashMap::new(),
         }
     }
 
@@ -150,12 +168,18 @@ impl Server {
             && matches(&a.job)
         {
             let view = a.job.key.0;
-            if release || (a.job.name == LAYOUT && self.workers[&view].snapshots.is_empty()) {
+            if release {
                 self.workers.remove(&view);
                 self.host.respond(&a.job.id, Err(Fault::Cancelled.into()));
                 self.active = None;
             } else {
                 a.cancelled = true;
+                // The next layout waits for this one to end, unless it takes unusually long.
+                if a.job.name == LAYOUT {
+                    let cost = self.workers.get(&view).map_or(Duration::ZERO, |w| w.cost);
+                    let end = Instant::now() + Duration::from_secs(1);
+                    a.deadline = a.deadline.min(end.max(a.started + cost * 2));
+                }
                 if let Some(id) = a.read {
                     self.file_reply(id, Value::Null);
                 }
@@ -168,23 +192,30 @@ impl Server {
             |j| j.key.0 == view && snapshot.is_none_or(|s| j.key.1 == s),
             snapshot.is_none(),
         );
-        if let Some(s) = snapshot {
-            if let Some(worker) = self.workers.get_mut(&view) {
-                worker.snapshots.retain(|(id, _)| *id != s);
-                self.sync_snapshots(view);
-            }
-        } else {
-            self.workers.remove(&view);
+        if let Some(worker) = self.workers.get_mut(&view) {
+            worker
+                .snapshots
+                .retain(|(id, _)| snapshot.is_some_and(|s| *id != s));
+            self.sync_snapshots(view);
+        }
+        if snapshot.is_none() {
             self.mounts.remove(&view);
-            if self.mounts.is_empty() {
-                self.idle = None
-            }
+            self.report(view, None, vec![]);
         }
     }
 
     fn notify(&mut self, name: &str, p: Value) -> Result<(), RpcError> {
         match name {
-            "winc/initialize" => self.config = Config::init(&self.host.init()),
+            "winc/initialize" => {
+                self.config = Config::init(&self.host.init());
+                self.folders = vec![p["workspace"].clone()];
+                self.add_folders(&p);
+            }
+            "winc/workspaceChanged" => self.folders[0] = p,
+            "winc/foldersChanged" => {
+                self.folders.truncate(1);
+                self.add_folders(&p);
+            }
             "winc/pageOpened" if p["page"] == PAGE => {
                 let tab = number(&p["tab"])?;
                 if !self.config.enabled {
@@ -276,7 +307,7 @@ impl Server {
             let count = self
                 .queue
                 .iter()
-                .chain(self.active.iter().map(|a| &a.job))
+                .chain(self.active.iter().filter(|a| !a.cancelled).map(|a| &a.job))
                 .filter(|j| j.name == name)
                 .count();
             let max = match name {
@@ -299,6 +330,7 @@ impl Server {
             params: p,
             key,
             due,
+            error: None,
         });
         Ok(())
     }
@@ -311,6 +343,7 @@ impl Server {
             }
             let input = &j.params["input"];
             let doc = number(&input["document"])?;
+            let root = self.docs.0.get(&doc).and_then(|b| self.root(b));
             let b = self.docs.0.get_mut(&doc).ok_or_else(stale)?;
             if b.revision != input["revision"] {
                 return Err(stale());
@@ -319,6 +352,7 @@ impl Server {
             b.first = None;
             m["spec"] = self.config.spec.clone();
             m["spec"]["text"] = json!(b.text);
+            m["spec"]["root"] = json!(root);
             m["spec"]["path"] = b.path.clone();
             m["spec"]["remote"] = b.remote.clone();
             m["spec"]["document"] = json!(doc);
@@ -326,7 +360,10 @@ impl Server {
             if let std::collections::hash_map::Entry::Vacant(entry) = self.workers.entry(j.key.0) {
                 self.serial += 1;
                 let worker = match self.idle.take() {
-                    Some(worker) => worker,
+                    Some(mut worker) => {
+                        worker.cost = Duration::ZERO;
+                        worker
+                    }
                     None => Process::spawn(self.serial, tx.clone())?,
                 };
                 entry.insert(worker);
@@ -350,30 +387,34 @@ impl Server {
             self.workers.remove(&a.job.key.0);
             self.host.respond(
                 &a.job.id,
-                Err(if a.cancelled {
-                    Fault::Cancelled.into()
-                } else {
-                    failed()
+                Err(match a.job.name.as_str() {
+                    _ if a.cancelled => Fault::Cancelled.into(),
+                    LAYOUT => RpcError::new(Fault::Failed.code(), "slow"),
+                    _ => failed(),
                 }),
             );
             self.active = None;
         }
         while let Some(i) = self.queue.iter().position(|j| j.due <= Instant::now()) {
-            let job = self.queue.remove(i).unwrap();
+            let mut job = self.queue.remove(i).unwrap();
+            if let Some(error) = job.error.take() {
+                self.host.respond(&job.id, Err(error));
+                continue;
+            }
             match self.start(&job, tx) {
                 Err(e) => self.host.respond(&job.id, Err(e)),
                 Ok(()) => {
                     let timeout = Duration::from_secs(match job.name.as_str() {
                         LAYOUT => self.config.spec["limits"]["layoutSeconds"]
                             .as_u64()
-                            .filter(|&s| s > 0)
-                            .unwrap_or(60),
-                        MAP => 1,
-                        _ => 5,
+                            .map_or(58, |s| s.saturating_sub(2).max(1)),
+                        _ => 20,
                     });
+                    let started = Instant::now();
                     self.active = Some(Active {
                         job,
-                        deadline: Instant::now() + timeout,
+                        started,
+                        deadline: started + timeout,
                         read: None,
                         cancelled: false,
                     });
@@ -403,28 +444,51 @@ impl Server {
                 self.answer_worker(Value::Null);
                 return;
             };
-            let target = location(&source.remote["host"], Some(Path::new(path)));
+            let mut target = location(&source.remote["host"], Some(Path::new(path)));
             if let Some(text) = self.docs.included(&target) {
                 self.answer_worker(json!({"text":text}));
             } else {
+                target["unsaved"] = json!(true);
                 let tx = tx.clone();
                 a.read = Some(
                     self.host
                         .request_then("winc/readFile", target, move |id, reply| {
-                            let _ = tx.send(Event::File(id, reply.unwrap_or(Value::Null)));
+                            let answer = reply.unwrap_or_else(
+                                |error| json!({"error":error.to_value(&MESSAGES)["message"]}),
+                            );
+                            let _ = tx.send(Event::File(id, answer));
                         }),
                 );
             }
             return;
         }
-        let a = self.active.take().unwrap();
+        let mut a = self.active.take().unwrap();
+        let layout = a.job.name == LAYOUT;
+        let doc = a.job.params["input"]["document"].as_u64();
+        let cost = a.started.elapsed();
+        if layout && let Some(buffer) = doc.and_then(|id| self.docs.0.get_mut(&id)) {
+            buffer.cost = cost;
+        }
         let reply = match msg {
             None => {
-                self.workers.remove(&key.0);
-                Err(failed())
+                let exhausted = self
+                    .workers
+                    .remove(&key.0)
+                    .is_some_and(|mut w| w.exhausted());
+                Err(if exhausted { excessive() } else { failed() })
             }
             _ if a.cancelled => Err(Fault::Cancelled.into()),
-            Some(mut m) if m.get("error").is_some() => Err(RpcError::from_value(m["error"].take())),
+            Some(mut m) if m.get("error").is_some() => {
+                let compiled = !m["error"]["data"]["diagnostics"].is_null();
+                let error = RpcError::from_value(m["error"].take());
+                if layout && compiled && self.workers[&key.0].snapshots.front().is_some() {
+                    a.job.error = Some(error);
+                    a.job.due += Duration::from_millis(480);
+                    self.queue.push_back(a.job);
+                    return;
+                }
+                Err(error)
+            }
             Some(_) if a.job.name == TILE && a.job.params["format"] == "rgbaFile" => {
                 let sources: Vec<&Path> = self
                     .workers
@@ -446,19 +510,108 @@ impl Server {
                     self.host
                         .notify("winc/notify", json!({"message":message,"level":"info"}));
                 }
+                if let Value::Array(warnings) = m["warnings"].take() {
+                    self.report(key.0, doc, warnings);
+                }
                 Ok(m["result"].take())
             }
         };
-        if a.job.name == LAYOUT && reply.is_ok() {
-            let doc = a.job.params["input"]["document"].as_u64().unwrap();
-            let snapshots = &mut self.workers.get_mut(&key.0).unwrap().snapshots;
-            snapshots.push_front((key.1, self.docs.0[&doc].path.clone()));
-            snapshots.truncate(2);
+        if layout
+            && reply.is_ok()
+            && let Some(worker) = self.workers.get_mut(&key.0)
+        {
+            let path = doc.and_then(|id| Some(self.docs.0.get(&id)?.path.clone()));
+            worker.cost = worker.cost.max(cost);
+            worker
+                .snapshots
+                .push_front((key.1, path.unwrap_or_default()));
+            worker.snapshots.truncate(2);
         }
-        if a.job.name == LAYOUT || a.cancelled {
+        if layout || a.cancelled {
             self.sync_snapshots(key.0);
         }
         self.host.respond(&a.job.id, reply);
+    }
+
+    fn add_folders(&mut self, p: &Value) {
+        let folders = p["folders"].as_array().into_iter().flatten();
+        self.folders.extend(folders.cloned());
+    }
+
+    /// The innermost open folder with the document.
+    fn root(&self, buffer: &Buffer) -> Option<String> {
+        let place = |v: &Value| {
+            let remote = &v["remote"];
+            let path = if remote.is_null() { v } else { remote };
+            path["path"].as_str().map(str::to_owned)
+        };
+        let file = json!({"path":buffer.path,"remote":buffer.remote});
+        let path = place(&file)?;
+        self.folders
+            .iter()
+            .filter(|folder| folder["remote"]["host"] == file["remote"]["host"])
+            .filter_map(place)
+            .filter(|folder| Path::new(&path).starts_with(folder))
+            .max_by_key(String::len)
+    }
+
+    /// Replaces the warnings of a view.
+    fn report(&mut self, view: u64, doc: Option<u64>, warnings: Vec<Value>) {
+        let mut files: Vec<Value> = vec![];
+        let known = self.warned.remove(&view).unwrap_or_default();
+        for w in warnings {
+            let same = |f: &&mut Value| f["path"] == w["path"] && f["remote"] == w["remote"];
+            let item = json!({"start":{"line":w["line"],"column":w["column"]},
+                "end":{"line":w["endLine"],"column":w["endColumn"]},
+                "severity":"warning","message":w["message"]});
+            if let Some(file) = files.iter_mut().find(same) {
+                file["items"].as_array_mut().unwrap().push(item);
+            } else {
+                files.push(json!({"path":w["path"],"remote":w["remote"],"items":[item]}));
+            }
+        }
+        let others: Vec<_> = self.warned.values().flatten().collect();
+        for file in &known {
+            let same = |f: &Value| f["path"] == file["path"] && f["remote"] == file["remote"];
+            // The warnings of another view stay when this view closes.
+            let kept = doc.is_none() && others.iter().any(|f| same(f));
+            if !kept && !files.iter().any(same) {
+                files.push(json!({"path":file["path"],"remote":file["remote"],"items":[]}));
+            }
+        }
+        files.retain(|f| !f["path"].is_null() || !f["remote"].is_null());
+        if files.is_empty() {
+            return;
+        }
+        let shown: Vec<_> = files
+            .iter()
+            .filter(|f| f["items"] != json!([]))
+            .cloned()
+            .collect();
+        if !shown.is_empty() {
+            self.warned.insert(view, shown);
+        }
+        let main = doc.and_then(|id| self.docs.0.get(&id));
+        for file in &mut files {
+            if let Some(main) = main
+                && main.path == file["path"]
+                && main.remote == file["remote"]
+                && file["items"] != json!([])
+            {
+                file["revision"] = json!(main.revision);
+            }
+            // Only one of the two fields may be present.
+            let unused = if file["path"].is_null() {
+                "path"
+            } else {
+                "remote"
+            };
+            file.as_object_mut().unwrap().remove(unused);
+        }
+        self.host.notify(
+            "winc/setDiagnostics",
+            json!({"files":files,"replace":self.warned.is_empty()}),
+        );
     }
 
     fn file_reply(&mut self, id: u64, result: Value) {

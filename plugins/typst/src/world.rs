@@ -1,8 +1,10 @@
-use crate::fonts::{CATALOGUE, Fonts};
+use crate::fonts::{self, CATALOGUE};
+use crate::protocol::tr;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use typst::diag::{FileError, FileResult, PackageError};
 use typst::foundations::{Bytes, Datetime, Duration};
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
@@ -10,46 +12,74 @@ use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
 use typst::{Library, World};
 use typst_kit::datetime::Time;
-use typst_kit::files::{FileLoader, FileStore};
 use typst_kit::packages::FsPackages;
 
 pub const FILE_LIMIT: usize = 16 << 20;
-pub type ReadFile = fn(&Path) -> FileResult<Vec<u8>>;
+const PROJECT_LIMIT: usize = 128 << 20;
+pub type ReadFile = fn(&Path) -> FileResult<Bytes>;
 
-pub struct Project {
-    source: Source,
-    files: FileStore<Loader>,
-    time: Time,
-    fonts: Fonts,
+// The latest text of every source. Editing it in place keeps the spans of unchanged nodes, so
+// a compile reuses the results of the one before.
+static LATEST: LazyLock<Mutex<HashMap<FileId, Source>>> = LazyLock::new(Mutex::default);
+
+fn source(id: FileId, text: &str) -> Source {
+    let mut latest = LATEST.lock().unwrap();
+    let source = latest
+        .entry(id)
+        .and_modify(|source| {
+            source.replace(text);
+        })
+        .or_insert_with(|| Source::new(id, text.to_owned()));
+    source.clone()
 }
 
-struct Loader {
-    base: Option<PathBuf>,
+pub struct Project {
+    main: Source,
+    folders: Option<Folders>,
     read: ReadFile,
-    budget: Mutex<(usize, usize)>,
+    files: Mutex<HashMap<FileId, Loaded>>,
+    time: Time,
+}
+
+// Absolute Typst paths start at the root. The folder of the main file is the second choice.
+struct Folders {
+    root: PathBuf,
+    main: PathBuf,
+}
+
+struct Loaded {
+    path: Option<PathBuf>,
+    bytes: FileResult<Bytes>,
+    source: Option<FileResult<Source>>,
 }
 
 impl Project {
-    pub fn new(path: Option<&Path>, text: String, read: ReadFile) -> FileResult<Self> {
-        let name = match path {
-            Some(p) => p
-                .file_name()
-                .and_then(|s| s.to_str())
-                .ok_or(FileError::AccessDenied)?,
-            None => "untitled.typ",
+    pub fn new(
+        path: Option<&Path>,
+        root: Option<&Path>,
+        text: String,
+        read: ReadFile,
+    ) -> FileResult<Self> {
+        let denied = |_| FileError::AccessDenied;
+        let (name, folders) = match path.and_then(|path| Some((path, path.parent()?))) {
+            Some((path, main)) => {
+                let root = root.filter(|root| path.starts_with(root)).unwrap_or(main);
+                let folders = Folders {
+                    root: root.to_owned(),
+                    main: main.to_owned(),
+                };
+                let name = VirtualPath::virtualize(root, path);
+                (name.map_err(|_| FileError::AccessDenied)?, Some(folders))
+            }
+            None => (VirtualPath::new("untitled.typ").map_err(denied)?, None),
         };
-        let virtual_path = VirtualPath::new(name).map_err(|_| FileError::AccessDenied)?;
-        let id = RootedPath::new(VirtualRoot::Project, virtual_path).intern();
-        let loader = Loader {
-            base: path.and_then(Path::parent).map(Path::to_owned),
-            read,
-            budget: Mutex::new((128, 32 << 20)),
-        };
+        let id = RootedPath::new(VirtualRoot::Project, name).intern();
         Ok(Self {
-            source: Source::new(id, text),
-            files: FileStore::new(loader),
+            main: source(id, &text),
+            folders,
+            read,
+            files: Mutex::default(),
             time: Time::system(),
-            fonts: Fonts::default(),
         })
     }
 
@@ -57,15 +87,75 @@ impl Project {
         if id.root() != &VirtualRoot::Project {
             return None;
         }
-        id.vpath().realize(self.files.loader().base.as_ref()?).ok()
+        if let Some(file) = self.files.lock().unwrap().get(&id) {
+            return file.path.clone();
+        }
+        id.vpath().realize(&self.folders.as_ref()?.root).ok()
+    }
+
+    fn read(&self, id: FileId) -> FileResult<(PathBuf, Bytes)> {
+        let other = |key: &str| FileError::Other(Some(tr(key).into()));
+        let folders = self.folders.as_ref().ok_or_else(|| other("unsaved"))?;
+        let load = |folder: &Path| {
+            let path = id.vpath().realize(folder)?;
+            if path.to_str().is_none() {
+                return Err(FileError::AccessDenied);
+            }
+            let bytes = (self.read)(&path)?;
+            Ok((path, bytes))
+        };
+        load(&folders.root).or_else(|error| {
+            if folders.main == folders.root {
+                return Err(error);
+            }
+            load(&folders.main).map_err(|_| error)
+        })
+    }
+
+    fn file<T>(&self, id: FileId, use_file: impl FnOnce(&mut Loaded) -> T) -> T {
+        let mut files = self.files.lock().unwrap();
+        if !files.contains_key(&id) {
+            let loaded = match id.root() {
+                VirtualRoot::Package(_) => package(id).map(|bytes| (None, bytes)),
+                VirtualRoot::Project => self.read(id).and_then(|(path, bytes)| {
+                    let used: usize = files
+                        .values()
+                        .filter(|file| file.path.is_some())
+                        .filter_map(|file| file.bytes.as_ref().ok())
+                        .map(|bytes| bytes.len())
+                        .sum();
+                    if used + bytes.len() > PROJECT_LIMIT {
+                        return Err(FileError::Other(Some(tr("files").into())));
+                    }
+                    Ok((Some(path), bytes))
+                }),
+            };
+            let (path, bytes) = match loaded {
+                Ok((path, bytes)) => (path, Ok(bytes)),
+                Err(error) => (None, Err(error)),
+            };
+            files.insert(
+                id,
+                Loaded {
+                    path,
+                    bytes,
+                    source: None,
+                },
+            );
+        }
+        use_file(files.get_mut(&id).unwrap())
     }
 }
 
 pub fn local(path: &Path) -> FileResult<Vec<u8>> {
     let io = |err| FileError::from_io(err, path);
+    let large = || FileError::Other(Some(tr("files").into()));
     let meta = path.metadata().map_err(io)?;
-    if !meta.is_file() || meta.len() > FILE_LIMIT as u64 {
+    if !meta.is_file() {
         return Err(FileError::AccessDenied);
+    }
+    if meta.len() > FILE_LIMIT as u64 {
+        return Err(large());
     }
     let mut bytes = Vec::new();
     File::open(path)
@@ -74,12 +164,12 @@ pub fn local(path: &Path) -> FileResult<Vec<u8>> {
         .read_to_end(&mut bytes)
         .map_err(io)?;
     if bytes.len() > FILE_LIMIT {
-        return Err(FileError::AccessDenied);
+        return Err(large());
     }
     Ok(bytes)
 }
 
-fn package(id: FileId) -> FileResult<Vec<u8>> {
+fn package(id: FileId) -> FileResult<Bytes> {
     let VirtualRoot::Package(spec) = id.root() else {
         return Err(FileError::AccessDenied);
     };
@@ -91,36 +181,13 @@ fn package(id: FileId) -> FileResult<Vec<u8>> {
             let checked = |p: &Path| p.canonicalize().map_err(|err| FileError::from_io(err, p));
             let dir = checked(root.path())?;
             let path = checked(&root.resolve(id.vpath())?)?;
-            if !dir.starts_with(checked(packages.path())?) || !path.starts_with(dir) {
+            if !path.starts_with(dir) {
                 return Err(FileError::AccessDenied);
             }
-            return local(&path);
+            return local(&path).map(Bytes::new);
         }
     }
     Err(FileError::Package(PackageError::NotFound(spec.clone())))
-}
-
-impl FileLoader for Loader {
-    fn load(&self, id: FileId) -> FileResult<Bytes> {
-        let mut budget = self.budget.lock().unwrap();
-        budget.0 = budget.0.checked_sub(1).ok_or(FileError::AccessDenied)?;
-        let bytes = match id.root() {
-            VirtualRoot::Package(_) => package(id)?,
-            VirtualRoot::Project => {
-                let base = self.base.as_ref().ok_or(FileError::AccessDenied)?;
-                let path = id.vpath().realize(base)?;
-                if !path.starts_with(base) || path.to_str().is_none() {
-                    return Err(FileError::AccessDenied);
-                }
-                (self.read)(&path)?
-            }
-        };
-        budget.1 = budget
-            .1
-            .checked_sub(bytes.len())
-            .ok_or(FileError::AccessDenied)?;
-        Ok(Bytes::new(bytes))
-    }
 }
 
 impl World for Project {
@@ -131,24 +198,31 @@ impl World for Project {
         &CATALOGUE.book
     }
     fn main(&self) -> FileId {
-        self.source.id()
+        self.main.id()
     }
     fn source(&self, id: FileId) -> FileResult<Source> {
         if id == self.main() {
-            Ok(self.source.clone())
-        } else {
-            self.files.source(id)
+            return Ok(self.main.clone());
         }
+        self.file(id, |file| {
+            let bytes = file.bytes.clone()?;
+            file.source
+                .get_or_insert_with(|| {
+                    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+                    Ok(source(id, std::str::from_utf8(text)?))
+                })
+                .clone()
+        })
     }
     fn file(&self, id: FileId) -> FileResult<Bytes> {
         if id == self.main() {
-            Ok(Bytes::new(self.source.text().as_bytes().to_vec()))
+            Ok(Bytes::new(self.main.text().as_bytes().to_vec()))
         } else {
-            self.files.file(id)
+            self.file(id, |file| file.bytes.clone())
         }
     }
     fn font(&self, index: usize) -> Option<Font> {
-        self.fonts.get(index)
+        fonts::load(index)
     }
     fn today(&self, offset: Option<Duration>) -> Option<Datetime> {
         self.time.today(offset)

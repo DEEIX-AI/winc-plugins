@@ -58,7 +58,7 @@ fn corners(ts: Transform, top: Abs, bottom: Abs, width: Abs) -> Option<Quad> {
 impl Layer {
     pub fn extract(doc: &Snapshot, index: usize) -> Option<Self> {
         let mut layer = Self::default();
-        layer.walk(doc, &doc.pages.get(index)?.frame, Transform::identity(), 0)?;
+        layer.walk(doc, &doc.pages().get(index)?.frame, Transform::identity(), 0)?;
         layer.join_graphemes()?;
         Some(layer)
     }
@@ -131,7 +131,7 @@ impl Layer {
                             continue;
                         }
                         Target::Url(url.as_str().to_owned())
-                    } else if let Some(pos) = (doc.resolve)(dest) {
+                    } else if let Some(pos) = doc.resolve(dest) {
                         Target::Page(pos)
                     } else {
                         continue;

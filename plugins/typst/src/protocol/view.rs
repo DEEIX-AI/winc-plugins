@@ -1,38 +1,81 @@
 use super::*;
-use crate::engine::{self, Snapshot};
+use crate::engine::{self, Diagnostic, Snapshot};
 use crate::layer::{Layer, Target};
+use crate::map::Place;
 use crate::world::{FILE_LIMIT, Project};
-use std::path::Path;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::SystemTime;
 use typst::diag::{FileError, FileResult};
+use typst::foundations::Bytes;
 use typst::introspection::PagedPosition;
 use typst::layout::{Abs, Point};
+use typst_layout::Page;
 use winc_plugin::TileRequest;
 
-fn include(path: &Path) -> FileResult<Vec<u8>> {
-    let denied = FileError::AccessDenied;
-    wire::write(std::io::stdout().lock(), &json!({"read":path})).map_err(|_| denied.clone())?;
-    let mut answer = wire::read(std::io::stdin().lock()).ok_or(denied.clone())?;
-    let bytes = match (answer["text"].is_string(), answer["base64"].as_str()) {
-        (true, None) => match answer["text"].take() {
-            Value::String(s) => s.into_bytes(),
-            _ => return Err(denied),
-        },
-        (false, Some(b)) if b.len() <= FILE_LIMIT.div_ceil(3) * 4 => {
-            wire::decode(b).ok_or(denied.clone())?
-        }
-        _ => return Err(denied),
+/// Anchors in one reply to a scroll request.
+const ANCHORS: usize = 128;
+
+type Version = (SystemTime, u64);
+
+// Binary files the last layouts read, with the state of the file on disk.
+static FILES: LazyLock<Mutex<HashMap<PathBuf, (Version, Bytes)>>> = LazyLock::new(Mutex::default);
+
+fn version(path: &Path) -> Option<Version> {
+    let meta = path.metadata().ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+fn include(path: &Path) -> FileResult<Bytes> {
+    let version = version(path);
+    let mut files = FILES.lock().unwrap();
+    if let Some((known, bytes)) = files.get(path)
+        && Some(*known) == version
+    {
+        return Ok(bytes.clone());
+    }
+    let bytes = match read(path) {
+        Err(_) if version.is_none() => return Err(FileError::NotFound(path.into())),
+        result => result?,
     };
-    if bytes.len() > FILE_LIMIT {
-        return Err(denied);
+    let bytes = match bytes {
+        Read::Text(bytes) => return Ok(bytes),
+        Read::Binary(bytes) => bytes,
+    };
+    if let Some(version) = version
+        && std::str::from_utf8(&bytes).is_err()
+    {
+        files.insert(path.into(), (version, bytes.clone()));
     }
     Ok(bytes)
 }
 
-fn remote_include(path: &Path) -> FileResult<Vec<u8>> {
-    include(path).map_err(|_| {
-        let message = tr("remote").replace("{path}", &path.to_string_lossy());
-        FileError::Other(Some(message.into()))
-    })
+fn remote_include(path: &Path) -> FileResult<Bytes> {
+    read(path).map(|(Read::Text(bytes) | Read::Binary(bytes))| bytes)
+}
+
+enum Read {
+    Text(Bytes),
+    Binary(Bytes),
+}
+
+fn read(path: &Path) -> FileResult<Read> {
+    let denied = FileError::AccessDenied;
+    wire::write(std::io::stdout().lock(), &json!({"read":path})).map_err(|_| denied.clone())?;
+    let mut answer = wire::read(std::io::stdin().lock()).ok_or(denied.clone())?;
+    if let Some(message) = answer["error"].as_str() {
+        return Err(FileError::Other(Some(message.into())));
+    }
+    if let Value::String(text) = answer["text"].take() {
+        return Ok(Read::Text(Bytes::new(text.into_bytes())));
+    }
+    match answer["base64"].as_str() {
+        Some(data) if data.len() <= FILE_LIMIT.div_ceil(3) * 4 => {
+            let bytes = wire::decode(data).ok_or(denied)?;
+            Ok(Read::Binary(Bytes::new(bytes)))
+        }
+        _ => Err(denied),
+    }
 }
 
 struct View {
@@ -41,57 +84,83 @@ struct View {
     caps: ViewCaps,
 }
 
-fn open(mut spec: Value) -> Result<(View, Value), RpcError> {
+fn problem(host: &Value, problem: Diagnostic, severity: &str) -> Value {
+    let (line, column) = problem.location.as_ref().map_or((1, 1), |l| l.at);
+    let (end_line, end_column) = problem.end.unwrap_or((line, column));
+    let mut message = problem.message;
+    let path = problem.location.and_then(|location| {
+        let name = location.path.as_ref().and_then(|path| path.file_name());
+        if let Some(name) = name.filter(|_| severity == "error" && !location.root) {
+            message = format!("{}: {message}", name.to_string_lossy());
+        }
+        location.path
+    });
+    let file = location(host, path.as_deref());
+    json!({"path":file["path"],"remote":file["remote"],"line":line,"column":column,
+        "endLine":end_line,"endColumn":end_column,"severity":severity,"message":message})
+}
+
+// With `shown` the message is the first error and its position.
+fn compile_error(host: &Value, errors: Vec<Diagnostic>, shown: bool) -> RpcError {
+    let list: Vec<_> = errors
+        .into_iter()
+        .map(|error| problem(host, error, "error"))
+        .collect();
+    let data = json!({"diagnostics":list});
+    let error = match list.first().filter(|_| shown) {
+        Some(first) => {
+            let message = first["message"].as_str().unwrap_or_default();
+            let message = format!("{}:{} {message}", first["line"], first["column"]);
+            RpcError::from_value(json!({"code":Fault::Failed.code(),"message":message}))
+        }
+        None => RpcError::new(Fault::Failed.code(), "compile"),
+    };
+    error.with_data(data)
+}
+
+// Width and height of a page, at least one point each.
+fn page_size(page: &Page) -> [f64; 2] {
+    [page.frame.width(), page.frame.height()].map(|side| side.to_pt().max(1.0))
+}
+
+fn open(mut spec: Value, shown: bool) -> Result<(View, Value), RpcError> {
     let Value::String(text) = spec["text"].take() else {
         return Err(invalid());
     };
     let host = &spec["remote"]["host"];
+    let root = spec["root"].as_str().map(Path::new);
     let project = if host.is_string() {
-        Project::new(
-            spec["remote"]["path"].as_str().map(Path::new),
-            text,
-            remote_include,
-        )
+        let path = spec["remote"]["path"].as_str().map(Path::new);
+        Project::new(path, root, text, remote_include)
     } else {
-        Project::new(spec["path"].as_str().map(Path::new), text, include)
+        Project::new(spec["path"].as_str().map(Path::new), root, text, include)
     }
     .map_err(|_| invalid())?;
     let caps = ViewCaps::from_value(&spec);
-    let doc = engine::compile(project).map_err(|errors| {
-        if errors.is_empty() {
-            return excessive();
-        }
-        let diagnostics: Vec<_> = errors
-            .into_iter()
-            .map(|d| {
-                let (line, column) = d.location.as_ref().map_or((1, 1), |l| l.at);
-                let path = d.location.and_then(|l| l.path);
-                let (el, ec) = d.end.unwrap_or((line, column));
-                let file = location(host, path.as_deref());
-                json!({"path":file["path"],"remote":file["remote"],"line":line,"column":column,
-                "endLine":el,"endColumn":ec,"severity":"error","message":d.message})
-            })
-            .collect();
-        RpcError::new(Fault::Failed.code(), "compile").with_data(json!({"diagnostics":diagnostics}))
-    })?;
-    if doc.pages.len() > caps.limit("pages", 4096) as usize {
-        return Err(excessive());
+    let mut doc = engine::compile(project).map_err(|errors| compile_error(host, errors, shown))?;
+    if doc.pages().len() > caps.limit("pages", 4096) as usize {
+        return Err(RpcError::new(Fault::Failed.code(), "pages"));
     }
+    let side = caps.limit("pageSide", 1_000_000) as f64;
     let mut pages = vec![];
-    for page in &doc.pages {
-        let width = page.frame.width().to_pt();
-        let height = page.frame.height().to_pt();
-        let side = caps.limit("pageSide", 1_000_000) as f64;
-        if ![width, height].iter().all(|&v| v > 0.0 && v <= side)
-            || !engine::check_images(&page.frame, 0.0)
-        {
-            return Err(excessive());
+    for page in doc.pages() {
+        let [width, height] = page_size(page);
+        if !(width <= side && height <= side) {
+            return Err(RpcError::new(Fault::Failed.code(), "size"));
         }
-        pages.push(json!({"width":width,"height":height}));
+        pages.push(json!({"width":width,"height":height,"stamp":doc.stamp(page)}));
     }
-    let result = json!({"pages":pages,"version":0,"readOnly":true,"canUndo":false,
-        "canRedo":false,"features":spec["features"]});
-    Ok((View { doc, spec, caps }, result))
+    let warnings: Vec<_> = std::mem::take(&mut doc.warnings)
+        .into_iter()
+        .filter(|warning| warning.location.is_some())
+        .map(|warning| problem(host, warning, "warning"))
+        .collect();
+    let mut body = json!({"result":{"pages":pages,"version":0,"readOnly":true,"canUndo":false,
+        "canRedo":false,"features":spec["features"]},"warnings":warnings});
+    if doc.missing_cjk {
+        body["fontWarning"] = json!(tr("glyphs"));
+    }
+    Ok((View { doc, spec, caps }, body))
 }
 
 fn position(pos: PagedPosition) -> Value {
@@ -103,9 +172,9 @@ impl View {
         self.caps.limit(field, ceiling as u64) as usize
     }
 
-    fn page(&self, p: &Value) -> Result<&engine::Sheet, RpcError> {
+    fn page(&self, p: &Value) -> Result<&Page, RpcError> {
         self.doc
-            .pages
+            .pages()
             .get(number(&p["index"])? as usize)
             .ok_or_else(invalid)
     }
@@ -121,67 +190,67 @@ impl View {
                 return Err(stale());
             }
             let at = cursor(s)?;
-            return Ok(
-                (self.doc.forward)(at).map_or(Value::Null, |pos| json!({"position":position(pos)}))
-            );
+            if p["purpose"] == "jump" {
+                let place = self.doc.reveal(at);
+                return Ok(place.map_or(Value::Null, |place| json!({"position":self.point(place)})));
+            }
+            let Some((place, anchors)) = self.doc.place(at.0 - 1, ANCHORS) else {
+                return Ok(Value::Null);
+            };
+            let anchors: Vec<_> = anchors
+                .iter()
+                .map(|a| json!({"line":a.line+1,"column":1,"position":self.point(a.place)}))
+                .collect();
+            return Ok(json!({"position":self.point(place),"anchors":anchors}));
         }
         let q = &p["position"];
-        let frame = &self.page(q)?.frame;
+        let page = self.page(q)?;
+        let index = number(&q["index"])? as usize;
         let x = q["x"].as_f64().ok_or_else(invalid)?;
         let y = q["y"].as_f64().ok_or_else(invalid)?;
-        if !(0.0..=frame.width().to_pt()).contains(&x)
-            || !(0.0..=frame.height().to_pt()).contains(&y)
-        {
+        let [width, height] = page_size(page);
+        if !(0.0..=width).contains(&x) || !(0.0..=height).contains(&y) {
             return Err(invalid());
         }
+        let source = |file: Value, root: bool, line: usize, column: usize| {
+            json!({"source":{"path":file["path"],"remote":file["remote"],
+                "document":root.then_some(&self.spec["document"]),
+                "revision":root.then_some(&self.spec["revision"]),
+                "line":line,"column":column}})
+        };
+        if p["purpose"] == "scroll" {
+            let file = json!({"path":self.spec["path"],"remote":self.spec["remote"]});
+            let line = self.doc.line(index, y);
+            return Ok(line.map_or(Value::Null, |line| source(file, true, line + 1, 1)));
+        }
         let pos = PagedPosition {
-            page: (number(&q["index"])? as usize + 1)
-                .try_into()
-                .map_err(|_| invalid())?,
+            page: (index + 1).try_into().map_err(|_| invalid())?,
             point: Point::new(Abs::pt(x), Abs::pt(y)),
         };
-        let Some(loc) = (self.doc.inverse)(pos) else {
+        let Some(loc) = self.doc.click(pos) else {
             return Ok(Value::Null);
         };
         let file = location(&self.spec["remote"]["host"], loc.path.as_deref());
-        Ok(
-            json!({"source":{"path":file["path"],"remote":file["remote"],
-            "document":loc.root.then_some(&self.spec["document"]),
-            "revision":loc.root.then_some(&self.spec["revision"]),
-            "line":loc.at.0,"column":loc.at.1}}),
-        )
+        Ok(source(file, loc.root, loc.at.0, loc.at.1))
+    }
+
+    fn point(&self, place: Place) -> Value {
+        let [width, height] = page_size(&self.doc.pages()[place.page]);
+        json!({"index":place.page,"x":place.x.clamp(0.0, width),"y":place.y.clamp(0.0, height)})
     }
 
     fn tile(&self, p: &Value, pixels: &mut Vec<u8>) -> Reply {
         let page = self.page(p)?;
-        let format = p["format"].as_str().ok_or_else(invalid)?;
-        if !self.caps.has_format(format) {
-            return Err(invalid());
-        }
-        if format == "svg" {
-            let svg = (page.vector)();
-            if svg.len() > 1 << 20
-                || svg.contains("<image")
-                || svg.contains("data:")
-                || svg.split("href=").skip(1).any(|a| !a.starts_with("\"#"))
-                || svg.split("url(").skip(1).any(|a| !a.starts_with('#'))
-            {
-                return Err(RpcError::new(Fault::Limit.code(), "raster"));
-            }
-            return Ok(json!({"svg":svg}));
-        }
         let tile = TileRequest::parse(p, &self.caps)?;
-        let scale = tile.scale;
-        if (page.frame.width().to_pt() * scale).round() != tile.size[0] as f64
-            || (page.frame.height().to_pt() * scale).round() != tile.size[1] as f64
-        {
+        let size = page_size(page).map(|side| (side * tile.scale).round());
+        if size != tile.size.map(f64::from) {
             return Err(invalid());
         }
-        if !engine::check_images(&page.frame, scale) {
-            return Err(excessive());
-        }
-        let bytes = (page.raster)(scale, Some(tile.rect)).ok_or_else(failed)?;
-        if format == "rgbaFile" {
+        let bytes = self
+            .doc
+            .tile(tile.index as usize, tile.scale, tile.size, tile.rect)
+            .ok_or_else(excessive)?;
+        if tile.target.is_some() {
             *pixels = bytes;
             return Ok(Value::Null);
         }
@@ -266,44 +335,57 @@ impl View {
     }
 }
 
+// Unused results of earlier compiles and drawings are dropped above this size. A document that
+// needs more keeps IDLE_LIMIT for such results.
+const CACHE_LIMIT: usize = 700 << 20;
+const IDLE_LIMIT: usize = 200 << 20;
+
+fn trim(limit: usize) {
+    if crate::memory::used() > limit {
+        FILES.lock().unwrap().clear();
+        typst::comemo::evict(0);
+    }
+}
+
 pub fn worker() {
     crate::memory::restrict_worker();
     let mut views = HashMap::<u64, View>::new();
+    let mut pages = Value::Null;
+    // Memory in use right after the last document was replaced.
+    let mut live = 0;
     loop {
         let Some(mut m) = wire::read(std::io::stdin().lock()) else {
             return;
         };
         if let Some(keep) = m["retain"].as_array() {
             views.retain(|id, _| keep.iter().any(|v| v == id));
-            typst::comemo::evict(0);
+            if views.is_empty() {
+                trim(IDLE_LIMIT);
+                pages = Value::Null;
+            }
+            live = live.min(crate::memory::used());
             continue;
         }
         let Some(snapshot) = m["params"]["snapshot"].as_u64() else {
             return;
         };
         let mut pixels = vec![];
-        let mut missing_cjk = false;
-        let response = if m["method"] == LAYOUT {
+        let layout = m["method"] == LAYOUT;
+        let response = if layout {
             MESSAGES.select(m["spec"]["locale"].as_str().unwrap_or_default());
-            open(m["spec"].take()).map(|(v, layout)| {
-                missing_cjk = v.doc.missing_cjk;
-                views.insert(snapshot, v);
-                layout
+            open(m["spec"].take(), !views.is_empty()).map(|(view, body)| {
+                views.insert(snapshot, view);
+                body
             })
         } else {
             views
                 .get(&snapshot)
                 .ok_or_else(stale)
                 .and_then(|v| v.request(&m, &mut pixels))
+                .map(|result| json!({"result":result}))
         };
-        typst::comemo::evict(0);
-        let mut body = match response {
-            Ok(result) => json!({"result":result}),
-            Err(e) => json!({"error":e.to_value(&MESSAGES)}),
-        };
-        if missing_cjk {
-            body["fontWarning"] = json!(font_warning());
-        }
+        let compiled = layout && response.is_ok();
+        let mut body = response.unwrap_or_else(|e| json!({"error":e.to_value(&MESSAGES)}));
         use std::io::Write;
         if !pixels.is_empty() {
             body["pixels"] = json!(pixels.len());
@@ -314,6 +396,15 @@ pub fn worker() {
             || out.flush().is_err()
         {
             return;
+        }
+        // A compile that fails or gives the same pages uses few results. Keep those of the one
+        // before it. The replaced document stays in memory until the next `retain`.
+        if compiled && body["result"]["pages"] != pages {
+            pages = body["result"]["pages"].take();
+            typst::comemo::evict(1);
+            live = usize::MAX;
+        } else {
+            trim(CACHE_LIMIT.max(live.saturating_add(IDLE_LIMIT)));
         }
     }
 }

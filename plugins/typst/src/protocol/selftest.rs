@@ -1,5 +1,5 @@
 use super::*;
-use crate::{engine, layer::Layer, memory, world};
+use crate::{engine, layer::Layer, memory, raster::Strip, world};
 use std::io::BufReader;
 use std::process::{Child, Command, Stdio};
 
@@ -51,14 +51,14 @@ pub fn measure() -> Test<()> {
     let bytes = world::local(&path).map_err(|_| tr("source"))?;
     let text = String::from_utf8(bytes).map_err(|_| tr("encoding"))?;
     let start = Instant::now();
-    let project = world::Project::new(Some(&path), text.clone(), |file| {
+    let project = world::Project::new(Some(&path), None, text.clone(), |file| {
         let real = file
             .canonicalize()
             .map_err(|e| typst::diag::FileError::from_io(e, file))?;
         if real != file {
             return Err(typst::diag::FileError::AccessDenied);
         }
-        world::local(&real)
+        world::local(&real).map(typst::foundations::Bytes::new)
     })?;
     let doc = engine::compile(project).map_err(|e| {
         e.first()
@@ -66,21 +66,21 @@ pub fn measure() -> Test<()> {
     })?;
     let compile = start.elapsed();
     if doc.missing_cjk {
-        eprintln!("{}", font_warning());
+        eprintln!("{}", tr("glyphs"));
     }
-    let page = doc.pages.first().ok_or(tr("invalid"))?;
+    let page = doc.pages().first().ok_or(tr("invalid"))?;
     let size = page.frame.size();
     let scale = 2.0_f64.min(2048.0 / size.x.to_pt().max(size.y.to_pt()));
     let w = (size.x.to_pt() * scale).round() as u32;
     let h = (size.y.to_pt() * scale).round() as u32;
-    check(w > 0 && h > 0 && engine::check_images(&page.frame, scale))?;
+    check(w > 0 && h > 0)?;
     let mut count = 0;
     let start = Instant::now();
     let mut tiles = vec![];
     for y in (0..h).step_by(512) {
         for x in (0..w).step_by(512) {
             let rect = [x, y, (w - x).min(512), (h - y).min(512)];
-            tiles.push((rect, (page.raster)(scale, Some(rect)).ok_or(tr("failed"))?));
+            tiles.push((rect, doc.tile(0, scale, [w, h], rect).ok_or(tr("failed"))?));
             count += 1;
         }
     }
@@ -88,7 +88,9 @@ pub fn measure() -> Test<()> {
     let start = Instant::now();
     let layer = Layer::extract(&doc, 0).ok_or(tr("limit"))?;
     let extract = start.elapsed();
-    let reference = (page.raster)(scale, None).ok_or(tr("failed"))?;
+    let whole = [0, 0, w, h];
+    let reference = Strip::draw(page, 0, scale, whole).ok_or(tr("failed"))?;
+    let reference = reference.cut(page, whole);
     check(reference.len() == (w * h * 4) as usize)?;
     let mut diff = 0;
     let mut seam = 0;
@@ -128,7 +130,7 @@ pub fn measure() -> Test<()> {
     println!("{}", tr("summary"));
     println!(
         "{} | {:.2} | {:.3} ({}) | {:.3} | {} | {:.1} | {}",
-        doc.pages.len(),
+        doc.pages().len(),
         compile.as_secs_f64() * 1000.0,
         tile.as_secs_f64() * 1000.0,
         count,
@@ -167,7 +169,10 @@ fn round_trip(
         }
         loop {
             let reply = wire::read(&mut output).ok_or(tr("failed"))?;
-            if reply["method"] == "winc/notify" {
+            if matches!(
+                reply["method"].as_str(),
+                Some("winc/notify" | "winc/setDiagnostics")
+            ) {
                 continue;
             }
             if reply["method"] == "winc/readFile" {

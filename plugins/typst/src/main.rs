@@ -1,8 +1,10 @@
 mod engine;
 mod fonts;
 mod layer;
+mod map;
 mod memory;
 mod protocol;
+mod raster;
 mod world;
 
 fn main() {

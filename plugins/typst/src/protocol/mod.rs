@@ -1,11 +1,4 @@
-//! The live preview is read-only. Winc saves the source document.
-//! winc/releaseView takes {"view": id, "snapshot": id} or {"view": id} for the entire view.
-//! Editable views use {"kind":"arrow","from":[x,y],"to":[x,y],"color":...,"width":...,"opacity":...}.
-//! A plain line keeps kind "line". This preview rejects winc/viewEdit.
-//! A staged winc/save carries saveToken and output {token, path, remote, maxBytes}.
-//! An editable provider writes output.path, echoes saveToken on winc/writeFile and
-//! returns {version, token: output.token, bytes}. winc/saveFinished confirms the version.
-//! This preview never stages output or acknowledges a saved version.
+//! Answers the document view requests of a read-only preview.
 
 pub mod selftest;
 mod server;
@@ -26,7 +19,7 @@ const LAYOUT: &str = "winc/viewLayout";
 const TILE: &str = "winc/viewTile";
 const LAYER: &str = "winc/viewLayer";
 const MAP: &str = "winc/viewMap";
-const FORMATS: [&str; 3] = ["svg", "rgbaFile", "rgbaBase64"];
+const FORMATS: [&str; 2] = ["rgbaFile", "rgbaBase64"];
 const FEATURES: [&str; 3] = ["text", "links", "sourceMap"];
 const PAGE: &str = "typeset";
 const NODE: &str = "output";
@@ -58,19 +51,6 @@ static MESSAGES: LazyLock<Messages> = LazyLock::new(messages);
 pub fn tr(name: &str) -> &str {
     MESSAGES.text(name)
 }
-fn font_warning() -> String {
-    if crate::fonts::CATALOGUE.has_cjk {
-        return tr("glyphs").to_owned();
-    }
-    let sep = if MESSAGES.locale() == "zh-CN" {
-        "、"
-    } else {
-        ", "
-    };
-    let families = crate::fonts::FAMILIES.join(sep);
-    MESSAGES.format("fonts", &[("fonts", &families)])
-}
-
 fn invalid() -> RpcError {
     Fault::Invalid.into()
 }
@@ -127,10 +107,22 @@ impl Config {
 
 fn location(host: &Value, path: Option<&Path>) -> Value {
     match (host.as_str(), path) {
-        (Some(host), Some(path)) => json!({"path":null,"remote":{"host":host,"path":path}}),
+        (Some(host), Some(path)) => {
+            let path = path.to_string_lossy();
+            // Paths are put together with the separator of this system.
+            let path = if cfg!(windows) {
+                path.replace('\\', "/")
+            } else {
+                path.into_owned()
+            };
+            json!({"path":null,"remote":{"host":host,"path":path}})
+        }
         _ => json!({"path":path,"remote":null}),
     }
 }
+
+/// The longest pause in typing a layout waits for.
+const WAIT: Duration = Duration::from_millis(120);
 
 struct Buffer {
     text: String,
@@ -139,6 +131,8 @@ struct Buffer {
     revision: u64,
     last: Option<Instant>,
     first: Option<Instant>,
+    /// Time the latest layout took.
+    cost: Duration,
 }
 impl Buffer {
     fn change(&mut self, p: &mut Value) -> Result<(), RpcError> {
@@ -175,9 +169,7 @@ impl Buffer {
 
     fn due(&self) -> Instant {
         match (self.first, self.last) {
-            (Some(a), Some(b)) => {
-                (a + Duration::from_millis(500)).min(b + Duration::from_millis(120))
-            }
+            (Some(a), Some(b)) => (a + Duration::from_millis(500)).min(b + self.cost.min(WAIT)),
             _ => Instant::now(),
         }
     }
@@ -204,6 +196,7 @@ impl Documents {
             revision: 0,
             last: None,
             first: None,
+            cost: WAIT,
         });
         if open {
             if !p["text"].is_string() {
