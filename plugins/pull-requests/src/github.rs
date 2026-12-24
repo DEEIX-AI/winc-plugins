@@ -24,11 +24,15 @@ const DETAILS: &str = "id url body viewerDidAuthor baseRefOid headRefOid isCross
     reviewThreads(first:100){totalCount nodes{id path line diffSide subjectType isResolved
       isOutdated viewerCanReply viewerCanResolve viewerCanUnresolve
       comments(first:50){totalCount nodes{databaseId author{login} body createdAt}}}}
-    rollup:statusCheckRollup{contexts(first:100){totalCount nodes{
+";
+const CHECKS: &str = "statusCheckRollup{contexts(first:100,after:$after){
+    pageInfo{hasNextPage endCursor} nodes{
       ... on CheckRun{name status conclusion detailsUrl startedAt completedAt
         isRequired(pullRequestNumber:$number)
         checkSuite{workflowRun{databaseId event workflow{name}}}}
       ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number)}}}}";
+/// Pages of checks read of a pull request.
+const MAX_PAGES: usize = 10;
 /// Files of a request, small enough for the output limit with the longest patches.
 const FILES: usize = 50;
 
@@ -133,7 +137,7 @@ fn check(v: &Value) -> Check {
 }
 
 /// The checks in `contexts` without those that a later run repeated.
-fn latest(contexts: &Value) -> Vec<Check> {
+fn latest(contexts: &[Value]) -> Vec<Check> {
     let key = |v: &Value| {
         let run = &v["checkSuite"]["workflowRun"];
         [
@@ -145,13 +149,13 @@ fn latest(contexts: &Value) -> Vec<Check> {
         .map(text)
     };
     let mut newest: HashMap<[String; 4], &Value> = HashMap::new();
-    for v in items(contexts) {
+    for v in contexts {
         let known = newest.entry(key(v)).or_insert(v);
         if text(&v["startedAt"]) > text(&known["startedAt"]) {
             *known = v;
         }
     }
-    items(contexts)
+    (contexts.iter())
         .filter(|v| newest[&key(v)] == *v)
         .map(check)
         .collect()
@@ -400,10 +404,10 @@ impl Client {
 
     pub fn pull(&self, number: u64) -> Result<Pull, String> {
         let query = format!(
-            "query($owner:String!,$name:String!,$number:Int!){{
+            "query($owner:String!,$name:String!,$number:Int!,$after:String){{
               repository(owner:$owner,name:$name){{viewerPermission viewerDefaultMergeMethod
                 mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
-                pullRequest(number:$number){{{SUMMARY} {DETAILS}}}}}}}"
+                pullRequest(number:$number){{{SUMMARY} {DETAILS} rollup:{CHECKS}}}}}}}"
         );
         let mut reply = self.graphql(&query, self.about(number))?;
         let repository = &mut reply["repository"];
@@ -444,7 +448,7 @@ impl Client {
             repository["viewerPermission"].as_str(),
             Some("WRITE" | "MAINTAIN" | "ADMIN")
         );
-        let checks = latest(&v["rollup"]["contexts"]["nodes"]);
+        let (checks, more) = self.checks(number, &v["rollup"]["contexts"])?;
         let summary = summary(&v);
         let open = matches!(summary.state, State::Open | State::Draft);
         let waiting = match open && writes && v["isCrossRepository"] == true {
@@ -493,9 +497,30 @@ impl Client {
             partial: ["comments", "reviews", "reviewThreads"]
                 .iter()
                 .any(|list| left_out(&v[list]))
-                || left_out(&v["rollup"]["contexts"])
+                || more
                 || items(&v["reviewThreads"]["nodes"]).any(|t| left_out(&t["comments"])),
         })
+    }
+
+    /// The checks whose first page is `contexts`, and whether some were left out.
+    fn checks(&self, number: u64, contexts: &Value) -> Result<(Vec<Check>, bool), String> {
+        let query = format!(
+            "query($owner:String!,$name:String!,$number:Int!,$after:String){{
+              repository(owner:$owner,name:$name){{pullRequest(number:$number){{{CHECKS}}}}}}}"
+        );
+        let mut variables = self.about(number);
+        let mut found = contexts.clone();
+        let mut all: Vec<Value> = items(&found["nodes"]).cloned().collect();
+        for _ in 1..MAX_PAGES {
+            if found["pageInfo"]["hasNextPage"] != true {
+                break;
+            }
+            variables["after"] = found["pageInfo"]["endCursor"].take();
+            let mut reply = self.graphql(&query, variables.clone())?;
+            found = reply["repository"]["pullRequest"]["statusCheckRollup"]["contexts"].take();
+            all.extend(items(&found["nodes"]).cloned());
+        }
+        Ok((latest(&all), found["pageInfo"]["hasNextPage"] == true))
     }
 
     /// The runs of `commit` that a maintainer has to allow. Without the right to see them there are
