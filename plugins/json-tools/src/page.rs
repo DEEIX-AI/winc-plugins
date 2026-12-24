@@ -920,8 +920,12 @@ impl View {
                     && (!self.columns || self.searching() || self.beside_selected(&path))
                 {
                     self.select(path);
-                    self.draw();
-                    self.scroll();
+                    if self.searching() {
+                        self.draw();
+                        self.scroll();
+                    } else {
+                        self.show();
+                    }
                 }
             }
             _ => {}
