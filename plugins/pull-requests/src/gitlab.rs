@@ -446,13 +446,28 @@ impl Client {
         let Some(id) = pipeline["id"].as_u64() else {
             return (Vec::new(), false);
         };
-        let path = format!(
-            "projects/{}/pipelines/{id}/jobs?per_page={JOBS}",
-            pipeline["project_id"]
-        );
-        let found = self.get(&path).unwrap_or_default();
-        let jobs: Vec<Check> = items(&found).map(check).collect();
-        let more = jobs.len() == JOBS;
+        let path = format!("projects/{}/pipelines/{id}/jobs", pipeline["project_id"]);
+        let mut jobs: Vec<Check> = Vec::new();
+        let mut more = false;
+        for page in 1..=MAX_PAGES {
+            let found = self
+                .get(&format!("{path}?per_page={JOBS}&page={page}"))
+                .unwrap_or_default();
+            jobs.extend(items(&found).map(check));
+            more = items(&found).count() == JOBS;
+            if !more {
+                break;
+            }
+        }
+        let whole = check(pipeline);
+        let failed = |job: &Check| job.state == Checks::Failed;
+        if jobs.is_empty() || failed(&whole) && !jobs.iter().any(failed) {
+            jobs.push(Check {
+                name: "Pipeline".to_owned(),
+                job: None,
+                ..whole
+            });
+        }
         (jobs, more)
     }
 
