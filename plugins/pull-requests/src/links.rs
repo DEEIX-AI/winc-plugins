@@ -75,11 +75,14 @@ fn skip(rest: &str) -> Option<usize> {
     }
 }
 
+/// Whether an HTML link is open at the end of `text`.
+fn linked(text: &str) -> bool {
+    text.rfind("<a ") > text.rfind("</a")
+}
+
 /// A link to the web image at the start of `rest`, and the length of the image. `before` is the
 /// text before it.
 fn image(before: &str, rest: &str) -> Option<(String, usize)> {
-    // Whether an HTML link is open.
-    let linked = || before.rfind("<a ") > before.rfind("</a");
     let name = |text: &str| match text.trim() {
         "" => "image".to_owned(),
         text => text.to_owned(),
@@ -87,7 +90,7 @@ fn image(before: &str, rest: &str) -> Option<(String, usize)> {
     if let Some(after) = rest.strip_prefix("![") {
         let (text, after) = after.split_once("](")?;
         let (target, _) = after.split_once(')')?;
-        let plain = !text.contains(['[', ']', '\n']) && !linked();
+        let plain = !text.contains(['[', ']', '\n']) && !linked(before);
         return (plain && target.starts_with("https://")).then(|| {
             let length = "![](".len() + text.len() + target.len() + 1;
             (format!("[{}]({target})", name(text)), length)
@@ -100,7 +103,7 @@ fn image(before: &str, rest: &str) -> Option<(String, usize)> {
     };
     let source = value("src").filter(|source| source.starts_with("https://"))?;
     let name = name(value("alt").unwrap_or_default());
-    let link = match linked() {
+    let link = match linked(before) {
         true => name,
         false => format!("<a href=\"{source}\">{name}</a>"),
     };
@@ -146,7 +149,7 @@ pub fn link(source: &str, merges: bool) -> String {
         let before = out.chars().next_back();
         let free =
             before.is_none_or(|c| !c.is_ascii_alphanumeric() && !matches!(c, '/' | '&' | '_'));
-        if reference && free && links < MAX_LINKS {
+        if reference && free && links < MAX_LINKS && !linked(&out) {
             let digits = rest[1..].bytes().take_while(u8::is_ascii_digit).count();
             let after = rest[1 + digits..].chars().next();
             let whole = after.is_none_or(|c| !c.is_ascii_alphanumeric() && c != '_');

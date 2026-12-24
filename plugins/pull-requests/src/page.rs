@@ -1719,7 +1719,10 @@ impl View {
     /// The Markdown in `body`, cut to `max` characters, with links for its references.
     fn linked(&self, body: &str, max: usize) -> String {
         let merges = matches!(self.client, Some(Client::GitLab(_)));
-        let body = clip(&body.replace("\r\n", "\n"), max);
+        let mut body = clip(&body.replace("\r\n", "\n"), max);
+        if merges && let Some(address) = self.address() {
+            body = body.replace("](/uploads/", &format!("]({address}/uploads/"));
+        }
         link(&body, merges).trim().to_owned()
     }
 
