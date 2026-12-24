@@ -101,7 +101,9 @@ impl Reader<'_> {
                 && !text.is_empty()
             {
                 let kind = Kind::Text(text.to_owned());
-                let at = self.at(child);
+                let range = child.range();
+                let start = range.end - self.text[range.clone()].trim_start().len();
+                let at = self.places.at(start);
                 members.push((TEXT.to_owned(), Node { kind, at }));
             }
         }
@@ -112,30 +114,32 @@ impl Reader<'_> {
     /// The namespaces that `node` itself declares.
     fn namespaces(&self, node: Element) -> Vec<(String, Node)> {
         let range = node.range();
-        let end = node.first_child().map_or(range.end, |c| c.range().start);
-        if !self.text[range.start..end].contains("xmlns") {
+        // A child that comes from an entity lies in front of the element.
+        let child = node.first_child().map(|child| child.range().start);
+        let end = child.filter(|child| *child > range.start);
+        let tag = &self.text[range.start..end.unwrap_or(range.end)];
+        if !tag.contains("xmlns") {
             return Vec::new();
         }
-        let above: Vec<_> = (node.parent_element().into_iter())
-            .flat_map(|parent| parent.namespaces())
-            .collect();
-        let declared = node.namespaces().filter(|space| !above.contains(space));
-        declared
-            .map(|space| {
-                let name = match space.name() {
-                    Some(prefix) => format!("@xmlns:{prefix}"),
-                    None => "@xmlns".to_owned(),
-                };
-                let kind = Kind::Text(space.uri().to_owned());
-                let at = self.places.at(range.start);
-                (name, Node { kind, at })
-            })
-            .collect()
+        let declared = node.namespaces().filter_map(|space| {
+            let name = match space.name() {
+                Some(prefix) => format!("xmlns:{prefix}"),
+                None => "xmlns".to_owned(),
+            };
+            let (i, _) = tag
+                .match_indices(&name)
+                .find(|(i, _)| tag[i + name.len()..].trim_start().starts_with('='))?;
+            let kind = Kind::Text(space.uri().to_owned());
+            let at = self.places.at(range.start + i);
+            Some((format!("@{name}"), Node { kind, at }))
+        });
+        declared.collect()
     }
 
     /// The value of the element `node` of a property list.
     fn property(&self, node: Element, depth: usize) -> Read<Node> {
         self.deep(node, depth)?;
+        let at = self.at(node);
         let text = content(node);
         let kind = match node.tag_name().name() {
             "true" => Kind::Bool(true),
@@ -165,7 +169,6 @@ impl Reader<'_> {
             }
             _ => Kind::Text(text),
         };
-        let at = self.at(node);
         Ok(Node { kind, at })
     }
 }

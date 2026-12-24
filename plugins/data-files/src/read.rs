@@ -4,6 +4,7 @@ use crate::ini;
 use crate::value::{Kind, Node};
 use crate::xml::xml;
 use saphyr_parser::{Event, Parser, ScalarStyle};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use toml::de::{DeTable, DeValue};
 
@@ -121,6 +122,9 @@ pub fn json(text: &str, lines: bool) -> Read<Node> {
             kind: Kind::List(items),
             at: (1, 1),
         });
+    }
+    if json.peek().is_none() {
+        return json.fail("empty");
     }
     let node = json.value(0)?;
     json.space()?;
@@ -517,7 +521,7 @@ fn yaml(text: &str) -> Read<Node> {
                         members.push((key, Node { kind, at }));
                     }
                     None => {
-                        parent.key = Some((crate::write::plain(&node), at));
+                        parent.key = Some((crate::write::plain(&node), node.at));
                         parent.merge = merge_key;
                     }
                 },
@@ -621,6 +625,8 @@ fn toml_value(value: &DeValue, places: &Places) -> Kind {
 pub struct Places<'a> {
     text: &'a str,
     lines: Vec<usize>,
+    /// The last byte offset that was asked for, and its column.
+    last: Cell<(usize, usize)>,
 }
 
 impl<'a> Places<'a> {
@@ -629,12 +635,26 @@ impl<'a> Places<'a> {
         Self {
             text,
             lines: std::iter::once(0).chain(breaks).collect(),
+            last: Cell::new((0, 1)),
         }
     }
 
     pub fn at(&self, byte: usize) -> (u32, u32) {
         let line = self.lines.partition_point(|start| *start <= byte).max(1);
-        let row = self.text.get(self.lines[line - 1]..byte);
-        (line as u32, row.map_or(0, |t| t.chars().count()) as u32 + 1)
+        let start = self.lines[line - 1];
+        let next = self.lines.get(line).copied().unwrap_or(usize::MAX);
+        let (last, column) = match self.last.get() {
+            (last, column) if (start..next).contains(&last) => (last, column),
+            _ => (start, 1),
+        };
+        let count = |from, to| self.text.get(from..to).map(|t| t.chars().count());
+        let column = match byte < last {
+            true => count(byte, last).map(|n| column - n),
+            false => count(last, byte).map(|n| column + n),
+        };
+        if let Some(column) = column {
+            self.last.set((byte, column));
+        }
+        (line as u32, column.unwrap_or(1) as u32)
     }
 }
