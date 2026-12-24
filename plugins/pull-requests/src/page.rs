@@ -247,6 +247,8 @@ struct View {
     /// The text of the address field, shown without a repository.
     address: String,
     search: String,
+    /// The search that found the entries of the list.
+    query: String,
     /// Whether the list shows issues.
     issues: bool,
     /// The index of the shown filter.
@@ -441,6 +443,7 @@ impl View {
             path: None,
             address: String::new(),
             search: String::new(),
+            query: String::new(),
             issues: false,
             filter: 0,
             list: List::default(),
@@ -559,7 +562,10 @@ impl View {
         let Some(client) = &self.client else {
             return self.connect();
         };
-        let (filter, search) = (self.filters()[self.filter], self.search.trim());
+        if after.is_none() {
+            self.query = self.search.trim().to_owned();
+        }
+        let (filter, search) = (self.filters()[self.filter], &*self.query);
         let mut found = match self.issues {
             true => client.issues(filter, search, after)?,
             false => client.list(filter, search, after)?,
@@ -772,13 +778,14 @@ impl View {
             }
             ("winc/submit", "search") => {
                 if let Some(goal) = Goal::parse(self.search.trim()) {
-                    self.search.clear();
-                    self.list = List::default();
                     let gitlab = matches!(self.client, Some(Client::GitLab(_)));
-                    return self.follow(match goal {
+                    self.follow(match goal {
                         Goal::Issue(number) if gitlab && !self.issues => Goal::Merge(number),
                         goal => goal,
-                    });
+                    })?;
+                    self.search.clear();
+                    self.list = List::default();
+                    return Ok(());
                 }
                 self.list = List::default();
                 self.busy();
@@ -1101,6 +1108,9 @@ impl View {
         }
         open.comment.clear();
         self.sent[0] += 1;
+        if verdict.is_some() {
+            self.list = List::default();
+        }
         let key = match verdict {
             Some(Verdict::Approved) => "done.approved",
             Some(Verdict::Changes) => "done.changed",
