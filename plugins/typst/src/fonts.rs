@@ -2,21 +2,10 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use typst::foundations::{Bytes, Regex};
-use typst::text::{Font, FontBook, FontFamily, FontList, TextElem};
+use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
 use typst::{Library, LibraryExt};
 use typst_kit::fonts::{self, FontPath};
-
-#[cfg(target_os = "macos")]
-const FAMILIES: [&str; 3] = ["PingFang SC", "Hiragino Sans GB", "Songti SC"];
-#[cfg(windows)]
-const FAMILIES: [&str; 3] = ["Microsoft YaHei", "SimSun", "DengXian"];
-#[cfg(not(any(target_os = "macos", windows)))]
-const FAMILIES: [&str; 3] = [
-    "Noto Sans CJK SC",
-    "Source Han Sans SC",
-    "WenQuanYi Micro Hei",
-];
 
 pub static CJK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[\p{Han}\p{Hiragana}\p{Katakana}\p{Hangul}]").unwrap());
@@ -44,18 +33,9 @@ pub static CATALOGUE: LazyLock<Catalogue> = LazyLock::new(|| {
         book.push(info);
         faces.push(Face::System(path));
     }
-    let mut families = vec![FontFamily::new("Libertinus Serif")];
-    families.extend(
-        FAMILIES
-            .iter()
-            .map(|name| FontFamily::new(name))
-            .filter(|family| book.contains_family(family.as_str())),
-    );
-    let mut library = Library::default();
-    library.styles.set(TextElem::font, FontList(families));
     Catalogue {
         book: LazyHash::new(book),
-        library: LazyHash::new(library),
+        library: LazyHash::new(Library::default()),
         faces,
     }
 });
