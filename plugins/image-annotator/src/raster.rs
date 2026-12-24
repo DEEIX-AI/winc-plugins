@@ -499,18 +499,13 @@ fn resample(
 /// The pixels of `region` `(x, y, width, height)` of the image drawn at `size`.
 pub fn tile(
     image: &Image,
-    size: (u64, u64),
-    region: (u32, u32, u32, u32),
+    size: [u32; 2],
+    region: [u32; 4],
     cancel: &Cancel,
 ) -> Result<Vec<u8>, RpcError> {
-    let (x, y, width, height) = (
-        region.0 as usize,
-        region.1 as usize,
-        region.2 as usize,
-        region.3 as usize,
-    );
+    let [x, y, width, height] = region.map(|v| v as usize);
     let stride = image.width as usize * 4;
-    if size == (u64::from(image.width), u64::from(image.height)) {
+    if size == [image.width, image.height] {
         let mut out = Vec::with_capacity(width * height * 4);
         for row in y..y + height {
             out.extend_from_slice(
@@ -519,8 +514,8 @@ pub fn tile(
         }
         return Ok(out);
     }
-    let sx = f64::from(image.width) / size.0 as f64;
-    let sy = f64::from(image.height) / size.1 as f64;
+    let sx = f64::from(image.width) / f64::from(size[0]);
+    let sy = f64::from(image.height) / f64::from(size[1]);
     // The full filter support is cropped before colour is premultiplied.
     let left = (x as f64 * sx - 2.0 * sx.max(1.0)).floor().max(0.0);
     let top = (y as f64 * sy - 2.0 * sy.max(1.0)).floor().max(0.0);
@@ -690,9 +685,9 @@ mod tests {
             density: None,
         };
         let cancel = Cancel::default();
-        let same = tile(&image, (7, 6), (1, 1, 2, 2), &cancel).unwrap();
+        let same = tile(&image, [7, 6], [1, 1, 2, 2], &cancel).unwrap();
         assert_eq!(same[..4], image.rgba[(7 + 1) * 4..(7 + 1) * 4 + 4]);
-        let small = tile(&image, (4, 3), (1, 0, 3, 3), &cancel).unwrap();
+        let small = tile(&image, [4, 3], [1, 0, 3, 3], &cancel).unwrap();
         assert_eq!(
             small,
             [
@@ -721,7 +716,7 @@ mod tests {
             icc: None,
             density: None,
         };
-        let squeezed = tile(&tall, (7, 5), (0, 0, 7, 5), &cancel).unwrap();
+        let squeezed = tile(&tall, [7, 5], [0, 0, 7, 5], &cancel).unwrap();
         assert_eq!(
             squeezed[..16],
             [
@@ -732,7 +727,7 @@ mod tests {
             squeezed[squeezed.len() - 8..],
             [193, 193, 193, 121, 59, 59, 59, 183]
         );
-        let large = tile(&image, (14, 12), (3, 2, 5, 4), &cancel).unwrap();
+        let large = tile(&image, [14, 12], [3, 2, 5, 4], &cancel).unwrap();
         assert_eq!(
             large[..16],
             [

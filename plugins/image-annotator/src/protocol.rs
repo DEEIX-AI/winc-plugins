@@ -16,13 +16,14 @@ use crate::lettering;
 use crate::raster::{self, Image};
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use winc_plugin::{
-    Call, Cancel, Fault, Handler, Host, Lease, Plan, ReleaseView, Reply, RpcError, has, wire,
+    Call, Cancel, Content, Fault, FileMount, Handler, Host, Location, MAX_SAFE_INTEGER,
+    ReleaseView, Reply, Revert, RpcError, SaveFinished, SaveRequest, TileRequest, Tiles, ViewCaps,
+    number,
 };
 
-const MAX: u64 = 9_007_199_254_740_991;
 pub const PAGE: &str = "annotate";
 pub const NODE: &str = "image";
 pub const FORMATS: [&str; 2] = ["rgbaFile", "rgbaBase64"];
@@ -69,13 +70,16 @@ fn tools(width: f64) -> Value {
     ])
 }
 
+/// The document view of an image of `width` pixels.
+fn view_nodes(caps: &ViewCaps, width: f64) -> Value {
+    json!([{"type":"documentView","id":NODE,"version":1,"formats":caps.formats,
+        "features":["annotations"],"tools":tools(width)}])
+}
+
 /// Sizes the plugin enforces, lowered by the limits Winc advertises.
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     pub page_side: u64,
-    pub pixel_side: u64,
-    pub tile_side: u64,
-    pub inline_tile_side: u64,
     pub layer_bytes: u64,
     pub page_objects: u64,
     pub stroke_points: u64,
@@ -85,9 +89,6 @@ pub struct Limits {
 
 pub const LIMITS: Limits = Limits {
     page_side: 1_000_000,
-    pixel_side: 131_072,
-    tile_side: 512,
-    inline_tile_side: 256,
     layer_bytes: 524_288,
     page_objects: 2048,
     stroke_points: 4096,
@@ -107,19 +108,8 @@ fn conflict() -> RpcError {
     Fault::Stale.into()
 }
 
-fn target() -> RpcError {
-    Fault::Target.into()
-}
-
 fn require(condition: bool) -> Result<(), RpcError> {
     if condition { Ok(()) } else { Err(invalid()) }
-}
-
-fn integer(value: &Value, minimum: u64) -> Result<u64, RpcError> {
-    value
-        .as_u64()
-        .filter(|n| (minimum..=MAX).contains(n))
-        .ok_or_else(invalid)
 }
 
 fn real(value: &Value, low: f64, high: f64) -> Result<f64, RpcError> {
@@ -134,11 +124,11 @@ fn real(value: &Value, low: f64, high: f64) -> Result<f64, RpcError> {
 
 /// The next version number, which must stay a safe integer.
 fn bump(version: u64) -> Result<u64, RpcError> {
-    integer(&Value::from(version + 1), 0)
+    number(&Value::from(version + 1))
 }
 
 fn any_real(value: &Value) -> Result<f64, RpcError> {
-    real(value, -(MAX as f64), MAX as f64)
+    real(value, -(MAX_SAFE_INTEGER as f64), MAX_SAFE_INTEGER as f64)
 }
 
 fn array(value: &Value, count: usize) -> Result<&Vec<Value>, RpcError> {
@@ -146,63 +136,6 @@ fn array(value: &Value, count: usize) -> Result<&Vec<Value>, RpcError> {
         .as_array()
         .filter(|a| a.len() == count)
         .ok_or_else(invalid)
-}
-
-/// Where a document lives.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Loc {
-    Local(PathBuf),
-    Remote(String, String),
-}
-
-impl Loc {
-    fn path(&self) -> Option<&Path> {
-        match self {
-            Self::Local(path) => Some(path),
-            Self::Remote(..) => None,
-        }
-    }
-}
-
-fn local_path(value: &Value) -> Result<PathBuf, RpcError> {
-    let text = value
-        .as_str()
-        .filter(|t| !t.contains('\0'))
-        .ok_or_else(target)?;
-    let path = PathBuf::from(text);
-    if !path.is_absolute() || path.components().any(|c| c == Component::ParentDir) {
-        return Err(target());
-    }
-    Ok(path)
-}
-
-fn location(value: &Value) -> Result<Loc, RpcError> {
-    let remote = value.get("remote").ok_or_else(invalid)?;
-    if remote.is_null() {
-        return Ok(Loc::Local(local_path(
-            value.get("path").unwrap_or(&Value::Null),
-        )?));
-    }
-    let host = remote["host"].as_str().ok_or_else(invalid)?;
-    let path = remote["path"].as_str().ok_or_else(invalid)?;
-    require(
-        value["path"].is_null()
-            && !host.is_empty()
-            && path.starts_with('/')
-            && !path.split('/').any(|s| s == "..")
-            && !host.contains('\0')
-            && !path.contains('\0'),
-    )?;
-    Ok(Loc::Remote(host.to_owned(), path.to_owned()))
-}
-
-fn lease(handle: &Value) -> Result<Lease, RpcError> {
-    let token = integer(&handle["token"], 0)?;
-    require(handle.get("remote").is_some_and(Value::is_null))?;
-    Ok(Lease {
-        token,
-        path: local_path(handle.get("path").unwrap_or(&Value::Null))?,
-    })
 }
 
 /// A JSON number that is an integer when the value is integral.
@@ -337,8 +270,8 @@ struct Pending {
     token: u64,
     version: u64,
     position: u64,
-    destination: Loc,
-    origin: Loc,
+    destination: Location,
+    origin: Location,
 }
 
 struct Mount {
@@ -370,9 +303,9 @@ fn merge(target: &mut Value, extra: Value) {
 
 #[derive(Default)]
 struct State {
-    formats: Vec<&'static str>,
-    limits: Option<Limits>,
-    tabs: std::collections::HashMap<u64, Loc>,
+    caps: Option<ViewCaps>,
+    tiles: Tiles,
+    tabs: std::collections::HashMap<u64, Location>,
     views: std::collections::HashMap<u64, Mount>,
 }
 
@@ -395,66 +328,29 @@ fn warn(host: &Host, m: &mut Mount) {
 
 impl State {
     fn limits(&self) -> Limits {
-        self.limits.unwrap_or(LIMITS)
-    }
-
-    fn initialise(&mut self, params: &Value) -> Result<(), RpcError> {
-        let caps = &params["capabilities"];
-        let view = caps
-            .get("documentView")
-            .cloned()
-            .unwrap_or_else(|| json!({}));
-        let listed = |name: &str, default: Value| caps.get(name).cloned().unwrap_or(default);
-        if integer(&params["protocol"], 0)? != 1
-            || integer(view.get("version").unwrap_or(&json!(0)), 0)? != 1
-            || !has(view.get("features").unwrap_or(&json!([])), "annotations")
-            || !has(&listed("nodes", json!(["documentView"])), "documentView")
-            || !REQUESTS
-                .iter()
-                .all(|r| has(&listed("hostRequests", json!([])), r))
-            || !has(&listed("events", json!([])), "winc/saveFinished")
-        {
-            return Ok(());
+        let pick = |name: &str, own: u64| self.caps.as_ref().map_or(own, |c| c.limit(name, own));
+        Limits {
+            page_side: pick("pageSide", LIMITS.page_side),
+            layer_bytes: pick("layerBytes", LIMITS.layer_bytes),
+            page_objects: pick("pageObjects", LIMITS.page_objects),
+            stroke_points: pick("strokePoints", LIMITS.stroke_points),
+            text_box_characters: pick("textBoxCharacters", LIMITS.text_box_characters),
+            file_bytes: pick("fileBytes", LIMITS.file_bytes),
         }
-        let advertised = view.get("limits").cloned().unwrap_or_else(|| json!({}));
-        let pick = |name: &str, own: u64| -> Result<u64, RpcError> {
-            Ok(own.min(integer(advertised.get(name).unwrap_or(&json!(own)), 1)?))
-        };
-        let limits = Limits {
-            page_side: pick("pageSide", LIMITS.page_side)?,
-            pixel_side: pick("pixelSide", LIMITS.pixel_side)?,
-            tile_side: pick("tileSide", LIMITS.tile_side)?,
-            inline_tile_side: pick("inlineTileSide", LIMITS.inline_tile_side)?,
-            layer_bytes: pick("layerBytes", LIMITS.layer_bytes)?,
-            page_objects: pick("pageObjects", LIMITS.page_objects)?,
-            stroke_points: pick("strokePoints", LIMITS.stroke_points)?,
-            text_box_characters: pick("textBoxCharacters", LIMITS.text_box_characters)?,
-            file_bytes: pick("fileBytes", LIMITS.file_bytes)?,
-        };
-        let offered = view.get("formats").ok_or_else(invalid)?;
-        self.limits = Some(limits);
-        self.formats = FORMATS.into_iter().filter(|f| has(offered, f)).collect();
-        Ok(())
-    }
-
-    fn view_nodes(&self, width: f64) -> Value {
-        json!([{"type":"documentView","id":NODE,"version":1,"formats":self.formats,
-            "features":["annotations"],"tools":tools(width)}])
     }
 
     fn opened(&mut self, host: &Host, p: &Value) -> Result<(), RpcError> {
-        let tab = integer(&p["tab"], 0)?;
+        let tab = number(&p["tab"])?;
         require(p["page"] == PAGE && !self.tabs.contains_key(&tab))?;
-        let nodes = if self.formats.is_empty() {
-            json!([{"type":"text","tone":"error","text":host.tr("upgrade")}])
-        } else {
-            match location(p) {
+        let nodes = match &self.caps {
+            None => json!([{"type":"text","tone":"error","text":host.tr("upgrade")}]),
+            Some(caps) => match Location::parse(p) {
                 Ok(loc) => {
                     self.tabs.insert(tab, loc);
-                    self.view_nodes(SHOWN_WIDTH)
+                    view_nodes(caps, SHOWN_WIDTH)
                 }
                 Err(_) => json!([{"type":"text","tone":"error","text":host.tr("location")}]),
-            }
+            },
         };
         host.notify("winc/render", json!({"page":PAGE,"tab":tab,"nodes":nodes}));
         if self.tabs.contains_key(&tab) {
@@ -467,20 +363,18 @@ impl State {
     }
 
     fn finished(&mut self, host: &Host, p: &Value) -> Result<(), RpcError> {
-        require(p["page"] == PAGE && p["saved"].is_boolean())?;
-        let tab = integer(&p["tab"], 0)?;
-        let (token, version) = (integer(&p["token"], 0)?, integer(&p["version"], 0)?);
-        let saved = p["saved"] == true;
+        let finished = SaveFinished::parse(p)?;
+        let tab = finished.tab;
         let found = self.views.values_mut().find(|m| {
             m.tab == tab
                 && m.pending
                     .as_ref()
-                    .is_some_and(|d| d.token == token && d.version == version)
+                    .is_some_and(|d| finished.confirms(d.token, d.version))
         });
         let Some(m) = found else { return Ok(()) };
         let pending = m.pending.take().expect("a pending save was matched");
         let current = self.tabs.get(&tab).cloned().ok_or_else(invalid)?;
-        if saved && (current == pending.origin || current == pending.destination) {
+        if finished.saved && (current == pending.origin || current == pending.destination) {
             m.history.saved = pending.position;
             self.tabs.insert(tab, pending.destination);
         }
@@ -488,7 +382,7 @@ impl State {
         Ok(())
     }
 
-    fn output_guard(&self, destination: Option<&Loc>) -> Vec<PathBuf> {
+    fn output_guard(&self, destination: Option<&Location>) -> Vec<PathBuf> {
         let pending = self
             .views
             .values()
@@ -498,24 +392,24 @@ impl State {
             .values()
             .chain(pending)
             .chain(destination)
-            .filter_map(Loc::path)
+            .filter_map(Location::local)
             .map(Path::to_path_buf)
             .collect()
     }
 
     fn mount(&mut self, host: &Host, p: &Value, cancel: &Cancel, old: Option<u64>) -> Reply {
         let limits = self.limits();
-        let view = integer(&p["view"], 0)?;
-        let snapshot = integer(&p["snapshot"], 0)?;
-        let tab = integer(&p["tab"], 0)?;
+        let view = number(&p["view"])?;
+        let snapshot = number(&p["snapshot"])?;
+        let tab = number(&p["tab"])?;
         if p["page"] != PAGE || !self.tabs.contains_key(&tab) {
             return Err(conflict());
         }
-        let (content, version) = match old.map(|v| &self.views[&v]) {
+        let (content, version): (Content, u64) = match old.map(|v| &self.views[&v]) {
             None => {
-                let source = &p["input"];
-                require(p["id"] == NODE && source["kind"] == "file")?;
-                if location(source)? != self.tabs[&tab]
+                let mount = FileMount::parse(p)?;
+                require(mount.id == NODE)?;
+                if mount.source != self.tabs[&tab]
                     || self.views.contains_key(&view)
                     || self.views.values().any(|m| m.tab == tab)
                 {
@@ -524,24 +418,19 @@ impl State {
                 if self.views.len() >= 8 {
                     return Err(limit());
                 }
-                (&source["content"], 0)
+                (mount.content, 0)
             }
             Some(previous) => {
                 if previous.pending.is_some() || snapshot == previous.snapshot {
                     return Err(conflict());
                 }
-                if (p.get("path").is_some() || p.get("remote").is_some())
-                    && location(p)? != self.tabs[&tab]
-                {
+                let revert = Revert::parse(p)?;
+                if revert.location.is_some_and(|l| l != self.tabs[&tab]) {
                     return Err(conflict());
                 }
-                (&p["content"], bump(previous.history.version)?)
+                (revert.content, bump(previous.history.version)?)
             }
         };
-        let count = integer(&content["bytes"], 0)?;
-        if count > limits.file_bytes {
-            return Err(limit());
-        }
         let used: u64 = self
             .views
             .iter()
@@ -549,7 +438,7 @@ impl State {
             .map(|(_, m)| m.image.pixels())
             .sum();
         let available = (32 * MIB).saturating_sub(used);
-        let data = lease(content)?.read(count, cancel)?;
+        let data = content.read(limits.file_bytes, cancel)?;
         let image = raster::decode(&data, available, cancel)?;
         drop(data);
         if u64::from(image.width.max(image.height)) > limits.page_side {
@@ -567,10 +456,12 @@ impl State {
         };
         let layout = mount.layout();
         self.views.insert(view, mount);
-        host.notify(
-            "winc/render",
-            json!({"page":PAGE,"tab":tab,"nodes":self.view_nodes(size.0.into())}),
-        );
+        if let Some(caps) = &self.caps {
+            host.notify(
+                "winc/render",
+                json!({"page":PAGE,"tab":tab,"nodes":view_nodes(caps, size.0.into())}),
+            );
+        }
         if old.is_some() {
             dirty(host, &self.views[&view]);
         }
@@ -578,55 +469,20 @@ impl State {
     }
 
     fn tile(&self, m: &Mount, p: &Value, cancel: &Cancel) -> Reply {
-        let limits = self.limits();
-        require(integer(&p["index"], 0)? == 0)?;
-        let size = array(&p["size"], 2)?;
-        let size = (integer(&size[0], 1)?, integer(&size[1], 1)?);
-        let rect = array(&p["rect"], 4)?;
-        let (x, y, w, h) = (
-            integer(&rect[0], 0)?,
-            integer(&rect[1], 0)?,
-            integer(&rect[2], 0)?,
-            integer(&rect[3], 0)?,
-        );
-        require(w != 0 && h != 0 && x + w <= size.0 && y + h <= size.1)?;
-        require(real(&p["scale"], -(MAX as f64), MAX as f64)? > 0.0)?;
-        require(real(&p["devicePixelRatio"], -(MAX as f64), MAX as f64)? > 0.0)?;
-        let format = p["format"]
-            .as_str()
-            .filter(|f| self.formats.contains(f))
-            .ok_or_else(invalid)?;
-        let side = if format == "rgbaFile" {
-            limits.tile_side
-        } else {
-            limits.inline_tile_side
-        };
-        if size.0.max(size.1) > limits.pixel_side || w.max(h) > side {
-            return Err(limit());
-        }
-        let data = raster::tile(
-            &m.image,
-            size,
-            (x as u32, y as u32, w as u32, h as u32),
-            cancel,
-        )?;
-        cancel.check()?;
-        if format == "rgbaBase64" {
-            return Ok(json!({"data": wire::encode(&data)}));
-        }
-        let output = lease(&p["target"])?;
+        let caps = self.caps.as_ref().ok_or_else(invalid)?;
+        let request = TileRequest::parse(p, caps)?;
+        require(request.index == 0)?;
+        let data = raster::tile(&m.image, request.size, request.rect, cancel)?;
         let guard = self.output_guard(None);
         let protected: Vec<&Path> = guard.iter().map(PathBuf::as_path).collect();
-        let bytes = output.write_all(&data, &protected, true, cancel)?;
-        cancel.check()?;
-        Ok(json!({"token": output.token, "bytes": bytes}))
+        self.tiles.deliver(&request, &data, &protected, cancel)
     }
 
     fn layer(&self, m: &Mount, p: &Value) -> Reply {
         let limits = self.limits();
-        require(integer(&p["index"], 0)? == 0 && p["kind"] == "objects")?;
+        require(number(&p["index"])? == 0 && p["kind"] == "objects")?;
         let marks = &m.history.current().marks;
-        let mut offset = integer(&p["start"], 0)? as usize;
+        let mut offset = number(&p["start"])? as usize;
         require(offset <= marks.len())?;
         let mut objects = Vec::new();
         let mut remaining = limits.layer_bytes as i64 - 96;
@@ -653,7 +509,7 @@ impl State {
     fn edit(&mut self, host: &Host, view: u64, p: &Value, cancel: &Cancel) -> Reply {
         let limits = self.limits();
         let m = self.views.get_mut(&view).ok_or_else(conflict)?;
-        let sequence = integer(&p["sequence"], 0)?;
+        let sequence = number(&p["sequence"])?;
         bump(m.history.version)?;
         let op = &p["operation"];
         let kind = op["kind"].as_str().ok_or_else(invalid)?;
@@ -662,7 +518,7 @@ impl State {
             "undo" => m.history.undo()?,
             "redo" => m.history.redo()?,
             _ => {
-                require(integer(&op["index"], 0)? == 0)?;
+                require(number(&op["index"])? == 0)?;
                 if kind == "add" || kind == "replace" {
                     let mark = parse_mark(&op["object"], &limits, cancel)?;
                     cancel.check()?;
@@ -717,15 +573,12 @@ impl State {
         if self.views[&view].pending.is_some() {
             return Err(conflict());
         }
-        let destination = location(p)?;
-        require(p["saveToken"].as_str().is_some_and(|t| !t.is_empty()))?;
-        let handle = &p["output"];
-        let cap = integer(&handle["maxBytes"], 1)?.min(limits.file_bytes);
-        let guard = self.output_guard(Some(&destination));
+        let request = SaveRequest::parse(p, limits.file_bytes)?;
+        let guard = self.output_guard(Some(&request.destination));
         let protected: Vec<&Path> = guard.iter().map(PathBuf::as_path).collect();
         let m = self.views.get_mut(&view).expect("the view was looked up");
-        let output = lease(handle)?;
-        let mut stream = output.open_output(&protected, cap, cancel, false)?;
+        let output = &request.output;
+        let mut stream = output.open_output(&protected, request.max_bytes, cancel, false)?;
         draw::flatten(&m.image, &m.history.current().marks, &mut stream, cancel)?;
         let bytes = stream.finish()?;
         cancel.check()?;
@@ -734,7 +587,7 @@ impl State {
             token: output.token,
             version: m.history.version,
             position: m.history.current().number,
-            destination,
+            destination: request.destination.clone(),
             origin,
         });
         Ok(json!({"version": m.history.version, "token": output.token, "bytes": bytes}))
@@ -746,7 +599,10 @@ impl State {
 
     fn event(&mut self, host: &Host, method: &str, p: &Value) -> Result<(), RpcError> {
         match method {
-            "winc/initialize" => self.initialise(p)?,
+            "winc/initialize" => {
+                self.caps = ViewCaps::negotiate(&host.init(), &FORMATS, &["annotations"], None)
+                    .filter(|c| c.has_feature("annotations"));
+            }
             "winc/pageOpened" => self.opened(host, p)?,
             "winc/saveFinished" => self.finished(host, p)?,
             "winc/releaseView" => {
@@ -760,12 +616,12 @@ impl State {
                 }
             }
             "winc/pageClosed" | "winc/pageMoved" if p["page"] == PAGE => {
-                let tab = integer(&p["tab"], 0)?;
+                let tab = number(&p["tab"])?;
                 if method == "winc/pageClosed" {
                     self.tabs.remove(&tab);
                     self.views.retain(|_, m| m.tab != tab);
                 } else if let Some(known) = self.tabs.get_mut(&tab) {
-                    *known = location(p)?;
+                    *known = Location::parse(p)?;
                 }
             }
             _ => {}
@@ -780,17 +636,17 @@ impl State {
         if method == "winc/viewLayout" {
             return self.mount(host, &p, &cancel, None);
         }
-        let view = integer(&p["view"], 0)?;
+        let view = number(&p["view"])?;
         let Some(m) = self.views.get(&view) else {
             return Err(conflict());
         };
-        if method != "winc/revert" && m.snapshot != integer(&p["snapshot"], 0)? {
+        if method != "winc/revert" && m.snapshot != number(&p["snapshot"])? {
             return Err(conflict());
         }
         if method == "winc/viewTile" {
             return self.tile(m, &p, &cancel);
         }
-        if integer(&p["version"], 0)? != m.history.version {
+        if number(&p["version"])? != m.history.version {
             return Err(conflict());
         }
         if method == "winc/viewLayer" {
@@ -805,7 +661,7 @@ impl State {
             );
             return Ok(result);
         }
-        if integer(&p["tab"], 0)? != m.tab || p["page"] != PAGE {
+        if number(&p["tab"])? != m.tab || p["page"] != PAGE {
             return Err(conflict());
         }
         if method == "winc/save" {
@@ -851,19 +707,6 @@ impl Handler for Plugin {
             .unwrap_or_else(PoisonError::into_inner)
             .request(host, call)
     }
-
-    fn plan(&self, method: &str) -> Plan {
-        let (group, credit) = match method {
-            "winc/viewTile" => ("tiles", 4),
-            "winc/viewLayer" => ("layers", 2),
-            _ => ("other", 16),
-        };
-        Plan {
-            group,
-            credit,
-            ..Plan::default()
-        }
-    }
 }
 
 #[cfg(test)]
@@ -898,38 +741,5 @@ mod tests {
         assert_eq!(code(parse(pen)), Fault::Limit.code());
         let unknown = json!({"kind":"star","color":"#000000","opacity":1,"width":2});
         assert_eq!(code(parse(unknown)), Fault::Invalid.code());
-    }
-
-    #[test]
-    fn locations_must_be_absolute_and_free_of_parent_steps() {
-        let root = if cfg!(windows) { r"C:\" } else { "/" };
-        assert!(matches!(
-            location(&json!({"path":format!("{root}a/b.png"),"remote":null})),
-            Ok(Loc::Local(_))
-        ));
-        assert_eq!(
-            location(&json!({"path":format!("{root}a/../b.png"),"remote":null}))
-                .err()
-                .unwrap()
-                .code(),
-            Fault::Target.code()
-        );
-        assert_eq!(
-            location(&json!({"path":"b.png","remote":null}))
-                .err()
-                .unwrap()
-                .code(),
-            Fault::Target.code()
-        );
-        let remote = json!({"path":null,"remote":{"host":"box","path":"/srv/b.png"}});
-        assert_eq!(
-            location(&remote).unwrap(),
-            Loc::Remote("box".into(), "/srv/b.png".into())
-        );
-        let escaping = json!({"path":null,"remote":{"host":"box","path":"/srv/../b.png"}});
-        assert_eq!(
-            location(&escaping).err().unwrap().code(),
-            Fault::Invalid.code()
-        );
     }
 }

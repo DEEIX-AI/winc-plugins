@@ -112,23 +112,11 @@ fn check_image(source: &Path, folder: &Path, messages: &Messages) -> Check {
     let runs = 20;
     let start = Instant::now();
     for _ in 0..runs {
-        raster::tile(
-            &image,
-            (2 * u64::from(w), 2 * u64::from(h)),
-            (0, 0, side, side),
-            &cancel,
-        )
-        .map_err(|_| ())?;
+        raster::tile(&image, [2 * w, 2 * h], [0, 0, side, side], &cancel).map_err(|_| ())?;
     }
     let ms = start.elapsed().as_secs_f64() * 1000.0 / f64::from(runs);
     let edge = w.min(h).min(256);
-    let expected = raster::tile(
-        &image,
-        (u64::from(w), u64::from(h)),
-        (0, 0, edge, edge),
-        &cancel,
-    )
-    .map_err(|_| ())?;
+    let expected = raster::tile(&image, [w, h], [0, 0, edge, edge], &cancel).map_err(|_| ())?;
     let memory = peak(messages.text("unknown"), false);
     let files = Files {
         source: &source,
@@ -263,8 +251,7 @@ fn exercise(
     let handle =
         |token: u64| json!({"token":token,"path":files.content,"remote":null,"bytes":bytes});
     let limits = json!({
-        "pageSide":LIMITS.page_side,"pixelSide":LIMITS.pixel_side,"tileSide":LIMITS.tile_side,
-        "inlineTileSide":LIMITS.inline_tile_side,"layerBytes":LIMITS.layer_bytes,
+        "pageSide":LIMITS.page_side,"layerBytes":LIMITS.layer_bytes,
         "pageObjects":LIMITS.page_objects,"strokePoints":LIMITS.stroke_points,
         "textBoxCharacters":LIMITS.text_box_characters,"fileBytes":LIMITS.file_bytes});
     let region = join(&[
