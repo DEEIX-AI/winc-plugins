@@ -22,7 +22,7 @@ const DETAILS: &str = "id url body viewerDidAuthor baseRefOid headRefOid isCross
     viewerCanUpdate viewerCanUpdateBranch
     comments(last:100){totalCount nodes{author{login} body createdAt}}
     reviews(last:100){totalCount nodes{author{login} body state submittedAt}}
-    reviewThreads(first:100){totalCount nodes{id path line diffSide subjectType isResolved
+    reviewThreads(last:100){totalCount nodes{id path line diffSide subjectType isResolved
       isOutdated viewerCanReply viewerCanResolve viewerCanUnresolve
       comments(first:50){totalCount nodes{databaseId author{login} body createdAt}}}}
 ";
