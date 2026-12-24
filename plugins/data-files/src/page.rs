@@ -35,7 +35,8 @@ const WIDTH: usize = 240;
 pub const MAX_ROWS: usize = 900;
 /// Characters of a value in a row.
 const MAX_CELL: usize = 60;
-/// Columns of a row that its name leaves to the value.
+/// The most columns of a row that its name leaves to the value, and the least for the members of a
+/// closed container.
 const VALUE: usize = 12;
 /// Characters of the path of a search result.
 const MAX_PATH: usize = 500;
@@ -443,6 +444,7 @@ fn cell(node: &Node, max: usize) -> Vec<Value> {
     let mut spans = Vec::new();
     match &node.kind {
         Kind::Text(text) => {
+            let max = max.saturating_sub(2);
             if let Some(color) = infer::color(text)
                 && max >= text.len() + 3
             {
@@ -1154,7 +1156,13 @@ impl View {
         let shown = self.open.shown(path, node);
         let open = (node.len() > 0).then_some(shown.is_some());
         let left = grid.columns(lines.len());
-        let max = left.saturating_sub(VALUE).clamp(1, MAX_CELL);
+        let value: Vec<Value> = match node.len() {
+            0 => self.cell(node, path, VALUE),
+            _ => cell(node, 0).into_iter().take(1).collect(),
+        };
+        let texts = value.iter().filter_map(|span| span["text"].as_str());
+        let least = texts.map(columns).sum::<usize>() + 2;
+        let max = left.saturating_sub(least.min(left / 2)).clamp(1, MAX_CELL);
         let name = match path.last() {
             Some(Seg::Key(key)) => named(key, max),
             Some(Seg::Index(i)) => i.to_string(),
@@ -1167,15 +1175,14 @@ impl View {
         }];
         spans.push(json!({"text":"  "}));
         if node.len() > 0 {
-            let count = cell(node, 0).swap_remove(0);
-            let left = left.saturating_sub(columns(count["text"].as_str().unwrap_or("")) + 2);
-            spans.push(count);
+            let left = left.saturating_sub(least);
+            spans.extend(value);
             if shown.is_none() && !self.data.secret && left >= VALUE {
                 let text = format!("  {}", peek(node, left.min(MAX_PEEK)));
                 spans.push(json!({"text":text,"dim":true}));
             }
         } else {
-            spans.extend(self.cell(node, path, left.saturating_sub(2).clamp(1, MAX_CELL)));
+            spans.extend(self.cell(node, path, left.clamp(1, MAX_CELL)));
         }
         self.row(Row::Value(path.clone()), spans, rows);
         beside(grid, row, Some(node), open, lines, rows);

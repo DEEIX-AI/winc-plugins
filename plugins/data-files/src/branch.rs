@@ -11,10 +11,10 @@ const ICON: usize = 32;
 const MIN_STEP: usize = 6;
 const MIN_BOX: usize = 160;
 /// The width of a monospaced character, the space beside the name of a row, and the least width of
-/// both on a page without room for a box beside the picture.
+/// both on a narrow page.
 const CHARACTER: usize = 7;
 const MARGIN: usize = 12;
-const MIN_NAME: usize = 68;
+const MIN_NAME: usize = 96;
 
 /// The levels of a tree as they fit on a page.
 #[derive(Clone, Copy)]
@@ -44,9 +44,9 @@ fn icon(node: &Node) -> (&'static str, &'static str) {
     }
 }
 
-/// Whether a page of `width` logical pixels has no room for a box beside the picture of a row.
+/// Whether a page of `width` logical pixels has no room for a box beside a picture of four levels.
 pub fn narrow(width: usize) -> bool {
-    width < ICON + MIN_BOX
+    width < ICON + MIN_BOX + 4 * MIN_STEP
 }
 
 /// The box with the name in `row`, which [`Grid::row`] made.
@@ -74,8 +74,13 @@ impl Grid {
 
     /// Characters beside the picture of a row with `depth` lines.
     pub fn columns(self, depth: usize) -> usize {
-        let left = self.width.saturating_sub(self.picture(depth) + MARGIN);
-        left / CHARACTER
+        let picture = self.picture(depth);
+        if narrow(self.width) {
+            // A character that is a pixel wider leaves the row on one line.
+            let whole = self.width.saturating_sub(MARGIN) / (CHARACTER + 1);
+            return whole.saturating_sub(picture.div_ceil(CHARACTER));
+        }
+        self.width.saturating_sub(picture + MARGIN) / CHARACTER
     }
 
     /// Puts the picture of the row number `row` before the box `name`, or behind it on a narrow
