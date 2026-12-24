@@ -732,8 +732,15 @@ impl View {
             }
             ("winc/submit", "search") => {
                 if let Some(goal) = Goal::parse(self.search.trim()) {
-                    return self.follow(goal);
+                    self.search.clear();
+                    self.list = List::default();
+                    let gitlab = matches!(self.client, Some(Client::GitLab(_)));
+                    return self.follow(match goal {
+                        Goal::Issue(number) if gitlab && !self.issues => Goal::Merge(number),
+                        goal => goal,
+                    });
                 }
+                self.list = List::default();
                 self.busy();
                 self.load(None)
             }
@@ -747,6 +754,7 @@ impl View {
             ("winc/change", "filter") => {
                 let filter = p["value"].as_u64().unwrap_or_default() as usize;
                 self.filter = filter.min(self.filters().len() - 1);
+                self.list = List::default();
                 self.busy();
                 self.load(None)
             }
@@ -848,6 +856,7 @@ impl View {
         let done = match action {
             Some(action) => {
                 client.act_on_issue(number, &action)?;
+                self.list = List::default();
                 match action {
                     Action::Reopen => "done.reopen",
                     _ => "done.issue",
@@ -963,6 +972,9 @@ impl View {
             return Ok(());
         };
         client.act(&open.pull, &action)?;
+        if !matches!(action, Action::Resolve { .. }) {
+            self.list = List::default();
+        }
         let done = match action {
             Action::Merge { later: false, .. } => "done.merge",
             Action::Merge { .. } => "done.later",
