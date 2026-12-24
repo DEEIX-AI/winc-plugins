@@ -385,6 +385,7 @@ fn cell(node: &Node, max: usize) -> Vec<Value> {
                 spans.push(json!({"text":" "}));
             }
             let quoted = Value::from(clip(text, max)).to_string();
+            let quoted = format!("\"{}\"", clip(&quoted[1..quoted.len() - 1], max));
             spans.push(json!({"text":quoted,"fg":"ansi:green"}));
         }
         Kind::Number(n) => spans.push(json!({"text":clip(n, max),"fg":"ansi:blue"})),
