@@ -1,7 +1,10 @@
 //! The outline of the document in the editor, a section below the file tree.
 
+use crate::branch::Grid;
 use crate::open::{Open, STEP};
-use crate::page::{Link, MAX_ROWS, Row, clip, explain, is_file, muted, named, open_file, title};
+use crate::page::{
+    Link, MAX_ROWS, Row, clip, explain, is_file, muted, named, open_file, pixels, title,
+};
 use crate::read::{self, LANGUAGES};
 use crate::value::{Kind, Node, Path, Seg};
 use crate::write;
@@ -13,10 +16,10 @@ use std::time::{Duration, Instant};
 /// How long a document must be left alone before it is read again.
 const SETTLE: Duration = Duration::from_millis(300);
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
-/// Logical pixels that a monospaced character takes, and those beside the text of a row.
-const CHARACTER: f64 = 7.0;
-const MARGIN: f64 = 16.0;
-/// Characters of a row in the narrowest section.
+/// Logical pixels that a monospaced character takes, and those beside the name of a row.
+const CHARACTER: usize = 7;
+const MARGIN: usize = 12;
+/// Characters of a name in the narrowest section.
 const MIN_COLUMNS: usize = 12;
 
 /// The document in the editor.
@@ -32,8 +35,8 @@ struct Current {
 
 pub struct Outline {
     link: Link,
-    /// Characters of a row.
-    columns: usize,
+    /// Logical pixels of the page.
+    width: usize,
     doc: Option<Current>,
     root: Option<Node>,
     /// What the page says without rows.
@@ -121,16 +124,11 @@ fn locate(root: &Node, caret: (u32, u32)) -> Path {
     path
 }
 
-fn columns_of(width: &Value) -> usize {
-    let width = width.as_f64().unwrap_or(240.0);
-    (((width - MARGIN) / CHARACTER) as usize).max(MIN_COLUMNS)
-}
-
 impl Outline {
     pub fn new(link: Link, width: &Value) -> Self {
         Self {
             link,
-            columns: columns_of(width),
+            width: pixels(width),
             doc: None,
             root: None,
             message: String::new(),
@@ -177,9 +175,9 @@ impl Outline {
                 "winc/activeEditorChanged" => self.switch(&p),
                 "winc/selectionChanged" => self.follow(&p),
                 "winc/pageResized" => {
-                    let columns = columns_of(&p["width"]);
-                    if columns != self.columns {
-                        self.columns = columns;
+                    let width = pixels(&p["width"]);
+                    if width != self.width {
+                        self.width = width;
                         self.draw();
                     }
                 }
@@ -304,12 +302,14 @@ impl Outline {
         self.rows.clear();
         self.nodes.clear();
         if let Some(root) = self.root.take() {
-            self.walk(&root, &mut Path::new());
+            let depth = self.open.depth(&root, &mut Path::new());
+            let grid = Grid::new(self.width, depth);
+            self.walk(&root, &mut Path::new(), &mut Vec::new(), grid);
             self.root = Some(root);
         }
         self.marked = self.current();
         if let Some(i) = self.marked {
-            self.nodes[i]["selected"] = json!(true);
+            self.nodes[i]["children"][1]["selected"] = json!(true);
         }
         let id = self.doc.as_ref().map_or(0, |doc| doc.id);
         let mut tree = json!({"type":"box","id":format!("t{id}"),"grow":true,"gap":0});
@@ -360,9 +360,10 @@ impl Outline {
         }
         for (i, selected) in [(last, false), (row, true)] {
             if let Some(node) = i.and_then(|i| self.nodes.get_mut(i)) {
-                node["selected"] = json!(selected);
-                let node = node.clone();
-                self.update(&node);
+                let name = &mut node["children"][1];
+                name["selected"] = json!(selected);
+                let name = name.clone();
+                self.update(&name);
             }
         }
         self.reveal();
@@ -377,82 +378,80 @@ impl Outline {
         }
     }
 
-    /// Adds the rows below `node`, which is at `path`.
-    fn walk(&mut self, node: &Node, path: &mut Path) {
-        let pad = "\u{a0}".repeat((path.len() * 2).min(self.columns / 2));
+    /// Adds the rows below `node`, which is at `path`. `lines` holds for each level above whether
+    /// more rows of it follow.
+    fn walk(&mut self, node: &Node, path: &mut Path, lines: &mut Vec<bool>, grid: Grid) {
         let shown = self.open.shown(path, node);
         let shown = shown.unwrap_or(0..node.len().min(STEP));
-        self.rest(Row::Before(path.clone()), "before", shown.start, &pad);
-        for (seg, child) in shown.clone().filter_map(|i| node.child(i)) {
+        let left = node.len() - shown.end;
+        self.rest(
+            Row::Before(path.clone()),
+            "before",
+            shown.start,
+            lines,
+            grid,
+        );
+        for i in shown.clone() {
+            let Some((seg, child)) = node.child(i) else {
+                break;
+            };
             if self.rows.len() >= MAX_ROWS {
                 return;
             }
+            if let Some(more) = lines.last_mut() {
+                *more = i + 1 < shown.end || left > 0;
+            }
             path.push(seg);
-            let open = child.len() > 0 && self.open.shown(path, child).is_some();
-            let spans = self.label(&path[path.len() - 1], child, &pad, open);
-            self.row(Row::Value(path.clone()), spans);
-            if open {
-                self.walk(child, path);
+            let open = (child.len() > 0).then(|| self.open.shown(path, child).is_some());
+            let max = self.columns(lines.len(), grid);
+            let spans = label(&path[path.len() - 1], child, max);
+            let branch = grid.draw(self.rows.len(), Some(child), open, lines);
+            self.row(Row::Value(path.clone()), branch, spans);
+            if open == Some(true) {
+                lines.push(false);
+                self.walk(child, path, lines, grid);
+                lines.pop();
             }
             path.pop();
         }
-        self.rest(
-            Row::More(path.clone()),
-            "more",
-            node.len() - shown.end,
-            &pad,
-        );
-    }
-
-    /// The arrow, the name and for an item of a list what tells it apart.
-    fn label(&self, seg: &Seg, node: &Node, pad: &str, open: bool) -> Vec<Value> {
-        let left = self.columns - pad.len() / 2 - 2;
-        let mut spans = vec![json!(pad)];
-        spans.push(match node.len() {
-            0 => json!("\u{a0}\u{a0}"),
-            _ if open => json!({"text":"▾\u{a0}","dim":true}),
-            _ => json!({"text":"▸\u{a0}","dim":true}),
-        });
-        match seg {
-            Seg::Key(key) => spans.push(json!({"text":named(key, left)})),
-            Seg::Index(i) => {
-                let name = i.to_string();
-                let left = left.saturating_sub(name.len() + 2);
-                spans.push(json!({"text":name,"dim":true}));
-                let text = match node.is_container() {
-                    true => title(node),
-                    false => Some(named(&write::plain(node), left)),
-                };
-                if let Some(text) = text {
-                    spans.push(json!({"text":format!("\u{a0}\u{a0}{}", clip(&text, left))}));
-                }
-            }
+        if let Some(more) = lines.last_mut() {
+            *more = false;
         }
-        spans
+        self.rest(Row::More(path.clone()), "more", left, lines, grid);
     }
 
-    fn row(&mut self, row: Row, spans: Vec<Value>) {
-        self.nodes.push(
-            json!({"type":"box","id":format!("r{}", self.rows.len()),"click":true,"gap":0,
-            "children":[{"type":"text","mono":true,"spans":spans}]}),
-        );
+    /// Characters of the name of a row with `depth` lines.
+    fn columns(&self, depth: usize, grid: Grid) -> usize {
+        let left = self.width.saturating_sub(grid.width(depth) + MARGIN);
+        (left / CHARACTER).max(MIN_COLUMNS)
+    }
+
+    fn row(&mut self, row: Row, branch: Value, spans: Vec<Value>) {
+        self.nodes
+            .push(json!({"type":"box","direction":"row","gap":0,"children":[
+                branch,
+                {"type":"box","id":format!("r{}", self.rows.len()),"click":true,"gap":0,
+                 "children":[{"type":"text","mono":true,"spans":spans}]},
+            ]}));
         self.rows.push(row);
     }
 
     /// Adds `row` for the `n` values that are not shown, if there are any.
-    fn rest(&mut self, row: Row, key: &str, n: usize, pad: &str) {
+    fn rest(&mut self, row: Row, key: &str, n: usize, lines: &[bool], grid: Grid) {
         if n > 0 && self.rows.len() < MAX_ROWS {
             let messages = self.link.host.messages();
             let text = messages.format(key, &[("n", &n.to_string())]);
-            let text = format!("{pad}\u{a0}\u{a0}{text}");
-            self.row(row, vec![json!({"text":text,"dim":true,"italic":true})]);
+            let branch = grid.draw(self.rows.len(), None, None, lines);
+            let spans = vec![json!({"text":text,"dim":true,"italic":true})];
+            self.row(row, branch, spans);
         }
     }
 
-    /// A click on the row `r1` goes to its value and opens it. A click on the row at the caret
-    /// opens or closes it.
+    /// A click on the arrow of a row (`a1`) opens or closes it. A click on its name (`r1`) or icon
+    /// (`i1`) goes to the value.
     fn click(&mut self, id: &str) {
-        let Some(i) = id.strip_prefix('r').and_then(|n| n.parse().ok()) else {
+        let Some((kind, Ok(i))) = id.split_at_checked(1).map(|(k, n)| (k, n.parse::<usize>()))
+        else {
             return;
         };
         let (Some(root), Some(doc), Some(row)) = (&self.root, &self.doc, self.rows.get(i)) else {
@@ -463,20 +462,32 @@ impl Outline {
             return;
         };
         match row {
-            Row::Value(_) if self.marked != Some(i) && is_file(&doc.place) => {
-                open_file(&self.link.host, &doc.place, node.at);
+            Row::Value(_) if kind != "a" && is_file(&doc.place) => {
                 self.target = Some((path.clone(), node.at));
-                if self.open.shown(path, node).is_some() {
-                    return;
-                }
-                self.open.toggle(path, node);
+                return open_file(&self.link.host, &doc.place, node.at);
             }
             Row::Value(_) => self.open.toggle(path, node),
-            _ => {
-                let before = matches!(row, Row::Before(_));
-                self.open.extend(path, node, before);
-            }
+            Row::More(_) => drop(self.open.extend(path, node, false)),
+            Row::Before(_) => drop(self.open.extend(path, node, true)),
         }
         self.draw();
     }
+}
+
+/// The name of a value, and for an item of a list what tells it apart, in `max` columns.
+fn label(seg: &Seg, node: &Node, max: usize) -> Vec<Value> {
+    let i = match seg {
+        Seg::Key(key) => return vec![json!(named(key, max))],
+        Seg::Index(i) => i.to_string(),
+    };
+    let left = max.saturating_sub(i.len() + 2);
+    let text = match node.is_container() {
+        true => title(node),
+        false => Some(named(&write::plain(node), left)),
+    };
+    let mut spans = vec![json!({"text":i,"dim":true})];
+    if let Some(text) = text {
+        spans.push(json!(format!("\u{a0}\u{a0}{}", clip(&text, left))));
+    }
+    spans
 }

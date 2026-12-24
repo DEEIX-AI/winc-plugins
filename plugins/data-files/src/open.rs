@@ -69,6 +69,20 @@ impl Open {
         Some(window(shown, node.len()))
     }
 
+    /// The levels below `node` at `path` that have rows.
+    pub fn depth(&self, node: &Node, path: &mut Path) -> usize {
+        let Some(shown) = self.shown(path, node) else {
+            return 0;
+        };
+        let mut depth = 0;
+        for (seg, child) in shown.filter_map(|i| node.child(i)) {
+            path.push(seg);
+            depth = depth.max(1 + self.depth(child, path));
+            path.pop();
+        }
+        depth
+    }
+
     /// Opens or closes the container `node` at `path`.
     pub fn toggle(&mut self, path: &[Seg], node: &Node) {
         let key = show(path);

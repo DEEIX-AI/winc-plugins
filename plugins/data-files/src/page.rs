@@ -1,5 +1,6 @@
 //! The preview page: a search field, the tree and the details of the selected value.
 
+use crate::branch::Grid;
 use crate::infer::{self, Hint};
 use crate::open::{Open, STEP};
 use crate::outline::Outline;
@@ -28,8 +29,10 @@ const FILE_TIMEOUT: Duration = Duration::from_secs(60);
 const KEPT_TIMEOUT: Duration = Duration::from_secs(1);
 /// The thread of a tab descends into nested values.
 const STACK: usize = 64 << 20;
+/// Logical pixels of a page when Winc does not tell them.
+const WIDTH: usize = 240;
 /// Rows on the page.
-pub const MAX_ROWS: usize = 1000;
+pub const MAX_ROWS: usize = 900;
 /// Characters of a value in a row.
 const MAX_CELL: usize = 60;
 /// Characters of the path of a search result.
@@ -213,6 +216,7 @@ impl Handler for Plugin {
                 let last = state.closed.remove(&document);
                 let mut view = View {
                     link: Link::new(host, &p, tab),
+                    width: pixels(&p["width"]),
                     docs: state.docs.clone(),
                     document,
                     data: Data::default(),
@@ -333,6 +337,8 @@ pub enum Row {
 
 struct View {
     link: Link,
+    /// Logical pixels of the page.
+    width: usize,
     docs: Docs,
     document: u64,
     data: Data,
@@ -583,6 +589,19 @@ pub fn explain(host: &Host, problem: &read::Problem) -> String {
         ("reason", &*reason),
     ];
     messages.format("problem", &args)
+}
+
+/// Puts `branch` before the last of `rows`.
+fn beside(branch: Value, rows: &mut [Value]) {
+    if let Some(row) = rows.last_mut() {
+        let name = row.take();
+        *row = json!({"type":"box","direction":"row","gap":0,"children":[branch,name]});
+    }
+}
+
+/// The width of a page in logical pixels as Winc tells it, or a narrow one.
+pub fn pixels(width: &Value) -> usize {
+    width.as_f64().map_or(WIDTH, |width| width as usize)
 }
 
 /// Whether `place` names a file.
@@ -859,6 +878,7 @@ impl View {
                     self.save(format as usize);
                 }
             }
+            ("winc/pageResized", _) => self.width = pixels(&p["width"]),
             ("winc/click", "source") => self.source(),
             ("winc/click", "reveal") => self.reveal(),
             ("winc/click", "collapse") => {
@@ -944,13 +964,14 @@ impl View {
             .is_none_or(|selected| above(selected) == above(path))
     }
 
-    /// A click on a row (`r1`), a step of the path (`p1`), a group of values (`g1`) or a
+    /// A click on a row (`r1`), its arrow (`a1`) or icon (`i1`), a step of the path (`p1`), a group of values (`g1`) or a
     /// place in the open group (`v1`).
     fn click(&mut self, id: &str) {
         let Some((kind, Ok(i))) = id.split_at_checked(1).map(|(k, n)| (k, n.parse::<usize>()))
         else {
             return;
         };
+        let kind = if matches!(kind, "a" | "i") { "r" } else { kind };
         if kind == "r" {
             let find = json!({"page":self.link.page,"tab":self.link.tab,"id":"find"});
             self.link.host.request_then("winc/focus", find, |_, _| {});
@@ -1016,7 +1037,9 @@ impl View {
             } else if self.columns && root.len() > 0 {
                 self.finder(&root, &mut rows);
             } else {
-                self.walk(&root, &mut Path::new(), &mut rows);
+                let depth = self.open.depth(&root, &mut Path::new());
+                let grid = Grid::new(self.width, depth);
+                self.walk(&root, &mut Path::new(), &mut Vec::new(), grid, &mut rows);
             }
             if self.rows.len() >= MAX_ROWS {
                 rows.push(muted(host.tr("rows")));
@@ -1086,25 +1109,29 @@ impl View {
         }
     }
 
-    fn walk(&mut self, node: &Node, path: &mut Path, rows: &mut Vec<Value>) {
+    /// Adds the rows of `node`, which is at `path`. `lines` holds for each level above whether
+    /// more rows of it follow.
+    fn walk(
+        &mut self,
+        node: &Node,
+        path: &mut Path,
+        lines: &mut Vec<bool>,
+        grid: Grid,
+        rows: &mut Vec<Value>,
+    ) {
         if self.rows.len() >= MAX_ROWS {
             return;
         }
-        let pad = "\u{a0}".repeat(path.len() * 2);
         let shown = self.open.shown(path, node);
-        let arrow = match (node.len(), &shown) {
-            (0, _) => "\u{a0}\u{a0}",
-            (_, Some(_)) => "▾\u{a0}",
-            (_, None) => "▸\u{a0}",
-        };
-        let mut spans = vec![json!({"text":format!("{pad}{arrow}"),"dim":true})];
-        match path.last() {
+        let open = (node.len() > 0).then_some(shown.is_some());
+        let branch = grid.draw(self.rows.len(), Some(node), open, lines);
+        let mut spans = vec![match path.last() {
             Some(Seg::Key(key)) => {
-                spans.push(json!({"text":named(key, MAX_CELL),"bold":node.is_container()}));
+                json!({"text":named(key, MAX_CELL),"bold":node.is_container()})
             }
-            Some(Seg::Index(i)) => spans.push(json!({"text":i.to_string(),"dim":true})),
-            None => spans.push(json!({"text":self.data.name,"bold":true})),
-        }
+            Some(Seg::Index(i)) => json!({"text":i.to_string(),"dim":true}),
+            None => json!({"text":self.data.name,"bold":true}),
+        }];
         spans.push(json!({"text":"  "}));
         if node.len() > 0 {
             spans.extend(cell(node, 0).into_iter().take(1));
@@ -1115,22 +1142,33 @@ impl View {
             spans.extend(self.cell(node, path, MAX_CELL));
         }
         self.row(Row::Value(path.clone()), spans, rows);
+        beside(branch, rows);
         let Some(shown) = shown else { return };
-        let pad = format!("{pad}\u{a0}\u{a0}\u{a0}\u{a0}");
-        self.rest(Row::Before(path.clone()), shown.start, &pad, rows);
-        for (seg, child) in shown.clone().filter_map(|i| node.child(i)) {
+        let left = node.len() - shown.end;
+        lines.push(true);
+        if self.rest(Row::Before(path.clone()), shown.start, rows) {
+            beside(grid.draw(self.rows.len() - 1, None, None, lines), rows);
+        }
+        for i in shown.clone() {
+            let Some((seg, child)) = node.child(i) else {
+                break;
+            };
+            lines.pop();
+            lines.push(i + 1 < shown.end || left > 0);
             path.push(seg);
-            self.walk(child, path, rows);
+            self.walk(child, path, lines, grid, rows);
             path.pop();
         }
-        if self.rows.len() < MAX_ROWS {
-            let left = node.len() - shown.end;
-            self.rest(Row::More(path.clone()), left, &pad, rows);
+        lines.pop();
+        lines.push(false);
+        if self.rows.len() < MAX_ROWS && self.rest(Row::More(path.clone()), left, rows) {
+            beside(grid.draw(self.rows.len() - 1, None, None, lines), rows);
         }
+        lines.pop();
     }
 
-    /// Adds `row` for the `n` values that are not shown, if there are any.
-    fn rest(&mut self, row: Row, n: usize, pad: &str, rows: &mut Vec<Value>) {
+    /// Adds `row` for the `n` values that are not shown. Returns whether there are any.
+    fn rest(&mut self, row: Row, n: usize, rows: &mut Vec<Value>) -> bool {
         if n > 0 {
             let key = match row {
                 Row::Before(_) => "before",
@@ -1138,9 +1176,10 @@ impl View {
             };
             let messages = self.link.host.messages();
             let text = messages.format(key, &[("n", &n.to_string())]);
-            let spans = vec![json!({"text":format!("{pad}{text}"),"dim":true,"italic":true})];
+            let spans = vec![json!({"text":text,"dim":true,"italic":true})];
             self.row(row, spans, rows);
         }
+        n > 0
     }
 
     /// Adds a column for each of the last containers on the way to the selected value.
@@ -1156,7 +1195,7 @@ impl View {
             let mut column = Vec::new();
             let shown = self.open.shown(path, node);
             let shown = shown.unwrap_or(0..node.len().min(STEP));
-            self.rest(Row::Before(path.to_vec()), shown.start, "", &mut column);
+            self.rest(Row::Before(path.to_vec()), shown.start, &mut column);
             for (seg, child) in shown.clone().filter_map(|i| node.child(i)) {
                 let (name, dim) = match &seg {
                     Seg::Key(key) => (named(key, NARROW - 8), false),
@@ -1173,7 +1212,7 @@ impl View {
                 self.row(Row::Value(path), spans, &mut column);
             }
             let left = node.len() - shown.end;
-            self.rest(Row::More(path.to_vec()), left, "", &mut column);
+            self.rest(Row::More(path.to_vec()), left, &mut column);
             let title = match path.last() {
                 Some(Seg::Key(key)) => named(key, NARROW),
                 Some(Seg::Index(i)) => format!("[{i}]"),
@@ -1210,7 +1249,7 @@ impl View {
         }
         if self.hits.paths.len() > self.shown {
             let left = self.hits.total - self.shown;
-            self.rest(Row::More(Path::new()), left, "", rows);
+            self.rest(Row::More(Path::new()), left, rows);
         }
     }
 

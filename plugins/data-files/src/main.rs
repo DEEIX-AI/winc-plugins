@@ -1,3 +1,4 @@
+mod branch;
 mod infer;
 mod ini;
 mod open;
