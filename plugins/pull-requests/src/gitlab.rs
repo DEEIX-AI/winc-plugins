@@ -95,6 +95,7 @@ fn merge(v: &Value, squash: &str) -> Merge {
 
 fn summary(v: &Value, branch: &str) -> Summary {
     Summary {
+        sign: '!',
         number: v["iid"].as_u64().unwrap_or_default(),
         title: text(&v["title"]),
         author: text(&v["author"]["username"]),
@@ -121,6 +122,7 @@ fn topic(v: &Value) -> Summary {
             true => State::Done,
             false => State::Open,
         },
+        sign: '#',
         usual: true,
         ..summary(v, "")
     }

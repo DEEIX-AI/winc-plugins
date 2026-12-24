@@ -212,6 +212,8 @@ impl Filter {
 
 /// A pull request or an issue in the list.
 pub struct Summary {
+    /// What the platform writes before the number.
+    pub sign: char,
     pub number: u64,
     pub title: String,
     pub author: String,
@@ -225,6 +227,13 @@ pub struct Summary {
     pub verdict: Option<Verdict>,
     pub checks: Option<Checks>,
     pub labels: Vec<String>,
+}
+
+impl Summary {
+    /// The number as the platform writes it, such as `#12`.
+    pub fn name(&self) -> String {
+        format!("{}{}", self.sign, self.number)
+    }
 }
 
 #[derive(Default)]

@@ -47,6 +47,7 @@ pub struct Client {
 
 fn summary(v: &Value) -> Summary {
     Summary {
+        sign: '#',
         number: v["number"].as_u64().unwrap_or_default(),
         title: text(&v["title"]),
         author: author(v),

@@ -321,7 +321,7 @@ fn verdict(host: &Host, verdict: Verdict) -> Value {
 /// The line below the title in the list.
 fn facts(host: &Host, s: &Summary) -> Vec<Value> {
     let mut spans = vec![
-        dim(format!("#{}  ", s.number)),
+        dim(format!("{}  ", s.name())),
         json!(clip(&s.author, MAX_NAME)),
         dim(format!("  {}", time(host, &s.updated))),
     ];
@@ -584,7 +584,7 @@ impl View {
     /// Shows `shown` in place of what the page has.
     fn enter(&mut self, shown: Shown) {
         let s = shown.summary();
-        let title = format!("#{} {}", s.number, clip(&s.title, MAX_NAME));
+        let title = format!("{} {}", s.name(), clip(&s.title, MAX_NAME));
         self.link.send("winc/setTitle", json!({"title":title}));
         self.leave();
         match shown {
@@ -1184,7 +1184,7 @@ impl View {
         let host = &self.link.host;
         let mut controls = Vec::new();
         if let Some(last) = self.trail.last() {
-            let number = last.summary().number.to_string();
+            let number = last.summary().name();
             let text = (host.messages()).format("return", &[("number", &number)]);
             controls.push(json!({"type":"button","id":"return","text":text}));
         }
@@ -1206,7 +1206,7 @@ impl View {
         let s = &issue.summary;
         let about = json!([
             state(host, s.state),
-            dim(format!("  #{}  ", s.number)),
+            dim(format!("  {}  ", s.name())),
             clip(&s.author, MAX_NAME),
             dim(format!("  {}", time(host, &s.updated)))
         ]);
@@ -1241,7 +1241,7 @@ impl View {
                 buttons.push(button("drop", "drop"));
             }
             buttons.push(button("dismiss", "cancel"));
-            let number = s.number.to_string();
+            let number = s.name();
             let text = (host.messages()).format("issue.ask", &[("number", &number)]);
             nodes.push(json!({"type":"box","style":"card","gap":8,
                 "children":[{"type":"text","text":text},row(buttons)]}));
@@ -1276,7 +1276,7 @@ impl View {
         );
         let about = json!([
             state(host, s.state),
-            dim(format!("  #{}  ", s.number)),
+            dim(format!("  {}  ", s.name())),
             clip(&s.author, MAX_NAME),
             dim(branches),
             dim(format!("  {}", time(host, &s.updated)))
@@ -1371,7 +1371,7 @@ impl View {
         let host = &self.link.host;
         let merge = &open.pull.merge;
         let button = |id: &str, name: &str, primary: bool| json!({"type":"button","id":id,"primary":primary,"text":host.tr(name)});
-        let number = open.pull.summary.number.to_string();
+        let number = open.pull.summary.name();
         let to = clip(&open.pull.summary.to, MAX_BRANCH);
         let values = [("number", number.as_str()), ("branch", to.as_str())];
         let mut nodes = Vec::new();
