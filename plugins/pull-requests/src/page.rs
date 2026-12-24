@@ -671,7 +671,7 @@ impl View {
         Ok(())
     }
 
-    /// Reads the comments again after one was sent.
+    /// Reads the comments again after one was sent, and the files if there are new commits.
     fn refresh(&mut self) -> Result<(), String> {
         if let (Some(client), Some(topic)) = (&self.client, &mut self.topic)
             && let Some(issue) = client.issue(topic.issue.summary.number)?
@@ -679,7 +679,11 @@ impl View {
             topic.issue = issue;
         }
         if let (Some(client), Some(open)) = (&self.client, &mut self.open) {
-            open.pull = client.pull(open.pull.summary.number)?;
+            let pull = client.pull(open.pull.summary.number)?;
+            if pull.head != open.pull.head {
+                return self.reread();
+            }
+            open.pull = pull;
         }
         Ok(())
     }
