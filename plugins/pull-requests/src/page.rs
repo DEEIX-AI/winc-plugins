@@ -257,8 +257,9 @@ struct View {
     viewed: HashSet<(u64, String)>,
     /// The unsent comments of the pages that were left, by repository, kind and number.
     kept: HashMap<(usize, bool, u64), String>,
-    /// Counts the texts that were sent. A field is empty under a new number.
-    sent: u64,
+    /// Counts the texts that were sent from the comment field and from the field for a line or a
+    /// reply. A field is empty under a new number.
+    sent: [u64; 2],
     /// Whether the last event had to wait for the server.
     waited: bool,
     /// Whether the page waits for the server now.
@@ -444,7 +445,7 @@ impl View {
             trail: Vec::new(),
             viewed: HashSet::new(),
             kept: HashMap::new(),
-            sent: 0,
+            sent: [0; 2],
             waited: false,
             waits: false,
             note: None,
@@ -520,8 +521,8 @@ impl View {
 
     /// Keeps what the user typed, except into a field whose text was sent since.
     fn typed(&mut self, id: &str, value: &str) {
-        let current = |name: &str| id.strip_prefix(name) == Some(&self.sent.to_string());
-        let (comment, draft) = (current("comment"), current("draft"));
+        let comment = id == format!("comment{}", self.sent[0]);
+        let draft = id == format!("draft{}", self.sent[1]);
         let field = match (&mut self.open, &mut self.topic) {
             _ if id == "address" => &mut self.address,
             _ if id == "search" => &mut self.search,
@@ -642,7 +643,7 @@ impl View {
             Shown::Pull(open) => self.open = Some(*open),
             Shown::Issue(topic) => self.topic = Some(*topic),
         }
-        self.sent += 1;
+        self.sent = self.sent.map(|n| n + 1);
     }
 
     /// Reads what the page shows again.
@@ -898,7 +899,7 @@ impl View {
                 }
                 client.comment_on_issue(number, body)?;
                 topic.comment.clear();
-                self.sent += 1;
+                self.sent[0] += 1;
                 "done.comment"
             }
         };
@@ -934,7 +935,7 @@ impl View {
             "cancel" => {
                 open.target = None;
                 open.draft.clear();
-                self.sent += 1;
+                self.sent[1] += 1;
             }
             "merge" => open.confirm = Some(Confirm::Merge),
             "close" => open.confirm = Some(Confirm::Close),
@@ -991,7 +992,8 @@ impl View {
         if target.is_some() && open.target != target {
             open.target = target;
             self.show();
-            self.link.go("winc/focus", &format!("draft{}", self.sent));
+            self.link
+                .go("winc/focus", &format!("draft{}", self.sent[1]));
         }
         Ok(())
     }
@@ -1085,7 +1087,7 @@ impl View {
             None => client.comment(&open.pull, body)?,
         }
         open.comment.clear();
-        self.sent += 1;
+        self.sent[0] += 1;
         let key = match verdict {
             Some(Verdict::Approved) => "done.approved",
             Some(Verdict::Changes) => "done.changed",
@@ -1131,7 +1133,7 @@ impl View {
         }
         open.target = None;
         open.draft.clear();
-        self.sent += 1;
+        self.sent[1] += 1;
         self.refresh()
     }
 
@@ -1248,7 +1250,7 @@ impl View {
             "text":host.tr("comment")}));
         vec![
             json!({"type":"separator"}),
-            json!({"type":"input","id":format!("comment{}", self.sent),"multiline":true,
+            json!({"type":"input","id":format!("comment{}", self.sent[0]),"multiline":true,
                 "value":comment,"placeholder":host.tr("write")}),
             row(buttons),
         ]
@@ -1891,7 +1893,7 @@ impl View {
             _ => "comment",
         };
         let nodes = vec![
-            json!({"type":"input","id":format!("draft{}", self.sent),"multiline":true,
+            json!({"type":"input","id":format!("draft{}", self.sent[1]),"multiline":true,
                 "value":open.draft,"placeholder":host.tr("write")}),
             row(vec![
                 json!({"type":"button","id":"post","primary":true,"text":host.tr(send)}),
