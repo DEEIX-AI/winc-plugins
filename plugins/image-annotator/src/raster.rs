@@ -417,7 +417,7 @@ fn unpremultiply(pixels: &mut [u8]) {
 
 /// Resamples the source rectangle `(left, top, right, bottom)` of `image` to `out_w` by `out_h`
 /// pixels with a bicubic filter on premultiplied colour. `box_` is the sampled area relative to
-/// the rectangle's corner. The pass that shrinks the image more runs first.
+/// the rectangle's corner.
 fn resize(
     image: &Image,
     area: (usize, usize, usize, usize),
@@ -430,13 +430,7 @@ fn resize(
     let (part_w, part_h) = (right - left, bottom - top);
     let horizontal = weights(part_w, box_[0], box_[2], out_w);
     let vertical = weights(part_h, box_[1], box_[3], out_h);
-    let shrink_w = part_w as i64 - out_w as i64;
-    let shrink_h = part_h as i64 - out_h as i64;
-    let mut out = if shrink_h > 0 && shrink_h > 2 * shrink_w {
-        vertical_first(image, area, &horizontal, &vertical, out_w, out_h, cancel)?
-    } else {
-        horizontal_first(image, area, &horizontal, &vertical, out_w, out_h, cancel)?
-    };
+    let mut out = resample(image, area, &horizontal, &vertical, out_w, out_h, cancel)?;
     unpremultiply(&mut out);
     Ok(out)
 }
@@ -465,7 +459,7 @@ fn vertical_row(rows: &[u8], stride: usize, width: usize, taps: &[i32], out: &mu
     }
 }
 
-fn horizontal_first(
+fn resample(
     image: &Image,
     area: (usize, usize, usize, usize),
     horizontal: &Weights,
@@ -498,52 +492,6 @@ fn horizontal_first(
         let taps = &vertical.taps[y * vertical.size..y * vertical.size + count];
         let rows = &middle[(min - first) * out_w * 4..];
         vertical_row(rows, out_w * 4, out_w * 4, taps, target);
-    }
-    Ok(out)
-}
-
-fn vertical_first(
-    image: &Image,
-    area: (usize, usize, usize, usize),
-    horizontal: &Weights,
-    vertical: &Weights,
-    out_w: usize,
-    out_h: usize,
-    cancel: &Cancel,
-) -> Result<Vec<u8>, RpcError> {
-    let (left, top, _, _) = area;
-    let (first_row, last_row) = (
-        vertical.bounds[0].0,
-        vertical.bounds[out_h - 1].0 + vertical.bounds[out_h - 1].1,
-    );
-    let first_col = horizontal.bounds[0].0;
-    let last_col = horizontal.bounds[out_w - 1].0 + horizontal.bounds[out_w - 1].1;
-    let cols = last_col.saturating_sub(first_col).max(1);
-    let stride = image.width as usize * 4;
-    let mut source = vec![0u8; cols * 4 * last_row.saturating_sub(first_row)];
-    for (index, target) in source.chunks_exact_mut(cols * 4).enumerate() {
-        cancel.check()?;
-        let start = (top + first_row + index) * stride + (left + first_col) * 4;
-        premultiply(&image.rgba[start..start + cols * 4], target);
-    }
-    let mut middle = vec![0u8; cols * 4 * out_h];
-    for (y, target) in middle.chunks_exact_mut(cols * 4).enumerate() {
-        cancel.check()?;
-        let (min, count) = vertical.bounds[y];
-        let taps = &vertical.taps[y * vertical.size..y * vertical.size + count];
-        let rows = &source[(min - first_row) * cols * 4..];
-        vertical_row(rows, cols * 4, cols * 4, taps, target);
-    }
-    drop(source);
-    let mut out = vec![0u8; out_w * out_h * 4];
-    for (y, target) in out.chunks_exact_mut(out_w * 4).enumerate() {
-        cancel.check()?;
-        let row = &middle[y * cols * 4..(y + 1) * cols * 4];
-        for (x, pixel) in target.chunks_exact_mut(4).enumerate() {
-            let (min, count) = horizontal.bounds[x];
-            let taps = &horizontal.taps[x * horizontal.size..x * horizontal.size + count];
-            pixel.copy_from_slice(&horizontal_pixel(row, min - first_col, taps));
-        }
     }
     Ok(out)
 }
