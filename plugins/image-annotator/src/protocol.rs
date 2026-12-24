@@ -48,16 +48,23 @@ pub fn fault_key(fault: Fault) -> &'static str {
     }
 }
 
-fn tools() -> Value {
+/// The widest a page is shown without zoom.
+const SHOWN_WIDTH: f64 = 860.0;
+
+/// The tools for an image of `width` pixels, sized to look alike on screen for every image.
+fn tools(width: f64) -> Value {
+    let factor = (width / SHOWN_WIDTH).max(0.5);
+    let scaled = |size: f64, most: f64| (size * factor).round().min(most);
+    let line = scaled(2.0, 200.0);
     json!([
         {"kind":"select"},
-        {"kind":"pen","color":"#2563eb","width":2},
-        {"kind":"highlighter","color":"#facc15","width":14,"opacity":0.4},
-        {"kind":"line","color":"#dc2626","width":2},
-        {"kind":"arrow","color":"#dc2626","width":2},
-        {"kind":"rectangle","color":"#dc2626","width":2},
-        {"kind":"ellipse","color":"#dc2626","width":2},
-        {"kind":"text","color":"#111827","fontSize":14},
+        {"kind":"pen","color":"#2563eb","width":line},
+        {"kind":"highlighter","color":"#facc15","width":scaled(14.0, 200.0),"opacity":0.4},
+        {"kind":"line","color":"#dc2626","width":line},
+        {"kind":"arrow","color":"#dc2626","width":line},
+        {"kind":"rectangle","color":"#dc2626","width":line},
+        {"kind":"ellipse","color":"#dc2626","width":line},
+        {"kind":"text","color":"#dc2626","fontSize":scaled(14.0, 512.0)},
         {"kind":"eraser"},
     ])
 }
@@ -430,6 +437,11 @@ impl State {
         Ok(())
     }
 
+    fn view_nodes(&self, width: f64) -> Value {
+        json!([{"type":"documentView","id":NODE,"version":1,"formats":self.formats,
+            "features":["annotations"],"tools":tools(width)}])
+    }
+
     fn opened(&mut self, host: &Host, p: &Value) -> Result<(), RpcError> {
         let tab = integer(&p["tab"], 0)?;
         require(p["page"] == PAGE && !self.tabs.contains_key(&tab))?;
@@ -439,8 +451,7 @@ impl State {
             match location(p) {
                 Ok(loc) => {
                     self.tabs.insert(tab, loc);
-                    json!([{"type":"documentView","id":NODE,"version":1,"formats":self.formats,
-                        "features":["annotations"],"tools":tools()}])
+                    self.view_nodes(SHOWN_WIDTH)
                 }
                 Err(_) => json!([{"type":"text","tone":"error","text":host.tr("location")}]),
             }
@@ -556,6 +567,10 @@ impl State {
         };
         let layout = mount.layout();
         self.views.insert(view, mount);
+        host.notify(
+            "winc/render",
+            json!({"page":PAGE,"tab":tab,"nodes":self.view_nodes(size.0.into())}),
+        );
         if old.is_some() {
             dirty(host, &self.views[&view]);
         }
