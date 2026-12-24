@@ -37,6 +37,8 @@ const MAX_SHOWN: usize = 300;
 const OPEN_ROWS: usize = 60;
 /// Characters of a value in a row.
 const MAX_CELL: usize = 60;
+/// Characters of the path of a search result.
+const MAX_PATH: usize = 500;
 /// Characters of a value in the details. As Markdown it takes less than the 256 KiB that Winc
 /// shows.
 const MAX_VALUE: usize = 87_000;
@@ -1183,7 +1185,7 @@ impl View {
             let Some(node) = root.at_path(&path) else {
                 continue;
             };
-            let mut spans = marked(&show(&path), pattern.as_ref());
+            let mut spans = marked(&clip(&show(&path), MAX_PATH), pattern.as_ref());
             spans.push(json!({"text":"  "}));
             spans.extend(cell(node, MAX_CELL));
             self.row(Row::Value(path), spans, rows);
