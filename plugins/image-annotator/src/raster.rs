@@ -25,6 +25,11 @@ pub struct Image {
     pub icc: Option<Vec<u8>>,
     /// Pixels per metre along both axes.
     pub density: Option<(u32, u32)>,
+    pub srgb: Option<png::SrgbRenderingIntent>,
+    pub gamma: Option<png::ScaledFloat>,
+    pub chromaticities: Option<png::SourceChromaticities>,
+    /// The body of a cICP chunk.
+    pub cicp: Option<[u8; 4]>,
 }
 
 impl Image {
@@ -268,14 +273,26 @@ pub fn decode(data: &[u8], available: u64, cancel: &Cancel) -> Result<Image, Rpc
     let icc = info
         .icc_profile
         .as_ref()
-        .filter(|p| !p.is_empty())
+        .filter(|p| p.get(16..20) == Some(b"RGB "))
         .map(|p| p.to_vec());
+    let cicp = info.coding_independent_code_points.map(|c| {
+        [
+            c.color_primaries,
+            c.transfer_function,
+            c.matrix_coefficients,
+            u8::from(c.is_video_full_range_image),
+        ]
+    });
     let mut image = Image {
         width,
         height,
         rgba,
         icc,
         density,
+        srgb: info.srgb,
+        gamma: info.gama_chunk,
+        chromaticities: info.chrm_chunk,
+        cicp,
     };
     transpose(&mut image, orient);
     Ok(image)
@@ -683,6 +700,10 @@ mod tests {
             rgba,
             icc: None,
             density: None,
+            srgb: None,
+            gamma: None,
+            chromaticities: None,
+            cicp: None,
         };
         let cancel = Cancel::default();
         let same = tile(&image, [7, 6], [1, 1, 2, 2], &cancel).unwrap();
@@ -715,6 +736,10 @@ mod tests {
             rgba: tall,
             icc: None,
             density: None,
+            srgb: None,
+            gamma: None,
+            chromaticities: None,
+            cicp: None,
         };
         let squeezed = tile(&tall, [7, 5], [0, 0, 7, 5], &cancel).unwrap();
         assert_eq!(

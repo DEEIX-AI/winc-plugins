@@ -170,20 +170,39 @@ fn encode(base: &Image, pixels: &[u8], output: &mut impl Write) -> Result<(), Rp
         png::EncodingError::IoError(error) => io_fault(&error),
         _ => RpcError::from(Fault::Failed),
     };
+    let opaque = pixels.chunks_exact(4).all(|p| p[3] == 255);
     let mut info = png::Info::with_size(base.width, base.height);
-    info.color_type = png::ColorType::Rgba;
+    info.color_type = if opaque {
+        png::ColorType::Rgb
+    } else {
+        png::ColorType::Rgba
+    };
     info.bit_depth = png::BitDepth::Eight;
     info.pixel_dims = base.density.map(|(x, y)| png::PixelDimensions {
         xppu: x,
         yppu: y,
         unit: png::Unit::Meter,
     });
+    info.srgb = base.srgb;
+    info.source_gamma = base.gamma;
+    info.source_chromaticities = base.chromaticities;
     info.icc_profile = base.icc.as_deref().map(std::borrow::Cow::Borrowed);
     let mut encoder = png::Encoder::with_info(output, info).map_err(failed)?;
     encoder.set_compression(png::Compression::Balanced);
     encoder.set_filter(png::Filter::Adaptive);
     let mut writer = encoder.write_header().map_err(failed)?;
-    writer.write_image_data(pixels).map_err(failed)?;
+    if let Some(cicp) = &base.cicp {
+        writer.write_chunk(png::chunk::cICP, cicp).map_err(failed)?;
+    }
+    if opaque {
+        let rgb: Vec<u8> = pixels
+            .chunks_exact(4)
+            .flat_map(|p| [p[0], p[1], p[2]])
+            .collect();
+        writer.write_image_data(&rgb).map_err(failed)?;
+    } else {
+        writer.write_image_data(pixels).map_err(failed)?;
+    }
     writer.finish().map_err(failed)
 }
 
