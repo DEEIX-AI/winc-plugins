@@ -454,7 +454,6 @@ impl View {
 
     /// Handles `events`. A tab for a reference has the `path` of its file.
     fn run(&mut self, path: Option<&str>, events: Receiver<(String, Value)>) {
-        self.busy();
         if let Some(path) = path {
             self.result(|view| view.start(path.to_owned()));
         } else {
@@ -542,6 +541,7 @@ impl View {
             return Ok(());
         };
         self.client = Some(Client::new(&self.link.host, repo.clone())?);
+        self.busy();
         self.load(None)
     }
 
