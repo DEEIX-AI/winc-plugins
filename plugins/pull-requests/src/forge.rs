@@ -13,7 +13,7 @@ const MAX_REASON: usize = 1000;
 /// Characters kept of the patch of a file.
 pub const MAX_PATCH: usize = 60_000;
 /// Files read of a pull request.
-pub const MAX_FILES: usize = 1000;
+pub const MAX_FILES: usize = 700;
 
 /// `text` cut to `max` characters.
 pub fn clip(text: &str, max: usize) -> String {

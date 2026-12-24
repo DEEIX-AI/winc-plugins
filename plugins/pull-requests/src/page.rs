@@ -28,7 +28,7 @@ const TIME: usize = 8;
 /// Lines of a diff in one text node, which allows 64 links.
 const CHUNK: usize = 60;
 /// Lines shown of a diff.
-const MAX_LINES: usize = 3000;
+const MAX_LINES: usize = 2000;
 /// Characters of all comments on the page, and of one of them.
 const MAX_TEXT: usize = 500_000;
 const MAX_COMMENT: usize = 65_536;
