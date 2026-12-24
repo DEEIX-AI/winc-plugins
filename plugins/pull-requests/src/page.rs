@@ -1220,6 +1220,7 @@ impl View {
             Some((text, false)) => Some(colored(text, "ansi:green")),
             None => None,
         };
+        let writes = self.open.as_ref().is_some_and(|open| open.target.is_some());
         let (comment, mut buttons) = match (&self.open, &self.topic) {
             (Some(open), _) => (&open.comment, self.verdicts(open)),
             (_, Some(topic)) => (&topic.comment, Vec::new()),
@@ -1230,7 +1231,7 @@ impl View {
         let mut line = vec![json!({"type":"box"})];
         line.extend(note);
         buttons.insert(0, json!({"type":"box","gap":4,"children":line}));
-        buttons.push(json!({"type":"button","id":"comment","primary":true,
+        buttons.push(json!({"type":"button","id":"comment","primary":!writes,
             "text":host.tr("comment")}));
         vec![
             json!({"type":"separator"}),
@@ -1881,11 +1882,15 @@ impl View {
     /// The field for a comment on a line or a reply.
     fn field(&self, open: &Open) -> Vec<Value> {
         let host = &self.link.host;
+        let send = match open.target {
+            Some(Target::Thread(_)) => "reply",
+            _ => "comment",
+        };
         vec![
             json!({"type":"input","id":format!("draft{}", self.sent),"multiline":true,
                 "value":open.draft,"placeholder":host.tr("write")}),
             row(vec![
-                json!({"type":"button","id":"post","primary":true,"text":host.tr("comment")}),
+                json!({"type":"button","id":"post","primary":true,"text":host.tr(send)}),
                 json!({"type":"button","id":"cancel","text":host.tr("cancel")}),
             ]),
         ]
