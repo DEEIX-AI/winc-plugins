@@ -253,10 +253,7 @@ pub fn publish(ctx: &Ctx) {
         let waiting = state.waiting_approval();
         let stuck = matches!(state.phase, Phase::NeedAuth | Phase::Failed(_));
         let label = Label {
-            title: state
-                .session_title
-                .clone()
-                .or_else(|| page::chat_title(&state).map(str::to_owned)),
+            title: page::chat_title(&state).map(str::to_owned),
             working: state.working() || matches!(state.phase, Phase::Working(_)),
             look: waiting || stuck || (state.unseen && !state.prompting),
             waiting: waiting.then(|| {

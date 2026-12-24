@@ -429,12 +429,16 @@ fn count_spans(added: usize, removed: usize) -> Vec<Value> {
     spans
 }
 
-/// The first line of the first message of the user.
+/// The title of the chat: the one of its session, else the first line of the first message of the
+/// user.
 pub fn chat_title(state: &State) -> Option<&str> {
-    state.items.iter().find_map(|item| match item {
-        Item::User(text) => text.lines().map(str::trim).find(|line| !line.is_empty()),
-        _ => None,
-    })
+    let first = || {
+        state.items.iter().find_map(|item| match item {
+            Item::User(text) => text.lines().map(str::trim).find(|line| !line.is_empty()),
+            _ => None,
+        })
+    };
+    state.session_title.as_deref().or_else(first)
 }
 
 /// The text cut to the size of one node.

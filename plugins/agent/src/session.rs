@@ -827,7 +827,7 @@ fn run_turn(ctx: &Ctx, turn: Turn) {
             Dirty::Attachments,
         ],
     );
-    history::note_turn(ctx);
+    history::note_title(ctx);
     start_ticker(ctx);
     let Turn {
         conn,
@@ -1253,6 +1253,7 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
     let mut waiting = Vec::new();
     let thinking;
     let mut edits = None;
+    let mut titled = false;
     {
         let mut state = ctx.lock();
         if state.generation != generation {
@@ -1330,6 +1331,7 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
             | acp::Update::Plan(_)
             | acp::Update::Options(_)
             | acp::Update::Commands(_)
+            | acp::Update::Title(_)
             | acp::Update::Mode(_)
                 if owner.is_some() => {}
             acp::Update::UserImage(image) => {
@@ -1421,6 +1423,11 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
                 state.commands = commands;
                 dirty.extend([Dirty::Commands, Dirty::Status]);
             }
+            acp::Update::Title(title) => {
+                state.session_title = Some(history::title_of(&title));
+                titled = state.turn > 0;
+                dirty.push(Dirty::Status);
+            }
             acp::Update::Mode(mode) => {
                 if let Some(choice) = state.choices.iter_mut().find(|c| c.legacy_mode) {
                     choice.current = mode;
@@ -1432,6 +1439,9 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
         thinking = page::animating(ctx, &state);
     }
     answer_cancelled(waiting);
+    if titled {
+        history::note_title(ctx);
+    }
     page::touch(ctx, &dirty);
     if let Some((id, files)) = edits {
         review::keep_texts(ctx, &id, files);
