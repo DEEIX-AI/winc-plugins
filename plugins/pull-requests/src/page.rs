@@ -282,13 +282,9 @@ fn level(node: Value) -> Value {
     json!({"type":"box","gap":2,"children":[{"type":"box"},node]})
 }
 
-/// The question `text` with the `buttons` that answer it at the right.
-fn ask(text: String, mut buttons: Vec<Value>) -> Value {
-    // The empty box moves the question down to the texts of the buttons.
-    let text =
-        json!({"type":"box","gap":4,"children":[{"type":"box"},{"type":"text","text":text}]});
-    buttons.insert(0, text);
-    row(buttons)
+/// The question `text` above the `buttons` that answer it.
+fn ask(text: String, buttons: Vec<Value>) -> Value {
+    json!({"type":"box","gap":8,"children":[{"type":"text","text":text},row(buttons)]})
 }
 
 fn row(children: Vec<Value>) -> Value {
@@ -1574,8 +1570,8 @@ impl View {
                     })
                     .collect();
                 if methods.len() > 1 {
-                    buttons.push(json!({"type":"select","id":"method","options":methods,
-                        "value":open.method}));
+                    buttons.push(json!({"type":"select","kind":"dropdown","compact":true,
+                        "id":"method","options":methods,"value":open.method}));
                 }
                 if merge.now {
                     buttons.push(button("confirm", "merge", true));
