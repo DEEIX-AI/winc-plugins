@@ -319,9 +319,10 @@ Terminals that the agent no longer needs are released when the chat ends. A comm
 running then stops, and its tab stays open.
 
 The command line of the agent runs in `sh -c`, or in PowerShell on Windows, in the workspace folder
-or in a folder inside it. Winc does not allow a command to set `PATH` or `HOME`, so the plugin leaves
-these two out of the variables the agent asks for. The terminal module of Winc has to be turned on.
-If a terminal cannot be opened, the error appears in the chat and the agent gets an error too.
+or in a folder inside it. Winc does not allow a command to set `PATH`, `HOME` or `USERPROFILE`, so
+the plugin leaves them out of the variables the agent asks for. The terminal module of Winc has to
+be turned on. If a terminal cannot be opened, the error appears in the chat and the agent gets an
+error too.
 
 For a folder on an SSH host, Winc can only open a terminal on this machine. The terminal then runs
 `ssh` with the command, so the command runs in the folder on the host and the tab shows its output.

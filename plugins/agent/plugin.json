@@ -9,7 +9,7 @@
   "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "categories": ["ai"],
-  "permissions": ["process", "file", "edit"],
+  "permissions": ["process", { "kind": "file", "scope": "all" }, "edit"],
   "requires": [
     {
       "program": "node",

@@ -729,7 +729,11 @@ pub fn set_choice(ctx: &Ctx, at: usize, value_at: usize) {
 }
 
 fn context_block(ctx: &Ctx, cancel: &Cancel, workspace: &str) -> String {
-    let editor = winc::get_editor(&ctx.host, cancel).ok().flatten();
+    let host = ctx.lock().workspace.as_ref().and_then(|w| w.host.clone());
+    let editor = winc::get_editor(&ctx.host, cancel)
+        .ok()
+        .flatten()
+        .filter(|editor| editor.host == host);
     let mut lines = vec!["<context>".to_owned(), format!("Workspace: {workspace}")];
     match editor.as_ref().and_then(|e| e.path.as_deref()) {
         Some(path) => lines.push(format!("Active file: {path}")),
