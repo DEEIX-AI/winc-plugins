@@ -8,6 +8,7 @@
   "version": "1.0.0",
   "winc": ">=0.4.0",
   "description": "%plugin.description%",
+  "categories": ["viewers"],
   "permissions": [
     { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-pdfium" },
     { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-pdfium.exe" },
