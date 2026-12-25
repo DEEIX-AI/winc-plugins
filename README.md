@@ -5,7 +5,7 @@ test commands, problem matching and project tools for popular languages and tool
 
 The plugins call the tools you already have, such as compilers, package managers, `git` and
 `curl`. They never download or install anything themselves.
-The C & C++, Go, JavaScript & TypeScript, LaTeX, Lua, Python and Rust plugins also provide the
+The C & C++, Go, JavaScript & TypeScript, LaTeX, Lua, Python, QML and Rust plugins also provide the
 language servers and debuggers that Winc uses for these languages. Each plugin folder has a
 `README.md` that lists the programs it needs and how to install them on macOS, Linux and
 Windows.
@@ -48,6 +48,7 @@ or folder installation when testing plugin source changes.
 | Perl                    | `winc.perl`        | Run scripts, syntax check, prove                                    |
 | PHP                     | `winc.php`         | Run files, built-in server, Composer, PHPUnit                       |
 | Python                  | `winc.python`      | Run, test at cursor, Ruff, mypy, venv, uv, Poetry, snippets         |
+| QML                     | `winc.qml`         | QML language server                                                 |
 | R                       | `winc.r`           | Run scripts, R console, renv restore, R Markdown                    |
 | Ruby                    | `winc.ruby`        | Run files, Bundler, Rake tasks and tests                            |
 | Rust                    | `winc.rust`        | Cargo run, test at cursor, Clippy, check, doc, snippets             |
@@ -122,7 +123,7 @@ single plugin, use `winc plugin pack plugins/python`.
 构建与测试命令、问题定位和项目工具。
 
 插件只调用本机已有的程序，例如编译器、包管理器、`git` 和 `curl`，自身不会下载或安装任何内容。
-C 与 C++、Go、JavaScript 与 TypeScript、LaTeX、Lua、Python 和 Rust 插件还提供 Winc 为这些语言使用的语言
+C 与 C++、Go、JavaScript 与 TypeScript、LaTeX、Lua、Python、QML 和 Rust 插件还提供 Winc 为这些语言使用的语言
 服务器与调试器。
 
 每个插件目录中的 `README.md` 列出它需要的程序，以及在 macOS、Linux 和 Windows 上的安装方法。
@@ -145,7 +146,7 @@ Winc 按官方插件列表中的版本安装和检查更新，并提示插件弃
 
 ### 插件
 
-语言插件、运行时与构建工具、其他工具共 41 个，列表见上文英文部分的三张表。每个插件把运行、构建、
+语言插件、运行时与构建工具、其他工具共 42 个，列表见上文英文部分的三张表。每个插件把运行、构建、
 测试、检查等主要操作放在标签下方的插件栏中，插件栏只显示适用于当前文件和项目的按钮。全部命令也都在
 菜单和命令面板中，语言插件仍保留运行当前文件的 `ctrl+alt+n` 快捷键。项目命令只在项目含有对应文件时
 出现，例如 `Cargo.toml` 或 `pom.xml`。
