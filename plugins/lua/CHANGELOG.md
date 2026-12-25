@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3
+
+- Remove a wrong statement about formatters from the README.
+
 ## 1.1.2
 
 - Adopt the versioned plugin manifest and repository layout.

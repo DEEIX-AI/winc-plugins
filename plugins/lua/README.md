@@ -3,7 +3,7 @@
 English · [简体中文](README.zh-CN.md)
 
 Run Lua files with Lua or LuaJIT, and build and install rocks with LuaRocks. Winc already chooses a
-language server and a formatter for Lua, so this plugin declares neither.
+language server for Lua, so this plugin does not declare one.
 
 ## Requirements
 

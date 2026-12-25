@@ -2,8 +2,7 @@
 
 [English](README.md) · 简体中文
 
-在 Winc 中运行 Ruby 文件，使用 Bundler 安装 gem，并运行 Rake 任务与测试。Winc 已经为 Ruby 自动选择
-语言服务器与格式化工具，因此本插件不声明这两项。
+在 Winc 中运行 Ruby 文件，使用 Bundler 安装 gem，并运行 Rake 任务与测试。
 
 ## 所需程序
 

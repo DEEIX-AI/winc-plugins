@@ -5,7 +5,7 @@
   "license": "MIT",
   "id": "winc.haskell",
   "name": "%plugin.name%",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "winc": ">=0.2.713",
   "description": "%plugin.description%",
   "permissions": [

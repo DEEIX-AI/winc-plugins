@@ -2,8 +2,7 @@
 
 [English](README.md) · 简体中文
 
-使用 `swift` 命令运行单个 Swift 文件，并构建、运行与测试 Swift 包。Winc 已经为 Swift 自动选择语言服务器
-与格式化工具，因此本插件不声明这两项。
+使用 `swift` 命令运行单个 Swift 文件，并构建、运行与测试 Swift 包。
 
 ## 所需程序
 

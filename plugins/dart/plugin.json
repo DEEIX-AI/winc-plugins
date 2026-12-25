@@ -5,7 +5,7 @@
   "license": "MIT",
   "id": "winc.dart",
   "name": "%plugin.name%",
-  "version": "1.1.2",
+  "version": "1.2.0",
   "winc": ">=0.2.713",
   "description": "%plugin.description%",
   "permissions": [
@@ -223,6 +223,9 @@
           "projectFiles": [".metadata", "ios/Runner.xcodeproj", "macos/Runner.xcodeproj", "windows/runner", "linux/runner"]
         }
       }
+    ],
+    "languageServers": [
+      { "language": "dart", "command": "dart", "args": ["language-server", "--protocol=lsp"] }
     ],
     "keybindings": [{ "key": "ctrl+alt+n", "command": "winc.dart.run-file", "language": "dart" }],
     "buttons": [

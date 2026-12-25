@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2
+
+- Remove a wrong statement about language servers and formatters from the README.
+
 ## 1.1.1
 
 - Adopt the versioned plugin manifest and repository layout.

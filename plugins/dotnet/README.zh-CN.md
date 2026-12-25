@@ -2,8 +2,7 @@
 
 [English](README.md) · 简体中文
 
-使用 `dotnet` 命令运行、构建、测试、发布与监视 C#、F# 和 Visual Basic 项目，并运行单个 C# 文件与 F# 脚本。Winc
-已经为 C# 与 F# 自动选择语言服务器与格式化工具，因此本插件不声明这两项。
+使用 `dotnet` 命令运行、构建、测试、发布与监视 C#、F# 和 Visual Basic 项目，并运行单个 C# 文件与 F# 脚本。
 
 ## 所需程序
 

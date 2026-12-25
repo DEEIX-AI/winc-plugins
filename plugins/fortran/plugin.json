@@ -5,8 +5,8 @@
   "license": "MIT",
   "id": "winc.fortran",
   "name": "%plugin.name%",
-  "version": "1.1.2",
-  "winc": ">=0.2.713",
+  "version": "1.2.0",
+  "winc": ">=0.3.539",
   "description": "%plugin.description%",
   "permissions": [
     { "kind": "process", "command": "sh" },
@@ -146,6 +146,7 @@
         "problemPattern": "run"
       }
     ],
+    "keybindings": [{ "key": "ctrl+alt+n", "command": "winc.fortran.run-file", "language": "fortran" }],
     "buttons": [
       {
         "command": "winc.fortran.run-file",

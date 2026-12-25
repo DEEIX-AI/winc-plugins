@@ -2,8 +2,7 @@
 
 [English](README.md) · 简体中文
 
-使用 R 工具链运行 R 脚本、打开 R 控制台、恢复 renv 依赖并渲染 R Markdown 文档。Winc 已经为 R 自动选择
-语言服务器与格式化工具，因此本插件不声明这两项。
+使用 R 工具链运行 R 脚本、打开 R 控制台、恢复 renv 依赖并渲染 R Markdown 文档。
 
 ## 所需程序
 

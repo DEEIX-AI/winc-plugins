@@ -2,8 +2,8 @@
 
 [English](README.md) · 简体中文
 
-运行 Dart 文件，测试、分析与格式化 Dart 包，并运行、测试与构建 Flutter 应用。Winc 已经为 Dart 自动选择语言
-服务器与格式化工具，因此本插件不声明这两项。
+运行 Dart 文件，测试、分析与格式化 Dart 包，并运行、测试与构建 Flutter 应用。Dart SDK 的语言服务器提供
+补全、跳转、问题与「格式化文档」。
 
 ## 所需程序
 
@@ -11,9 +11,10 @@
 
 | 程序          | 系统            | 用途                                   |
 | ------------- | --------------- | -------------------------------------- |
-| `dart`        | macOS 与 Linux  | Dart 命令                              |
+| `dart`        | macOS 与 Linux  | Dart 命令与语言服务器                  |
 | `flutter`     | macOS 与 Linux  | Flutter 命令                           |
 | `powershell`  | Windows         | Dart 命令，由其启动 `dart`             |
+| `dart.exe`    | Windows         | 语言服务器                             |
 | `flutter.bat` | Windows         | Flutter 命令                           |
 
 在 Windows 上，Dart SDK 中的 `dart` 为 `dart.exe`，Flutter SDK 中的 `dart` 则为 `dart.bat`，因此 Dart 命令经由
@@ -51,6 +52,9 @@ macOS 的 Xcode。
 `windows/runner` 或 `linux/runner`。项目命令位于文件树的目录右键菜单中。项目含有 `pubspec.yaml` 时，Dart 文件的
 插件栏上还有「Dart：运行测试」按钮，在 Flutter 应用中还有「Flutter：运行」按钮。
 
+**语言服务器。** 在 Winc 设置中开启语言服务器后，Winc 会在打开 Dart 文件时提议启动 `dart language-server`。
+语言服务器默认关闭。设置中自行填写的服务器命令优先。
+
 **构建目标。** 首次运行「Flutter：构建」时询问构建目标：Android APK、iOS、Web、macOS、Windows 或 Linux。
 所选的值按项目记住。选择命令时按住 ⌥（Windows 与 Linux 上为 Alt）即可修改。iOS 与 macOS 只能在 Mac 上构建，
 Windows 只能在 Windows 上构建，Linux 只能在 Linux 上构建。
@@ -63,7 +67,9 @@ Windows 只能在 Windows 上构建，Linux 只能在 Linux 上构建。
 
 ## 已知限制
 
-- 「格式化项目」会改写项目目录中的全部 Dart 文件。开启保存时格式化后，Winc 会自行格式化当前文件。
+- 在 Windows 上，Winc 只查找 `dart.exe` 作为语言服务器。使用 Flutter SDK 的 `dart.bat` 时，请在 Winc 设置中为
+  Dart 填写服务器命令 `dart language-server --protocol=lsp`。
+- 「格式化项目」会改写项目目录中的全部 Dart 文件。只格式化当前文件时，请使用「格式化文档」。
 - 「Dart：运行测试」与「Dart：运行文件」不适用于导入 Flutter 的代码。Flutter 应用请使用 Flutter 命令。
 - 不含上述任何文件的 Flutter 项目，例如很早以前创建的项目，不会出现 Flutter 命令。在项目目录中执行
   `flutter create .` 即可补齐缺少的文件。
