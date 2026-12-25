@@ -26,12 +26,14 @@ const GUTTER: i64 = 28;
 const SIDE: i64 = 48;
 /// 没有数字时编号一栏的高度（逻辑像素）。
 const NUMBER: i64 = 16;
-/// Markdown 正文的最大宽度（逻辑像素）。
-const MEASURE: i64 = 760;
+/// 代码框左缘到其中文字的距离（逻辑像素），输出和 Markdown 正文按它缩进。
+const INSET: i64 = 10;
+/// 代码框上缘低于按钮上缘的距离（逻辑像素），使第一行文字与按钮的图标居中对齐。
+const DROP: i64 = 2;
 /// 一行中相邻部分的间距（逻辑像素）。
 const GAP: i64 = 8;
-/// 正文两侧的两列与三列之间的空隙之和（逻辑像素）。
-const MARGINS: i64 = GUTTER + SIDE + 2 * GAP;
+/// 输出两侧的两列、缩进与三列之间的空隙之和（逻辑像素）。
+const MARGINS: i64 = GUTTER + INSET + SIDE + 2 * GAP;
 /// 页面内容一栏在第一次绘制之前和之后的最大宽度（逻辑像素）。
 const UNDRAWN: f64 = 720.0;
 const WIDE: f64 = 1200.0;
@@ -340,16 +342,16 @@ impl Page {
             return false;
         }
         let separate = limits.code_inputs.is_some();
-        // 每个单元格有外框、一行、按钮、正文和菜单，代码单元格还有输出行、编号和输出区域。
-        // 输出行有了内容时再加上内容和右侧空白。
-        let mut nodes = 5 * cells.len();
+        // 每个单元格至少有六个节点：外框、一行、按钮、正文、菜单和一处空白。代码单元格还有正文一列、
+        // 输出行、编号和输出区域。输出行有了内容时再加上内容和右侧空白。
+        let mut nodes = 6 * cells.len();
         if separate && nodes > limits.nodes {
             return false;
         }
         let (mut editors, mut chars) = (0, 0);
         for cell in cells {
             if separate && cell.kind == "code" {
-                nodes += OUTPUT;
+                nodes += 1 + OUTPUT;
                 if nodes > limits.nodes {
                     return false;
                 }
@@ -555,7 +557,7 @@ impl Page {
     fn marker(&self, key: &str, height: i64) -> Value {
         let id = self.name(key, "number");
         let Some(cell) = self.book().cell(key) else {
-            return blank(GUTTER).with("id", id);
+            return blank(GUTTER + INSET).with("id", id);
         };
         let label = self.prompt(cell);
         let live = self.session.collector_id(key);
@@ -584,7 +586,7 @@ impl Page {
         if stale {
             body.push_str(r##"<circle cx="14" cy="20" r="2.5" fill="#e2a336"/>"##);
         }
-        let mut node = drawing(GUTTER, height, &body).with("id", id);
+        let mut node = drawing(GUTTER + INSET, height, &body).with("id", id);
         if stale {
             node.set(
                 "hotspots",
@@ -896,11 +898,17 @@ impl Page {
                     text(tr("markdownLimit")).with("muted", true)
                 })
         };
-        let mut line = vec![self.lead(key), body];
-        let spare = self.width as i64 - MARGINS - MEASURE - GAP;
-        if card.get("activate").is_some() && spare > 0 {
-            line.push(blank(spare));
+        let mut line = vec![self.lead(key)];
+        let preview = card.get("activate").is_some();
+        if preview {
+            line.push(blank(INSET - GAP));
         }
+        // 标题的行高不小于按钮，不需要下移。
+        line.push(if preview && source.trim_start().starts_with('#') {
+            body
+        } else {
+            boxed(vec![drawing(1, DROP, ""), body]).with("gap", 0)
+        });
         line.push(self.menu(key, index));
         let mut children = vec![row(line)];
         if let Some(output) = output {
