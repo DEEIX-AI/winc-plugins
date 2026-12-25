@@ -2,8 +2,8 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Run Lua files with Lua or LuaJIT, and build and install rocks with LuaRocks. Winc already chooses a
-language server for Lua, so this plugin does not declare one.
+Run Lua files with Lua or LuaJIT, and build and install rocks with LuaRocks. The plugin also
+provides the language server for Lua.
 
 ## Requirements
 
@@ -59,6 +59,16 @@ line.
 
 The program Run File uses. LuaJIT implements Lua 5.1, so code that needs a newer Lua version fails
 with it.
+
+## Language server
+
+Language servers are off by default. When they are on, Winc uses this plugin for them even while the
+plugin itself is off, and installs the plugin when it is needed.
+
+**Language server.** Winc starts `lua-language-server` for Lua files.
+
+Winc shows the install command when a program is missing. A command of your own in the Winc settings
+comes first.
 
 ## Known limits
 

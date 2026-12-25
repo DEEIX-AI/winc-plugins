@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+
+- Provide the LaTeX language server.
+- Requires Winc 0.4.0 or later.
+
 ## 1.1.1
 
 - Adopt the versioned plugin manifest and repository layout.

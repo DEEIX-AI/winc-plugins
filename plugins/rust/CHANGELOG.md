@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- Provide the Rust language servers.
+- Provide the LLDB debugger for Rust.
+- Requires Winc 0.4.0 or later.
+
 ## 1.1.3
 
 - The iterator chain snippet offers a list of adapters.

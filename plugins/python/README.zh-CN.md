@@ -3,8 +3,8 @@
 [English](README.md) · 简体中文
 
 在 Winc 中运行 Python 文件、模块、项目、测试与笔记本，使用 Ruff 与 mypy 检查代码与类型，使用 venv、uv、
-Poetry 或 conda 管理项目的环境，并提供常用的 Python 代码片段。Winc 已经为 Python 自动选择语言服务器与格式化
-工具，因此本插件不声明这两项。
+Poetry 或 conda 管理项目的环境，并提供常用的 Python 代码片段。本插件还提供 Python 的语言服务器
+与调试器。
 
 ## 所需程序
 
@@ -151,6 +151,18 @@ pytest 时运行形如 `tests/test_app.py::TestLogin::test_password` 的节点�
 在终端输出中，形如 `File "app.py", line 3` 的回溯行与形如 `tests/test_app.py:7: AssertionError` 的 pytest
 位置会成为链接。按住 ⌘（Windows 与 Linux 上为 Ctrl）点击即可打开文件并跳转到该行。形如 `app.py:1:8: F401 [*] ...` 的 Ruff 问题
 与形如 `app.py:12:5: error: ...  [arg-type]` 的 mypy 问题显示在编辑器中。
+
+## 语言服务器与调试器
+
+语言服务器与调试默认关闭。开启后，即使本插件处于关闭状态，Winc 也会使用其中的声明，并在需要时自动安装本插件。
+
+**语言服务器。** 依次选用已安装的 `basedpyright-langserver`、`pyright-langserver`、`ty` 与 `pylsp` 中的第一个，用于 Python
+文件。可另外添加 Ruff 作为第二个服务器。
+
+**调试器。** 以项目的解释器启动 `debugpy`，调试当前 Python 文件，或 `.winc/run.json` 中类型为 `python` 的配置。
+安装命令为 `python3 -m pip install debugpy`。
+
+缺少程序时，Winc 会显示安装命令。Winc 设置中自行填写的命令优先。
 
 ## 已知限制
 

@@ -4,7 +4,9 @@ Declarative plugins for [Winc](https://github.com/DEEIX-AI/Winc) that add run bu
 test commands, problem matching and project tools for popular languages and toolchains.
 
 The plugins call the tools you already have, such as compilers, package managers, `git` and
-`curl`. They never download or install anything themselves. Each plugin folder has a
+`curl`. They never download or install anything themselves.
+The C & C++, Go, JavaScript & TypeScript, LaTeX, Lua, Python and Rust plugins also provide the
+language servers and debuggers that Winc uses for these languages. Each plugin folder has a
 `README.md` that lists the programs it needs and how to install them on macOS, Linux and
 Windows.
 
@@ -120,6 +122,8 @@ single plugin, use `winc plugin pack plugins/python`.
 构建与测试命令、问题定位和项目工具。
 
 插件只调用本机已有的程序，例如编译器、包管理器、`git` 和 `curl`，自身不会下载或安装任何内容。
+C 与 C++、Go、JavaScript 与 TypeScript、LaTeX、Lua、Python 和 Rust 插件还提供 Winc 为这些语言使用的语言
+服务器与调试器。
 
 每个插件目录中的 `README.md` 列出它需要的程序，以及在 macOS、Linux 和 Windows 上的安装方法。
 插件介绍翻译和更新日志可按需提供。运行 `python3 scripts/validate.py` 可检查必要文件、清单结构和引用文件，检查通过不代表插件安全或许可证授权有效。
