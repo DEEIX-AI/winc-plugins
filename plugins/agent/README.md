@@ -346,9 +346,11 @@ For a folder on an SSH host, Winc can only open a terminal on this machine. The 
 - The terminal module of Winc, for the commands of the agent and for the sign in commands.
 
 The plugin starts the agent programs and `npm` itself, so it asks for the permission to start
-programs. It also asks for the permission to change files in the workspace. The agents run commands
-and change files on your behalf under your account, so connect only agents you trust. What you type, and the files the agent reads, go to the service of the
-agent.
+programs. It also asks for the permission to change files and for access to all files, because the
+`ssh` terminals for a host start in the plugin folder, which is outside the workspace. The plugin
+reads and writes files for an agent only inside the workspace folder. The agents run commands and
+change files on your behalf under your account, so connect only agents you trust. What you type, and
+the files the agent reads, go to the service of the agent.
 
 The plugin runs as the native program `.winc-bin/winc-agent` (`.exe` on Windows) in the plugin
 folder. To build it, run `cargo build --release` and copy `winc-agent` from `target/release` into

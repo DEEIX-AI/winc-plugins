@@ -591,7 +591,7 @@ pub fn run_auth_terminal(ctx: &Ctx, at: usize) {
     let env: Vec<(String, String)> = env
         .into_iter()
         .filter(|(name, _)| {
-            !["PATH", "HOME"]
+            !["PATH", "HOME", "USERPROFILE"]
                 .iter()
                 .any(|known| known.eq_ignore_ascii_case(name))
         })
