@@ -574,17 +574,17 @@ fn reload(ctx: &Ctx) {
         state.review_seq += 1;
         state.review_seq
     };
-    let Ok(list) = winc::list_changes(&ctx.host, &Cancel::default()) else {
+    let Ok(mut list) = winc::list_changes(&ctx.host, &Cancel::default()) else {
         return;
     };
-    let drawn: Vec<Change> = {
-        let mut state = ctx.lock();
-        if state.review_seq != seq {
+    let current = |state: &State| state.review_seq == seq;
+    let rows = {
+        let state = ctx.lock();
+        if !current(&state) {
             return;
         }
         // A file is reviewed in the chat that wrote it last. The edits that a chat reports tell
         // its own changes apart when several chats wrote the file.
-        let mut list = list;
         let chats = ctx.chats();
         list.retain(|change| {
             let own = state.changes.iter().find(|c| c.path == change.path);
@@ -592,32 +592,30 @@ fn reload(ctx: &Ctx) {
             !chats.is_of_other(&change.path, state.chat)
                 && !(reported && chats.is_shared(&change.path))
         });
-        drop(chats);
-        state.set_changes(list);
-        let rows = if state.changes_open { MAX_COUNTED } else { 1 };
-        let hidden = state.changes.len() > 1 && !state.changes_open;
-        let listed = state.changes.iter().take(rows).filter(|_| !hidden);
-        listed
-            .filter(|change| change.winc_created.is_some())
-            .cloned()
-            .collect()
+        match (state.changes_open, list.len()) {
+            (true, _) => MAX_COUNTED,
+            (_, 1) => 1,
+            _ => 0,
+        }
     };
-    page::touch(ctx, &[Dirty::Review]);
-    // The rows show their counts, which Winc does not report.
-    for row in drawn {
-        let Some(counts) = winc_counts(ctx, &row.path) else {
-            continue;
-        };
+    // The rows show their counts, which Winc does not report. They are read before the rows are
+    // listed, so that no row appears without its count.
+    let counts: Vec<_> = (list.iter().take(rows))
+        .filter_map(|change| Some((change.path.clone(), winc_counts(ctx, &change.path)?)))
+        .collect();
+    {
         let mut state = ctx.lock();
-        if state.review_seq != seq {
+        if !current(&state) {
             return;
         }
-        if let Some(change) = state.changes.iter_mut().find(|c| c.id == row.id) {
-            change.winc_counts = Some(counts);
-            drop(state);
-            page::touch(ctx, &[Dirty::Review]);
+        state.set_changes(list);
+        for (path, counts) in counts {
+            if let Some(change) = state.changes.iter_mut().find(|c| c.path == path) {
+                change.winc_counts = Some(counts);
+            }
         }
     }
+    page::touch(ctx, &[Dirty::Review]);
 }
 
 /// The lines added and removed in a file since the baseline of Winc.
