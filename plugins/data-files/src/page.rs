@@ -24,6 +24,8 @@ use winc_plugin::{Call, Fault, Handler, Host, Reply, RpcError};
 
 /// How long a document must be left alone before it is read again.
 const SETTLE: Duration = Duration::from_millis(150);
+/// The pause in typing after which a JSONPath without results is shown as such.
+const TYPING: Duration = Duration::from_millis(600);
 const FILE_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a page waits for what the last page of its document keeps.
 const KEPT_TIMEOUT: Duration = Duration::from_secs(1);
@@ -229,6 +231,7 @@ impl Handler for Plugin {
                     data: Data::default(),
                     open: Open::default(),
                     query: String::new(),
+                    typed: None,
                     hits: Hits::default(),
                     shown: STEP,
                     selected: None,
@@ -351,6 +354,8 @@ struct View {
     data: Data,
     open: Open,
     query: String,
+    /// A JSONPath without results that waits for a pause in typing.
+    typed: Option<String>,
     hits: Hits,
     /// How many search results are shown.
     shown: usize,
@@ -663,11 +668,21 @@ impl View {
         let mut queue = VecDeque::new();
         loop {
             if queue.is_empty() {
-                match events.recv_timeout(if stale { SETTLE } else { Duration::MAX }) {
+                let wait = match (stale, &self.typed) {
+                    (true, _) => SETTLE,
+                    (_, Some(_)) => TYPING,
+                    _ => Duration::MAX,
+                };
+                match events.recv_timeout(wait) {
                     Ok(event) => queue.push_back(event),
                     Err(RecvTimeoutError::Timeout) => {
-                        stale = false;
-                        self.reload();
+                        if stale {
+                            stale = false;
+                            self.reload();
+                        } else {
+                            self.settle();
+                            self.draw();
+                        }
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => {
@@ -749,10 +764,12 @@ impl View {
         self.draw();
     }
 
-    fn search(&mut self) {
-        let Some(root) = &self.data.root else { return };
-        let query = self.query.trim();
+    fn hits(&self, query: &str) -> Hits {
         let mut hits = Hits::default();
+        let Some(root) = &self.data.root else {
+            return hits;
+        };
+        let query = query.trim();
         hits.invalid = !query.is_empty()
             && !find(root, query, &mut |path, _| {
                 hits.total += 1;
@@ -760,11 +777,33 @@ impl View {
                     hits.paths.push(path.clone());
                 }
             });
-        self.hits = hits;
+        hits
+    }
+
+    fn search(&mut self) {
+        self.hits = self.hits(&self.query);
+        let Some(root) = &self.data.root else { return };
         if let Some(path) = &mut self.selected {
             while root.at_path(path).is_none() {
                 path.pop();
             }
+        }
+    }
+
+    fn show_hits(&mut self, query: String, hits: Hits) {
+        self.note = None;
+        self.query = query;
+        self.hits = hits;
+        self.shown = STEP;
+        self.selected = (!self.searching()).then(Path::new);
+        self.group = None;
+    }
+
+    /// Shows that the path that waits for a pause in typing finds nothing.
+    fn settle(&mut self) {
+        if let Some(query) = self.typed.take() {
+            let hits = self.hits(&query);
+            self.show_hits(query, hits);
         }
     }
 
@@ -866,17 +905,19 @@ impl View {
         let id = p["id"].as_str().unwrap_or_default();
         if matches!(method, "winc/click" | "winc/change" | "winc/key") {
             self.note = None;
+            self.settle();
         }
         match (method, id) {
             ("winc/input", "find") => {
                 let query = p["value"].as_str().unwrap_or_default();
+                self.typed = None;
                 if query != self.query {
-                    self.note = None;
-                    self.query = query.to_owned();
-                    self.shown = STEP;
-                    self.selected = (!self.searching()).then(Path::new);
-                    self.group = None;
-                    self.search();
+                    let hits = self.hits(query);
+                    if hits.total == 0 && is_path(query.trim()) {
+                        self.typed = Some(query.to_owned());
+                    } else {
+                        self.show_hits(query.to_owned(), hits);
+                    }
                 }
             }
             ("winc/key", "find") => self.key(p["key"].as_str().unwrap_or_default()),
