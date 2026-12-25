@@ -2,8 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Run Haskell files with `runghc`, and build, run and test Cabal and Stack projects. Winc already
-chooses a language server and a formatter for Haskell, so this plugin declares neither.
+Run Haskell files with `runghc`, and build, run and test Cabal and Stack projects.
 
 ## Requirements
 

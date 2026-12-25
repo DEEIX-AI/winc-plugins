@@ -2,9 +2,8 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Run PHP files, start PHP's built-in web server, run Composer commands and run the project's
-PHPUnit tests. Winc already chooses a language server and a formatter for PHP, so this plugin
-declares neither.
+Run PHP files, start PHP's built-in web server, run Composer commands and run the project's PHPUnit
+tests.
 
 ## Requirements
 

@@ -2,8 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Run Perl scripts, check their syntax and run the project's tests with `prove`. Winc already
-chooses a language server and a formatter for Perl, so this plugin declares neither.
+Run Perl scripts, check their syntax and run the project's tests with `prove`.
 
 ## Requirements
 

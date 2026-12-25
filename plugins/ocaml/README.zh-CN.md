@@ -2,8 +2,7 @@
 
 [English](README.md) · 简体中文
 
-使用 `ocaml` 顶层环境运行 OCaml 文件，并构建、运行、测试与格式化 dune 项目。Winc 已经为 OCaml 自动选择
-语言服务器与格式化工具，因此本插件不声明这两项。
+使用 `ocaml` 顶层环境运行 OCaml 文件，并构建、运行、测试与格式化 dune 项目。
 
 ## 所需程序
 

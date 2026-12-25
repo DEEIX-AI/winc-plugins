@@ -2,8 +2,8 @@
 
 [English](README.md) · 简体中文
 
-使用 Lua 或 LuaJIT 运行 Lua 文件，并使用 LuaRocks 构建与安装 rock。Winc 已经为 Lua 自动选择语言服务器与
-格式化工具，因此本插件不声明这两项。
+使用 Lua 或 LuaJIT 运行 Lua 文件，并使用 LuaRocks 构建与安装 rock。Winc 已经为 Lua 自动选择语言服务器，
+因此本插件不声明。
 
 ## 所需程序
 

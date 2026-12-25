@@ -2,8 +2,7 @@
 
 [English](README.md) · 简体中文
 
-运行 Elixir 脚本，以及编译、测试和运行 Mix 项目，包括启动 Phoenix 服务器。Winc 已经为 Elixir 自动选择语言
-服务器与格式化工具，因此本插件不声明这两项。
+运行 Elixir 脚本，以及编译、测试和运行 Mix 项目，包括启动 Phoenix 服务器。
 
 ## 所需程序
 

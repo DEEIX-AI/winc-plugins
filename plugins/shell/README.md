@@ -2,9 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Run sh, bash, zsh and PowerShell scripts from Winc, and check shell scripts with ShellCheck. Winc
-already chooses language servers and formatters for these languages, so this plugin declares
-neither.
+Run sh, bash, zsh and PowerShell scripts from Winc, and check shell scripts with ShellCheck.
 
 ## Requirements
 

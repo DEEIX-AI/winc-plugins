@@ -2,8 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Run Ruby files, install gems with Bundler, and run Rake tasks and tests from Winc. Winc already
-chooses a language server and a formatter for Ruby, so this plugin declares neither.
+Run Ruby files, install gems with Bundler, and run Rake tasks and tests from Winc.
 
 ## Requirements
 
