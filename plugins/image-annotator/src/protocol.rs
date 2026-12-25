@@ -49,12 +49,12 @@ pub fn fault_key(fault: Fault) -> &'static str {
     }
 }
 
-/// The widest a page is shown without zoom.
-const SHOWN_WIDTH: f64 = 860.0;
+/// The image width up to which the tools have their base size.
+const BASE_WIDTH: f64 = 860.0;
 
-/// The tools for an image of `width` pixels, sized to look alike on screen for every image.
+/// The tools for an image of `width` pixels, larger on wider images.
 fn tools(width: f64) -> Value {
-    let factor = (width / SHOWN_WIDTH).max(0.5);
+    let factor = (width / BASE_WIDTH).max(1.0);
     let scaled = |size: f64, most: f64| (size * factor).round().min(most);
     let line = scaled(2.0, 200.0);
     json!([
@@ -366,7 +366,7 @@ impl State {
             Some(caps) => match Location::parse(p) {
                 Ok(loc) => {
                     self.tabs.insert(tab, loc);
-                    view_nodes(caps, SHOWN_WIDTH)
+                    view_nodes(caps, BASE_WIDTH)
                 }
                 Err(_) => json!([{"type":"text","tone":"error","text":host.tr("location")}]),
             },
