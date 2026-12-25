@@ -2,8 +2,8 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Run Dart files, test, analyze and format Dart packages, and run, test and build Flutter apps. Winc
-already chooses a language server and a formatter for Dart, so this plugin declares neither.
+Run Dart files, test, analyze and format Dart packages, and run, test and build Flutter apps. The
+language server of the Dart SDK adds completion, navigation, problems and Format Document.
 
 ## Requirements
 
@@ -11,9 +11,10 @@ The plugin starts these programs:
 
 | Program       | Platform        | Used for                                  |
 | ------------- | --------------- | ----------------------------------------- |
-| `dart`        | macOS and Linux | The Dart commands                         |
+| `dart`        | macOS and Linux | The Dart commands and the language server |
 | `flutter`     | macOS and Linux | The Flutter commands                      |
 | `powershell`  | Windows         | The Dart commands, which then start `dart` |
+| `dart.exe`    | Windows         | The language server                       |
 | `flutter.bat` | Windows         | The Flutter commands                      |
 
 On Windows, `dart` is `dart.exe` in the Dart SDK but `dart.bat` in the Flutter SDK, so the Dart
@@ -53,6 +54,10 @@ need a file that `flutter create` writes: `.metadata`, `ios/Runner.xcodeproj`,
 folder menu of the file tree. In Dart files the plugin toolbar also shows Dart: Run Tests when the
 project has `pubspec.yaml`, and Flutter: Run in Flutter apps.
 
+**Language server.** Winc offers to start `dart language-server` for Dart files when language servers
+are turned on in the Winc settings. They are off by default. A server command of your own in the
+settings takes precedence.
+
 **Build target.** Flutter: Build asks for the target the first time: Android APK, iOS, Web, macOS,
 Windows or Linux. The choice is remembered for the project. Hold ⌥ (Alt on Windows and Linux) while
 choosing the command to change it. iOS and macOS build only on a Mac, Windows only on Windows and
@@ -68,8 +73,11 @@ and Linux) and click to open the file at that line.
 
 ## Known limits
 
-- Format Project rewrites every Dart file in the project folder. Winc formats the current file on
-  its own when format on save is on.
+- On Windows, Winc finds only `dart.exe` for the language server. With the `dart.bat` of the Flutter
+  SDK, enter `dart language-server --protocol=lsp` as the server command for Dart in the Winc
+  settings.
+- Format Project rewrites every Dart file in the project folder. Use Format Document for the current
+  file.
 - Dart: Run Tests and Dart: Run File do not work for code that imports Flutter. Use the Flutter
   commands for Flutter apps.
 - Flutter projects without any of the files above, for example very old projects, do not get the
