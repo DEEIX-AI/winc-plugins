@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
-use winc_plugin::{Fault, Host, Init, Messages, Reply, RpcError, ViewCaps, number, wire};
+use winc_plugin::{Fault, Host, Init, Messages, Reply, RpcError, ViewCaps, has, number, wire};
 
 pub use server::serve;
 pub use view::worker;
@@ -78,6 +78,8 @@ fn cursor(p: &Value) -> Result<(usize, usize), RpcError> {
 #[derive(Default)]
 struct Config {
     enabled: bool,
+    /// Whether Winc repeats a layout when the page asks for it.
+    refresh: bool,
     spec: Value,
 }
 impl Config {
@@ -86,8 +88,10 @@ impl Config {
             Some(caps) => {
                 let mut spec = caps.to_value();
                 spec["locale"] = json!(init.locale());
+                let node = &init.capabilities()["nodeProperties"]["documentView"];
                 Self {
                     enabled: true,
+                    refresh: has(node, "layoutRevision"),
                     spec,
                 }
             }
@@ -95,12 +99,15 @@ impl Config {
         }
     }
 
-    fn render(&self, host: &Host, tab: u64) {
-        let node = if self.enabled {
+    fn render(&self, host: &Host, tab: u64, layout: u64) {
+        let mut node = if self.enabled {
             json!({"type":"documentView","id":NODE,"version":1,"formats":self.spec["formats"],"features":self.spec["features"]})
         } else {
             json!({"type":"text","tone":"error","text":host.tr("upgrade")})
         };
+        if self.refresh {
+            node["layoutRevision"] = json!(layout);
+        }
         host.notify("winc/render", json!({"page":PAGE,"tab":tab,"nodes":[node]}));
     }
 }

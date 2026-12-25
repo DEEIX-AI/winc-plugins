@@ -27,7 +27,7 @@ the document and the files it uses, and writes only page images to a temporary f
 Relative paths start at the file that contains them. Paths with a leading `/` start at the project
 folder that is open in Winc, or at the folder of the document. Unsaved text of open files is used.
 
-After a change in an included file, the preview updates with the next edit of the document.
+The preview also updates when an included file is saved in Winc or changes in the open folder.
 Packages must already be in Typst's local package folders, because the plugin does not download
 them.
 

@@ -21,12 +21,16 @@ type Version = (SystemTime, u64);
 // Binary files the last layouts read, with the state of the file on disk.
 static FILES: LazyLock<Mutex<HashMap<PathBuf, (Version, Bytes)>>> = LazyLock::new(Mutex::default);
 
+// Every file the current layout asked for, also those that are missing.
+static USED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
 fn version(path: &Path) -> Option<Version> {
     let meta = path.metadata().ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
 
 fn include(path: &Path) -> FileResult<Bytes> {
+    USED.lock().unwrap().push(path.into());
     let version = version(path);
     let mut files = FILES.lock().unwrap();
     if let Some((known, bytes)) = files.get(path)
@@ -51,6 +55,7 @@ fn include(path: &Path) -> FileResult<Bytes> {
 }
 
 fn remote_include(path: &Path) -> FileResult<Bytes> {
+    USED.lock().unwrap().push(path.into());
     read(path).map(|(Read::Text(bytes) | Read::Binary(bytes))| bytes)
 }
 
@@ -386,6 +391,9 @@ pub fn worker() {
         };
         let compiled = layout && response.is_ok();
         let mut body = response.unwrap_or_else(|e| json!({"error":e.to_value(&MESSAGES)}));
+        if layout {
+            body["files"] = json!(std::mem::take(&mut *USED.lock().unwrap()));
+        }
         use std::io::Write;
         if !pixels.is_empty() {
             body["pixels"] = json!(pixels.len());

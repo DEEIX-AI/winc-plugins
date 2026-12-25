@@ -91,12 +91,41 @@ struct Active {
     cancelled: bool,
 }
 
+/// The pause between the last change in an included file and the new layout. Winc reads changed
+/// files again in that time, and reports a save as a change on disk too.
+const SETTLE: Duration = Duration::from_millis(200);
+/// The longest wait for that pause while a file keeps changing.
+const LONGEST: Duration = Duration::from_secs(1);
+
+struct Tab {
+    document: u64,
+    /// Goes up with every layout the page asks for.
+    layout: u64,
+    /// When the page asks for the next one, and the latest time for that.
+    refresh: Option<(Instant, Instant)>,
+}
+
+/// Whether a change of `changed` affects the file `included`: the same path or a folder above it.
+/// Upper and lower case count as equal, some disks do not tell them apart.
+fn affects(changed: &Value, included: &Value) -> bool {
+    let path = |file: &Value| {
+        let path = file["remote"]["path"].as_str().or(file["path"].as_str());
+        path.map(|p| std::path::PathBuf::from(p.to_lowercase()))
+    };
+    changed["remote"]["host"] == included["remote"]["host"]
+        && path(changed).is_some_and(|p| path(included).is_some_and(|i| i.starts_with(p)))
+}
+
 struct Server {
     host: Host,
     config: Config,
-    tabs: HashMap<u64, u64>,
+    tabs: HashMap<u64, Tab>,
     docs: Documents,
     mounts: HashMap<u64, u64>,
+    /// Included files of every view.
+    files: HashMap<u64, Vec<Value>>,
+    /// Whether Winc reports changed files.
+    watching: bool,
     workers: HashMap<u64, Process>,
     idle: Option<Process>,
     queue: VecDeque<Job>,
@@ -118,6 +147,8 @@ impl Server {
             tabs: HashMap::new(),
             docs: Documents::default(),
             mounts: HashMap::new(),
+            files: HashMap::new(),
+            watching: false,
             workers: HashMap::new(),
             idle: None,
             queue: VecDeque::new(),
@@ -200,8 +231,56 @@ impl Server {
         }
         if snapshot.is_none() {
             self.mounts.remove(&view);
+            self.files.remove(&view);
             self.report(view, None, vec![]);
         }
+    }
+
+    /// Asks for changes of files only while a view includes any.
+    fn watch(&mut self) {
+        let wanted = self.config.refresh && self.files.values().any(|files| !files.is_empty());
+        if self.watching != wanted {
+            self.watching = wanted;
+            let patterns = wanted.then_some(["*"]);
+            self.host
+                .request_then("winc/watchFiles", json!({"patterns":patterns}), |_, _| {});
+        }
+    }
+
+    /// Plans a new layout of the pages that include the file, or any file without one.
+    fn changed(&mut self, file: Option<&Value>) {
+        if !self.config.refresh {
+            return;
+        }
+        for (view, files) in &self.files {
+            let hit = match file {
+                Some(p) => files.iter().any(|f| affects(p, f)),
+                None => !files.is_empty(),
+            };
+            if hit && let Some(tab) = self.mounts.get(view).and_then(|t| self.tabs.get_mut(t)) {
+                let now = Instant::now();
+                let end = tab.refresh.map_or(now + LONGEST, |(_, end)| end);
+                tab.refresh = Some(((now + SETTLE).min(end), end));
+            }
+        }
+    }
+
+    /// Asks for the layouts that are due. Returns the time until the next one.
+    fn refresh(&mut self) -> Option<Duration> {
+        let now = Instant::now();
+        for (&id, tab) in &mut self.tabs {
+            if tab.refresh.is_some_and(|(at, _)| at <= now) {
+                tab.refresh = None;
+                tab.layout += 1;
+                self.config.render(&self.host, id, tab.layout);
+            }
+        }
+        let next = self
+            .tabs
+            .values()
+            .filter_map(|tab| Some(tab.refresh?.0))
+            .min()?;
+        Some(next.saturating_duration_since(now))
     }
 
     fn notify(&mut self, name: &str, p: Value) -> Result<(), RpcError> {
@@ -219,15 +298,22 @@ impl Server {
             "winc/pageOpened" if p["page"] == PAGE => {
                 let tab = number(&p["tab"])?;
                 if !self.config.enabled {
-                    self.config.render(&self.host, tab);
+                    self.config.render(&self.host, tab, 0);
                     return Ok(());
                 }
                 let id = number(&p["preview"]["document"])?;
                 if self.tabs.len() >= 1024 || self.tabs.contains_key(&tab) {
                     return Err(busy());
                 }
-                self.tabs.insert(tab, id);
-                self.config.render(&self.host, tab);
+                self.tabs.insert(
+                    tab,
+                    Tab {
+                        document: id,
+                        layout: 0,
+                        refresh: None,
+                    },
+                );
+                self.config.render(&self.host, tab, 0);
             }
             "winc/pageClosed" if p["page"] == PAGE => {
                 let tab = number(&p["tab"])?;
@@ -247,10 +333,23 @@ impl Server {
                     |j| j.name == LAYOUT && j.params["input"]["document"] == id,
                     false,
                 );
+                if name != "winc/documentOpened"
+                    && let Some(b) = self.docs.0.get(&id)
+                {
+                    let file = json!({"path":b.path,"remote":b.remote});
+                    self.changed(Some(&file));
+                }
                 if name == "winc/documentClosed" {
                     self.docs.0.remove(&id);
                 } else if name == "winc/documentOpened" || self.docs.0.contains_key(&id) {
                     self.docs.update(p, name == "winc/documentOpened")?;
+                }
+            }
+            "winc/documentSaved" => self.changed(Some(&p)),
+            "winc/filesChanged" if p["rescan"] == true => self.changed(None),
+            "winc/filesChanged" => {
+                for file in p["files"].as_array().into_iter().flatten() {
+                    self.changed(Some(file));
                 }
             }
             "winc/releaseView" => {
@@ -286,7 +385,7 @@ impl Server {
             if p["page"] != PAGE || p["id"] != NODE || input["kind"] != "document" {
                 return Err(invalid());
             }
-            if self.tabs.get(&tab) != Some(&doc)
+            if self.tabs.get(&tab).is_none_or(|t| t.document != doc)
                 || self.mounts.get(&key.0).is_some_and(|t| *t != tab)
                 || self.published(key)
                 || self.active.as_ref().is_some_and(|a| a.job.key == key)
@@ -445,6 +544,11 @@ impl Server {
                 return;
             };
             let mut target = location(&source.remote["host"], Some(Path::new(path)));
+            // A layout that ends without a result leaves only these.
+            let files = self.files.entry(key.0).or_default();
+            if !files.contains(&target) {
+                files.push(target.clone());
+            }
             if let Some(text) = self.docs.included(&target) {
                 self.answer_worker(json!({"text":text}));
             } else {
@@ -468,6 +572,16 @@ impl Server {
         let cost = a.started.elapsed();
         if layout && let Some(buffer) = doc.and_then(|id| self.docs.0.get_mut(&id)) {
             buffer.cost = cost;
+        }
+        if layout
+            && !a.cancelled
+            && let Some(list) = msg.as_ref().and_then(|m| m["files"].as_array())
+            && let Some(source) = doc.and_then(|id| self.docs.0.get(&id))
+        {
+            let host = &source.remote["host"];
+            let paths = list.iter().filter_map(Value::as_str).map(Path::new);
+            let files = paths.map(|path| location(host, Some(path))).collect();
+            self.files.insert(key.0, files);
         }
         let reply = match msg {
             None => {
@@ -655,7 +769,9 @@ pub fn serve() {
     host.spawn_stdin_reader(move |m| input.send(Event::Host(m)).is_ok());
     let mut server = Server::new(host);
     loop {
-        let event = match server.schedule(&tx) {
+        server.watch();
+        let refresh = server.refresh();
+        let event = match server.schedule(&tx).into_iter().chain(refresh).min() {
             Some(wait) => match rx.recv_timeout(wait) {
                 Ok(m) => m,
                 Err(_) => continue,
