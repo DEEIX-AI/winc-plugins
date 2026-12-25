@@ -228,8 +228,7 @@ The plugin never stores a key. In the settings, choose a file that holds only th
 reads the file each time it starts the agent and hands the key over in an environment variable of
 the agent process: `ANTHROPIC_API_KEY` for Claude Code, `CODEX_API_KEY` for Codex and
 `GEMINI_API_KEY` for Gemini CLI. Without a key file for Claude Code, `ANTHROPIC_API_KEY` is set to
-empty, so a key from the environment is not used by accident. Plugin settings marked secret are not
-available to code plugins, which is why the key is read from a file.
+empty, so a key from the environment is not used by accident.
 
 ## Installing agents
 
@@ -345,10 +344,6 @@ For a folder on an SSH host, Winc can only open a terminal on this machine. The 
   and `tar` or `unzip` to download agents and `npm` for agents published as npm packages. This
   machine needs `ssh` for hosts.
 - The terminal module of Winc, for the commands of the agent and for the sign in commands.
-- A Winc that reports capabilities revision 35 for the clickable rows, 36 for the keys of the
-  command list and the picker, and 37 for pasting and dropping images and the file chooser. An
-  older Winc keeps links in the command list, buttons in the picker, no keys, a dialog for the
-  path of an image in place of the file chooser, and no paste or drop.
 
 The plugin starts the agent programs and `npm` itself, so it asks for the permission to start
 programs. It also asks for the permission to change files in the workspace. The agents run commands
