@@ -186,11 +186,11 @@ fn button(node: &Value, width: f64) -> f64 {
     (text + icon + 28.0).max(72.0).min(width)
 }
 
-/// 控件左侧说明占的宽度。
-fn caption(node: &Value, width: f64) -> f64 {
+/// 宽 `width` 的控件左侧说明占的宽度，最多为整栏宽度 `row` 的 40%。
+fn caption(node: &Value, width: f64, row: f64) -> f64 {
     match node["label"].as_str().unwrap_or_default() {
         "" => 0.0,
-        text => (label(text) + 8.0).min(width * 0.4),
+        text => (label(text) + 8.0).min(row * 0.4).min(width),
     }
 }
 
@@ -204,10 +204,10 @@ fn widest(node: &Value) -> f64 {
 }
 
 /// 分段按钮每一项的宽度和一排放下的项数。
-fn segments(node: &Value, width: f64) -> (f64, usize) {
+fn segments(node: &Value, width: f64, row: f64) -> (f64, usize) {
     let slot = (widest(node) + 24.0).max(48.0);
     let count = node["options"].as_array().map_or(1, Vec::len).max(1);
-    let room = width - caption(node, width);
+    let room = width - caption(node, width, row);
     (slot, ((room / slot) as usize).clamp(1, count))
 }
 
@@ -225,7 +225,7 @@ fn natural(node: &Value, width: f64) -> Option<f64> {
         "select" => match node["kind"].as_str().unwrap_or("dropdown") {
             "dropdown" => (widest(node) + 44.0).max(112.0),
             "buttons" => {
-                let (slot, columns) = segments(node, width);
+                let (slot, columns) = segments(node, width, width);
                 slot * columns as f64
             }
             _ => (widest(node) + 36.0).max(80.0),
@@ -233,7 +233,7 @@ fn natural(node: &Value, width: f64) -> Option<f64> {
         "input" => 200.0,
         _ => return None,
     };
-    Some((own + caption(node, width)).ceil().min(width))
+    Some((own + caption(node, width, width)).ceil().min(width))
 }
 
 /// 竖排的高度。相邻的按钮放得下时在同一排。
@@ -278,7 +278,10 @@ fn side_by_side(nodes: &[Value], width: f64, gap: f64) -> f64 {
         let fills = own[start..end].iter().filter(|w| w.is_none()).count();
         let fill = least + (width - used) / fills.max(1) as f64;
         (start..end)
-            .map(|at| height(&nodes[at], own[at].unwrap_or(fill)))
+            .map(|at| match own[at] {
+                Some(own) => height_in(&nodes[at], own, width),
+                None => height(&nodes[at], fill),
+            })
             .fold(0.0, f64::max)
     });
     heights.sum::<f64>() + gaps
@@ -316,6 +319,11 @@ fn tabs(node: &Value, children: &[Value], width: f64) -> f64 {
 
 /// `node` 在宽度 `width` 中的高度（逻辑像素）。
 pub fn height(node: &Value, width: f64) -> f64 {
+    height_in(node, width, width)
+}
+
+/// 同 [`height`]，`node` 在宽 `row` 的横排中按内容定宽。
+fn height_in(node: &Value, width: f64, row: f64) -> f64 {
     let children = node["children"].as_array().map_or(&[][..], Vec::as_slice);
     match node["type"].as_str().unwrap_or_default() {
         "text" => {
@@ -371,13 +379,13 @@ pub fn height(node: &Value, width: f64) -> f64 {
         },
         "input" if node["multiline"] == true => {
             let text = node["value"].as_str().unwrap_or_default();
-            let room = width - caption(node, width) - 16.0;
+            let room = width - caption(node, width, row) - 16.0;
             lines(text, room / TEXT_CHAR).clamp(3.0, 12.0) * TEXT_LINE + 4.0
         }
         "slider" if node["vertical"] == true => 168.0 + CONTROL,
         "select" if node["kind"] == "buttons" => {
             let count = node["options"].as_array().map_or(1, Vec::len);
-            CONTROL * count.div_ceil(segments(node, width).1) as f64
+            CONTROL * count.div_ceil(segments(node, width, row).1) as f64
         }
         "select" if node["kind"] != "dropdown" => {
             CONTROL * node["options"].as_array().map_or(1, Vec::len) as f64
