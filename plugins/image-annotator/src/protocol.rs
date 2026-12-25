@@ -299,7 +299,6 @@ struct Mount {
     image: Image,
     history: History,
     pending: Option<Pending>,
-    warned: bool,
 }
 
 impl Mount {
@@ -326,6 +325,8 @@ struct State {
     tiles: Tiles,
     tabs: std::collections::HashMap<u64, Location>,
     views: std::collections::HashMap<u64, Mount>,
+    /// Whether the user was told that a save merges the marks.
+    warned: bool,
 }
 
 #[derive(Default)]
@@ -338,11 +339,6 @@ fn dirty(host: &Host, m: &Mount) {
         "winc/setDirty",
         json!({"page":PAGE,"tab":m.tab,"version":m.history.version,"dirty":m.history.dirty()}),
     );
-}
-
-fn warn(host: &Host, m: &mut Mount) {
-    host.notify("winc/notify", json!({"message":host.tr("flatten")}));
-    m.warned = true;
 }
 
 impl State {
@@ -471,7 +467,6 @@ impl State {
             image,
             history: History::new(size, version),
             pending: None,
-            warned: false,
         };
         let layout = mount.layout();
         self.views.insert(view, mount);
@@ -571,8 +566,9 @@ impl State {
                 }
             }
         }
-        if m.history.dirty() && !m.warned {
-            warn(host, m);
+        if m.history.dirty() && !self.warned {
+            host.notify("winc/notify", json!({"message":host.tr("flatten")}));
+            self.warned = true;
         }
         let mut result = json!({"sequence": sequence, "dirty": m.history.dirty()});
         merge(&mut result, status(&m.history));
