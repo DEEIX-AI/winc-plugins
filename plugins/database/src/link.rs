@@ -21,7 +21,7 @@ pub const BUTTON: u32 = 28;
 const USUAL: u64 = 720;
 const WIDE: u64 = 1200;
 /// How long a page keeps its size before its content is fitted to it. Winc reports the sizes of a
-/// page that is being resized at least 100 ms apart, and those of a page in two panes in turn.
+/// page that is being resized at least 100 ms apart.
 const RESIZED_AFTER: Duration = Duration::from_millis(200);
 /// The height around the region of the query field: the rows above and below it and the gaps.
 const AROUND: u64 = 174;
