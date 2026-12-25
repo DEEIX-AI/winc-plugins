@@ -40,7 +40,7 @@ const MAX_TRAIL: usize = 20;
 /// Labels shown of an entry in the list.
 const MAX_LABELS: usize = 5;
 /// The error code for a request that needs a recent action of the user.
-const LATE: i32 = -32009;
+const LATE: i32 = -32004;
 
 #[derive(Default)]
 pub struct Plugin {
