@@ -1232,6 +1232,10 @@ impl Page {
     }
 
     fn click_action(&mut self, env: &mut Env, action: &str, key: &str, index: usize) {
+        // 图片热点不会触发控件焦点事件。
+        if matches!(action, "run" | "edit" | "preview" | "taller" | "shorter") {
+            self.advance(env, index);
+        }
         match action {
             "confirm" | "cancel" => {
                 if let Some((k, kind, _)) = self.confirmation.clone()
@@ -1259,7 +1263,6 @@ impl Page {
                 self.run(env, &[(key.to_owned(), source)], false, false);
             }
             "edit" | "preview" => {
-                self.advance(env, index);
                 if action == "edit" {
                     self.editing.insert(key.to_owned());
                 } else {

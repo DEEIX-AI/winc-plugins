@@ -20,7 +20,7 @@ use crate::util::{self, clip};
 const BATCH: usize = 64;
 /// 单元格一次显示的输出数。
 const GROUP: usize = 50;
-/// 左侧一列的宽度（逻辑像素），与按钮相同。
+/// 左侧一列的宽度和图标点击区域的边长（逻辑像素）。
 const GUTTER: i64 = 28;
 /// 右侧一列的宽度（逻辑像素），与菜单相同。
 const SIDE: i64 = 48;
@@ -28,7 +28,7 @@ const SIDE: i64 = 48;
 const NUMBER: i64 = 16;
 /// 代码框左缘到其中文字的距离（逻辑像素），输出和 Markdown 正文按它缩进。
 const INSET: i64 = 10;
-/// 代码框上缘低于按钮上缘的距离（逻辑像素），使第一行文字与按钮的图标居中对齐。
+/// 代码框下移的距离（逻辑像素），使第一行文字与图标居中对齐。
 const DROP: i64 = 2;
 /// 一行中相邻部分的间距（逻辑像素）。
 const GAP: i64 = 8;
@@ -47,16 +47,10 @@ const STEPS: [i64; 7] = [GUTTER, 48, 80, 128, 192, 272, REGION];
 
 fn icon(action: &str) -> &'static str {
     match action {
-        "run" => "winc:run",
-        "interrupt" => "winc:stop",
         "add" | "addMarkdown" => "winc:add",
         "undo" => "winc:history",
-        "edit" => "icons/edit.svg",
-        "preview" => "winc:check",
         "prevPage" => "icons/up.svg",
         "nextPage" => "icons/down.svg",
-        "taller" => "icons/taller.svg",
-        "shorter" => "icons/shorter.svg",
         _ => "",
     }
 }
@@ -74,6 +68,21 @@ pub fn drawing(width: i64, height: i64, body: &str) -> Value {
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">{body}</svg>"#
     );
     json!({"type": "svg", "width": width, "height": height, "source": source})
+}
+
+/// 图标居中，整格都可点击。节点标识用于局部更新，热点标识用于点击。
+fn cell_icon(id: &str, tip: &str, body: &str, selected: bool) -> Value {
+    let colour = if selected { r##"color="#4285f4""## } else { "" };
+    let body = format!(
+        r#"<g transform="translate(6 6)" {colour} fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">{body}</g>"#
+    );
+    drawing(GUTTER, GUTTER, &body)
+        .with("id", id)
+        .with("alt", tip)
+        .with(
+            "hotspots",
+            json!([{"id": id, "tooltip": tip, "x": 0, "y": 0, "w": GUTTER, "h": GUTTER}]),
+        )
 }
 
 /// 不超过一般最大高度的区域高度。
@@ -342,7 +351,7 @@ impl Page {
             return false;
         }
         let separate = limits.code_inputs.is_some();
-        // 每个单元格至少有六个节点：外框、一行、按钮、正文、菜单和一处空白。代码单元格还有正文一列、
+        // 每个单元格至少有六个节点：外框、一行、图标、正文、菜单和一处空白。代码单元格还有正文一列、
         // 输出行、编号和输出区域。输出行有了内容时再加上内容和右侧空白。
         let mut nodes = 6 * cells.len();
         if separate && nodes > limits.nodes {
@@ -596,25 +605,26 @@ impl Page {
         node
     }
 
-    /// 单元格左上角的按钮，选中的单元格用强调色。
+    /// 单元格左上角的图标，选中的单元格用强调色。
     fn lead(&self, key: &str) -> Value {
         let kind = self.book().cell(key).map_or("raw", |c| c.kind.as_str());
-        let action = match kind {
-            "code" if self.session.running.contains(key) => "interrupt",
-            "code" => "run",
-            "markdown" if self.editing.contains(key) => "preview",
-            "markdown" => "edit",
+        let (action, tip, body) = match kind {
+            "code" if self.session.running.contains(key) => (
+                "run",
+                "interrupt",
+                r#"<rect x="3.4" y="3.4" width="9.2" height="9.2"/>"#,
+            ),
+            "code" => ("run", "runTip", r#"<path d="M4.3 2.9 12.6 8 4.3 13.1Z"/>"#),
+            "markdown" if self.editing.contains(key) => (
+                "preview",
+                "previewTip",
+                r#"<path d="M3.3 8 6.6 11 12.7 4.7"/>"#,
+            ),
+            "markdown" => ("edit", "edit", include_str!("../icons/edit.svg")),
             _ => return blank(GUTTER),
         };
-        let id = self.name(key, if kind == "code" { "run" } else { action });
-        let mut node =
-            icon_button(&id, action).with("primary", self.selected.as_deref() == Some(key));
-        match action {
-            "run" => node.set("tooltip", tr("runTip")),
-            "preview" => node.set("tooltip", tr("previewTip")),
-            _ => {}
-        }
-        node
+        let id = self.name(key, action);
+        cell_icon(&id, tr(tip), body, self.selected.as_deref() == Some(key))
     }
 
     pub fn prompts(&mut self, env: &Env, keys: &BTreeSet<String>) {
@@ -851,7 +861,7 @@ impl Page {
         Some(row(choices))
     }
 
-    /// 一个单元格：按钮、正文和菜单一行，代码单元格的输出在下一行。
+    /// 一个单元格：图标、正文和菜单一行，代码单元格的输出在下一行。
     pub fn cell(&mut self, env: &mut Env, key: &str, index: usize) -> Value {
         let Some(cell) = self.book().cell(key) else {
             return boxed(Vec::new());
@@ -903,7 +913,7 @@ impl Page {
         if preview {
             line.push(blank(INSET - GAP));
         }
-        // 标题的行高不小于按钮，不需要下移。
+        // 标题的行高不小于图标区域，不需要下移。
         line.push(if preview && source.trim_start().starts_with('#') {
             body
         } else {
@@ -1229,7 +1239,7 @@ impl Page {
         }
     }
 
-    /// 单元格的输出一行：编号、固定高度的区域和展开按钮。
+    /// 单元格的输出一行：编号、固定高度的区域和展开图标。
     pub fn output(&mut self, env: &mut Env, key: &str) -> Value {
         let id = self.name(key, "out");
         let (mut children, stream, need) = self.output_content(env, key);
@@ -1281,9 +1291,13 @@ impl Page {
         }
         let mut nodes = vec![self.marker(key, height), region];
         if clipped && height < TALL || height > REGION {
-            let action = if height > REGION { "shorter" } else { "taller" };
+            let (action, body) = if height > REGION {
+                ("shorter", include_str!("../icons/shorter.svg"))
+            } else {
+                ("taller", include_str!("../icons/taller.svg"))
+            };
             let name = self.control(key, action);
-            nodes.push(icon_button(&name, action));
+            nodes.push(cell_icon(&name, tr(action), body, false));
             nodes.push(blank(SIDE - GUTTER - GAP));
         } else {
             nodes.push(blank(SIDE));

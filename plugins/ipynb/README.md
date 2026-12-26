@@ -24,10 +24,10 @@ notebook, or use **Open With** to switch between the notebook page and the text 
   clear all outputs. Restarting also clears variables and disconnects live widgets.
 - Open **Variables** from the status bar to inspect the last active notebook’s Python kernel.
   Click a row with an arrow to expand or collapse it. You can keep several rows open.
-- The button to the left of a cell runs it, stops it while it runs, or switches Markdown between
-  editing and preview. The highlighted button marks the current cell. Double-clicking a Markdown
+- The icon to the left of a cell runs it, stops it while it runs, or switches Markdown between
+  editing and preview. The current cell’s icon is blue. Double-clicking a Markdown
   cell also edits it.
-- The number under the button is the execution count. `*` means queued or running, red means the
+- The number under the icon is the execution count. `*` means queued or running, red means the
   cell failed, and an amber dot means the code changed after this output.
 - Shift+Enter or Cmd+Enter (Ctrl+Enter outside macOS) runs the cell and moves on to the next one.
   A code cell is added at the end if needed.
@@ -35,7 +35,7 @@ notebook, or use **Open With** to switch between the notebook page and the text 
   clears output. Deleted cells and cleared outputs can be restored from the menu or below the last
   cell. Changing the type asks first if it would remove output or attachments.
 - Outputs have a fixed height. The first output of a cell sets it, later runs of the same code keep
-  it, and longer results scroll inside. The button beside the output shows all of it.
+  it, and longer results scroll inside. Click the icon beside the output to expand or shrink it.
 - **Run all** skips cells that are already waiting. The queue stops when a cell fails and the page
   scrolls to that cell. Waiting cells keep their earlier results.
 - Click the kernel in the status bar to choose another local kernel for this tab. The file’s kernel
