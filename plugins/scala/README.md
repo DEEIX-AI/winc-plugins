@@ -11,7 +11,7 @@ Scala CLI is the official Scala runner, and from Scala 3.5 the `scala` command i
 | --------- | ----------------- | --------------- |
 | scala-cli | Run File          | `scala-cli.exe` |
 | sbt       | the sbt commands  | `sbt.bat`       |
-| scalafmt  | Format Document   | `scalafmt.exe`  |
+| scalafmt  | Format Document   | `scalafmt.exe` or `scalafmt.bat` |
 
 Install only what you use. sbt needs a JDK, and Scala CLI downloads one when none is found.
 
@@ -25,8 +25,9 @@ Install only what you use. sbt needs a JDK, and Scala CLI downloads one when non
 For Scalafmt, download the native program for your system from
 github.com/scalameta/scalafmt/releases and put it on `PATH` as `scalafmt` (`scalafmt.exe` on
 Windows). The version that Coursier installs starts a JVM for every run, which can take longer than
-the 3 seconds Winc allows when it formats on save. On Windows, Winc looks only for `scalafmt.exe`,
-so the `scalafmt.bat` launcher that Coursier installs is not used.
+the 3 seconds Winc allows when it formats on save. Format Document allows more time. On Windows,
+Coursier installs `scalafmt.bat`. To use it, set Scalafmt on Windows to `scalafmt.bat` in the
+settings of the plugin.
 
 ## Commands
 
@@ -54,6 +55,12 @@ line.
 **Formatting.** Format Document and format on save run `scalafmt` on `.scala` and `.sc` files. The
 project needs a `.scalafmt.conf` with a `version`, in the folder of the file or at the root of the
 Git repository. A formatting command of your own in the Winc settings takes precedence.
+
+## Settings
+
+| Setting | Values | Default |
+| ------- | ------ | ------- |
+| Scalafmt on Windows | `scalafmt.exe`, `scalafmt.bat` | `scalafmt.exe` |
 
 ## Known limits
 

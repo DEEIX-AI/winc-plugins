@@ -5,14 +5,15 @@
   "license": "MIT",
   "id": "winc.scala",
   "name": "%plugin.name%",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "winc": ">=0.3.539",
   "description": "%plugin.description%",
   "permissions": [
     { "kind": "process", "command": "scala-cli" },
     { "kind": "process", "command": "sbt" },
     { "kind": "process", "command": "sbt.bat" },
-    { "kind": "process", "command": "scalafmt" }
+    { "kind": "process", "command": "scalafmt" },
+    { "kind": "process", "command": "scalafmt.bat" }
   ],
   "problemPatterns": {
     "sbt": [
@@ -36,6 +37,16 @@
     ]
   },
   "contributes": {
+    "settings": [
+      {
+        "key": "windowsScalafmt",
+        "title": "%setting.windowsScalafmt.title%",
+        "description": "%setting.windowsScalafmt.description%",
+        "type": "choice",
+        "options": ["scalafmt.exe", "scalafmt.bat"],
+        "default": "scalafmt.exe"
+      }
+    ],
     "commands": [
       {
         "id": "run-file",
@@ -143,7 +154,23 @@
       }
     ],
     "formatters": [
-      { "language": "scala", "command": "scalafmt --stdin --assume-filename {file}" }
+      {
+        "language": "scala",
+        "command": "scalafmt --stdin --assume-filename {file}",
+        "platforms": ["macos", "linux"]
+      },
+      {
+        "language": "scala",
+        "command": "scalafmt --stdin --assume-filename {file}",
+        "platforms": ["windows"],
+        "when": { "settings": { "windowsScalafmt": "scalafmt.exe" } }
+      },
+      {
+        "language": "scala",
+        "command": "scalafmt.bat --stdin --assume-filename {file}",
+        "platforms": ["windows"],
+        "when": { "settings": { "windowsScalafmt": "scalafmt.bat" } }
+      }
     ],
     "keybindings": [{ "key": "ctrl+alt+n", "command": "winc.scala.run-file", "language": "scala" }],
     "buttons": [

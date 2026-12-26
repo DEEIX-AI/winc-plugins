@@ -5,8 +5,8 @@
   "license": "MIT",
   "id": "winc.cmake",
   "name": "%plugin.name%",
-  "version": "1.1.2",
-  "winc": ">=0.2.713",
+  "version": "1.2.0",
+  "winc": ">=0.3.539",
   "description": "%plugin.description%",
   "permissions": [
     { "kind": "process", "command": "cmake" },
@@ -79,6 +79,13 @@
           "%setting.buildType.minSizeRel%"
         ],
         "default": "Debug"
+      },
+      {
+        "key": "usePresets",
+        "title": "%setting.usePresets.title%",
+        "description": "%setting.usePresets.description%",
+        "type": "boolean",
+        "default": false
       }
     ],
     "inputs": [
@@ -95,19 +102,47 @@
         "key": "preset",
         "title": "%input.preset.title%",
         "description": "%input.preset.description%",
-        "type": "text",
-        "placeholder": "%input.preset.placeholder%",
-        "pattern": "[^\\s-].*",
-        "patternMessage": "%input.preset.patternMessage%"
+        "type": "choice",
+        "discover": {
+          "command": {
+            "shell": false,
+            "command": { "default": "sh", "windows": "powershell" },
+            "args": {
+              "default": ["-c", "cmake --list-presets=configure | sed -n 's/^  \"\\([^\"]*\\)\".*/\\1/p'"],
+              "windows": [
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "[Console]::OutputEncoding = [Text.Encoding]::UTF8; cmake --list-presets=configure | ForEach-Object { if ($_ -match '^  \\x22([^\\x22]+)\\x22') { $Matches[1] } }"
+              ]
+            },
+            "cwd": "${project:root}"
+          },
+          "auto": "default"
+        }
       },
       {
         "key": "buildPreset",
         "title": "%input.buildPreset.title%",
         "description": "%input.buildPreset.description%",
-        "type": "text",
-        "placeholder": "%input.preset.placeholder%",
-        "pattern": "[^\\s-].*",
-        "patternMessage": "%input.preset.patternMessage%"
+        "type": "choice",
+        "discover": {
+          "command": {
+            "shell": false,
+            "command": { "default": "sh", "windows": "powershell" },
+            "args": {
+              "default": ["-c", "cmake --list-presets=build | sed -n 's/^  \"\\([^\"]*\\)\".*/\\1/p'"],
+              "windows": [
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "[Console]::OutputEncoding = [Text.Encoding]::UTF8; cmake --list-presets=build | ForEach-Object { if ($_ -match '^  \\x22([^\\x22]+)\\x22') { $Matches[1] } }"
+              ]
+            },
+            "cwd": "${project:root}"
+          },
+          "auto": "default"
+        }
       },
       {
         "key": "executable",
@@ -133,7 +168,10 @@
         "cwd": "${project:root}",
         "in": "terminal",
         "save": "all",
-        "when": { "projectFiles": ["CMakeLists.txt"], "settings": { "generator": "default" } },
+        "when": {
+          "projectFiles": ["CMakeLists.txt"],
+          "settings": { "usePresets": false, "generator": "default" }
+        },
         "problemPattern": "configure"
       },
       {
@@ -156,7 +194,22 @@
         "save": "all",
         "when": {
           "projectFiles": ["CMakeLists.txt"],
-          "settings": { "generator": ["Ninja", "Unix Makefiles"] }
+          "settings": { "usePresets": false, "generator": ["Ninja", "Unix Makefiles"] }
+        },
+        "problemPattern": "configure"
+      },
+      {
+        "id": "configure",
+        "title": "%command.configure%",
+        "shell": false,
+        "command": "cmake",
+        "args": ["--preset=${input:preset}", "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON"],
+        "cwd": "${project:root}",
+        "in": "terminal",
+        "save": "all",
+        "when": {
+          "projectFiles": ["CMakePresets.json", "CMakeUserPresets.json"],
+          "settings": { "usePresets": true }
         },
         "problemPattern": "configure"
       },
@@ -181,7 +234,22 @@
         "cwd": "${project:root}",
         "in": "background",
         "save": "all",
-        "when": { "projectFiles": ["CMakeLists.txt"] },
+        "when": { "projectFiles": ["CMakeLists.txt"], "settings": { "usePresets": false } },
+        "problemPattern": "build"
+      },
+      {
+        "id": "build",
+        "title": "%command.build%",
+        "shell": false,
+        "command": "cmake",
+        "args": ["--build", "--preset=${input:buildPreset}"],
+        "cwd": "${project:root}",
+        "in": "background",
+        "save": "all",
+        "when": {
+          "projectFiles": ["CMakePresets.json", "CMakeUserPresets.json"],
+          "settings": { "usePresets": true }
+        },
         "problemPattern": "build"
       },
       {
