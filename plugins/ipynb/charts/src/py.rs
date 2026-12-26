@@ -1034,7 +1034,7 @@ pub(crate) fn format_float(value: f64, spec: &str) -> Option<String> {
     let ty = s.ty;
     let neg = value.is_sign_negative() && !value.is_nan();
     let mag = value.abs();
-    let upper = matches!(ty, Some('E' | 'F' | 'G'));
+    let upper = matches!(ty, Some('E'..='G'));
     let mut body = match ty {
         Some('e' | 'E') => fmt_e(mag, s.prec.unwrap_or(6)),
         Some('f' | 'F') => fmt_f(mag, s.prec.unwrap_or(6)),

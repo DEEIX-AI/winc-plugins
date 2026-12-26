@@ -5,6 +5,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use winc_plugin::{Cancel, Host, RpcError};
 
+use crate::remote;
 use crate::state::Workspace;
 
 pub const PAGE: &str = "agent";
@@ -57,6 +58,8 @@ pub struct Position {
 
 /// The active text document as `winc/getEditor` describes it.
 pub struct Editor {
+    /// The SSH host that holds the document, `None` for this machine.
+    pub host: Option<String>,
     pub path: Option<String>,
     pub selection: Option<(Position, Position)>,
 }
@@ -88,6 +91,7 @@ pub fn get_editor(host: &Host, cancel: &Cancel) -> Result<Option<Editor>, Failur
         reply["remote"]["path"].as_str()
     });
     Ok(Some(Editor {
+        host: reply["remote"]["host"].as_str().map(str::to_owned),
         path: path.map(str::to_owned),
         selection,
     }))
@@ -144,6 +148,23 @@ fn file_params(place: &Workspace, path: &str, extra: Value) -> Value {
     params
 }
 
+/// Checks on the host that `path` lies in the folder `place`. Winc checks a folder on this machine.
+fn check_remote(place: &Workspace, path: &str, write: bool) -> Result<(), Failure> {
+    let Some(host) = &place.host else {
+        return Ok(());
+    };
+    match remote::inside(host, &place.path, path, write) {
+        Ok(true) => Ok(()),
+        Ok(false) if write => Err(Failure::new(
+            "The file is outside the workspace folder or in .git.".to_owned(),
+        )),
+        Ok(false) => Err(Failure::new(
+            "The file is outside the workspace folder.".to_owned(),
+        )),
+        Err(error) => Err(Failure::new(error)),
+    }
+}
+
 /// `winc/readFile` of a file in the folder `place`. With `unsaved` the text of an open document
 /// is read in place of the file. `None` when the file is not text.
 pub fn read_file(
@@ -152,6 +173,7 @@ pub fn read_file(
     place: &Workspace,
     (path, unsaved): (&str, bool),
 ) -> Result<Option<String>, Failure> {
+    check_remote(place, path, false)?;
     let params = file_params(place, path, json!({"unsaved": unsaved}));
     let reply = call(host, "winc/readFile", params, TIMEOUT, cancel)?;
     Ok(reply["text"].as_str().map(str::to_owned))
@@ -185,6 +207,7 @@ pub fn write_file(
     path: &str,
     text: &str,
 ) -> Result<(), Failure> {
+    check_remote(place, path, true)?;
     let params = file_params(place, path, json!({"text": text}));
     call(host, "winc/writeFile", params, TIMEOUT, cancel).map(|_| ())
 }
@@ -341,7 +364,8 @@ pub fn release_terminal(host: &Host, cancel: &Cancel, id: u64) -> Result<(), Fai
     .map(|_| ())
 }
 
-/// `winc/showDiff` between two texts of a file.
+/// `winc/showDiff` between two texts of a file. Winc names the left side, and takes the language
+/// from the file name on the right.
 pub fn show_diff(
     host: &Host,
     cancel: &Cancel,
@@ -352,7 +376,7 @@ pub fn show_diff(
     let params = json!({
         "id": id,
         "title": title,
-        "left": {"title": name, "text": left},
+        "left": {"text": left},
         "right": {"title": name, "text": right},
     });
     call(host, "winc/showDiff", params, TIMEOUT, cancel).map(|_| ())

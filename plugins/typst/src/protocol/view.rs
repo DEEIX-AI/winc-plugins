@@ -19,12 +19,12 @@ const ANCHORS: usize = 128;
 // Binary files the last layouts read, with the state of the file on disk.
 static FILES: LazyLock<Mutex<HashMap<PathBuf, (Version, Bytes)>>> = LazyLock::new(Mutex::default);
 
-// Files the current layout asked for, with their state before they were read.
-static USED: LazyLock<Mutex<HashMap<PathBuf, Option<Version>>>> = LazyLock::new(Mutex::default);
+// Every file the current layout asked for, also those that are missing.
+static USED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 fn include(path: &Path) -> FileResult<Bytes> {
+    USED.lock().unwrap().push(path.into());
     let version = version(path);
-    USED.lock().unwrap().insert(path.into(), version);
     let mut files = FILES.lock().unwrap();
     if let Some((known, bytes)) = files.get(path)
         && Some(*known) == version
@@ -48,7 +48,7 @@ fn include(path: &Path) -> FileResult<Bytes> {
 }
 
 fn remote_include(path: &Path) -> FileResult<Bytes> {
-    USED.lock().unwrap().insert(path.into(), None);
+    USED.lock().unwrap().push(path.into());
     read(path).map(|(Read::Text(bytes) | Read::Binary(bytes))| bytes)
 }
 
@@ -376,7 +376,6 @@ pub fn worker() {
         };
         let mut pixels = vec![];
         let layout = m["method"] == LAYOUT;
-        let host = m["spec"]["remote"]["host"].clone();
         let response = if layout {
             MESSAGES.select(m["spec"]["locale"].as_str().unwrap_or_default());
             open(m["spec"].take(), !views.is_empty()).map(|(view, body)| {
@@ -393,13 +392,7 @@ pub fn worker() {
         let compiled = layout && response.is_ok();
         let mut body = response.unwrap_or_else(|e| json!({"error":e.to_value(&MESSAGES)}));
         if layout {
-            let used = std::mem::take(&mut *USED.lock().unwrap());
-            let files = used.into_iter().map(|(path, version)| {
-                let mut file = location(&host, Some(&path));
-                file["version"] = json!(version);
-                file
-            });
-            body["files"] = files.collect();
+            body["files"] = json!(std::mem::take(&mut *USED.lock().unwrap()));
         }
         use std::io::Write;
         if !pixels.is_empty() {

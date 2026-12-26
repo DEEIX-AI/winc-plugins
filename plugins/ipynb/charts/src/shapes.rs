@@ -264,13 +264,22 @@ pub(crate) struct ColorBar {
     pub title: String,
 }
 
+/// 图表标题。`x` 为横向位置占宽度的比例，`paper` 为真时相对绘图区，否则相对整张图。`anchor` 为文字
+/// 对齐该位置的一边，取 `text-anchor` 的值。
+pub(crate) struct Title {
+    pub text: String,
+    pub x: f64,
+    pub anchor: &'static str,
+    pub paper: bool,
+}
+
 pub(crate) struct Cartesian {
     pub width: u32,
     pub height: u32,
     pub x: Axis,
     pub y: Axis,
     pub layers: Vec<Layer>,
-    pub title: String,
+    pub title: Title,
     pub legend: Vec<LegendItem>,
     pub legend_title: String,
     pub colorbar: Option<ColorBar>,
@@ -287,7 +296,7 @@ pub(crate) struct Pie {
     pub clockwise: bool,
     pub start: f64,
     pub percent_labels: bool,
-    pub title: String,
+    pub title: Title,
     pub legend: Vec<LegendItem>,
     pub legend_title: String,
 }
@@ -356,6 +365,38 @@ pub(crate) fn text_plain(out: &mut String, x: f64, y: f64, content: &str, anchor
         &TextOpts {
             anchor,
             cls,
+            ..TextOpts::default()
+        },
+    );
+}
+
+/// 在宽 `width` 的图上方画标题，绘图区的左右边缘为 `plot`。超出图边的标题向内移动，
+/// 比图宽的标题以省略号结尾。
+pub(crate) fn draw_title(out: &mut String, title: &Title, width: f64, plot: (f64, f64)) {
+    if title.text.is_empty() {
+        return;
+    }
+    let (from, to) = if title.paper { plot } else { (0.0, width) };
+    let shown = ellipsize(&title.text, FS_TITLE, width - 2.0 * PAD);
+    let wide = text_width(&shown, FS_TITLE);
+    let before = match title.anchor {
+        "start" => 0.0,
+        "end" => wide,
+        _ => wide / 2.0,
+    };
+    let x = (from + (to - from) * title.x)
+        .min(width - PAD - wide + before)
+        .max(PAD + before);
+    text(
+        out,
+        x,
+        PAD + FS_TITLE,
+        &shown,
+        &TextOpts {
+            size: FS_TITLE,
+            anchor: title.anchor,
+            bold: true,
+            cls: "title",
             ..TextOpts::default()
         },
     );

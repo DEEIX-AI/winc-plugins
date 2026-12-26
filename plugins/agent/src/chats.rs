@@ -74,6 +74,8 @@ pub struct Chats {
     last_id: u64,
     /// Whether the page is open.
     pub opened: bool,
+    /// The width of the content of the page in pixels, as Winc last told it.
+    pub width: Option<f64>,
     /// Who changed the files whose changes were neither kept nor rejected.
     authors: HashMap<String, Authors>,
     /// The text of the item in the status bar.
@@ -251,10 +253,7 @@ pub fn publish(ctx: &Ctx) {
         let waiting = state.waiting_approval();
         let stuck = matches!(state.phase, Phase::NeedAuth | Phase::Failed(_));
         let label = Label {
-            title: state
-                .session_title
-                .clone()
-                .or_else(|| page::chat_title(&state).map(str::to_owned)),
+            title: page::chat_title(&state).map(str::to_owned),
             working: state.working() || matches!(state.phase, Phase::Working(_)),
             look: waiting || stuck || (state.unseen && !state.prompting),
             waiting: waiting.then(|| {

@@ -19,7 +19,7 @@ use crate::util;
 
 const SAVE_TIMEOUT: Duration = Duration::from_secs(59);
 /// Winc 没有告知页面宽度时采用的宽度（逻辑像素）。
-const WIDTH: f64 = 1264.0;
+const WIDTH: f64 = 1200.0;
 
 /// 带有插件协议错误码的失败。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -369,7 +369,7 @@ impl Server {
                     self.widths
                         .insert(tab, p["width"].as_f64().unwrap_or(WIDTH));
                     if let Some(page) = self.pages.get_mut(&tab) {
-                        page.width = self.widths[&tab];
+                        page.set_width(self.widths[&tab]);
                     }
                 }
                 "winc/click" | "winc/change" | "winc/input" | "winc/submit" if has_page => {

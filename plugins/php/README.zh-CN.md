@@ -2,8 +2,7 @@
 
 [English](README.md) · 简体中文
 
-运行 PHP 文件，启动 PHP 内置 Web 服务器，运行 Composer 命令，并运行项目的 PHPUnit 测试。Winc 已经为 PHP
-自动选择语言服务器与格式化工具，因此本插件不声明这两项。
+运行 PHP 文件，启动 PHP 内置 Web 服务器，运行 Composer 命令，并运行项目的 PHPUnit 测试。
 
 ## 所需程序
 

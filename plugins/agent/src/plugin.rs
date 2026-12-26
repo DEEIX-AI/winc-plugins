@@ -126,7 +126,10 @@ impl Handler for Agent {
             }
             "winc/pageOpened" if params["page"] == winc::PAGE => {
                 let chosen = {
-                    ctx.chats().opened = true;
+                    let mut chats = ctx.chats();
+                    chats.opened = true;
+                    chats.width = params["width"].as_f64();
+                    drop(chats);
                     let mut state = ctx.lock();
                     state.unseen = false;
                     let chosen = state.memory.provider.is_some();
@@ -139,6 +142,16 @@ impl Handler for Agent {
                 page::render(&ctx);
                 run(&ctx, review::refresh);
                 run(&ctx, agents::refresh);
+            }
+            "winc/pageResized" if params["page"] == winc::PAGE => {
+                let tabs = {
+                    let mut chats = ctx.chats();
+                    chats.width = params["width"].as_f64();
+                    chats.labels().0.len() > 1
+                };
+                if tabs {
+                    page::touch(&ctx, &[Dirty::Status]);
+                }
             }
             "winc/pageClosed" if params["page"] == winc::PAGE => {
                 ctx.chats().opened = false;

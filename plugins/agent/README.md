@@ -228,8 +228,7 @@ The plugin never stores a key. In the settings, choose a file that holds only th
 reads the file each time it starts the agent and hands the key over in an environment variable of
 the agent process: `ANTHROPIC_API_KEY` for Claude Code, `CODEX_API_KEY` for Codex and
 `GEMINI_API_KEY` for Gemini CLI. Without a key file for Claude Code, `ANTHROPIC_API_KEY` is set to
-empty, so a key from the environment is not used by accident. Plugin settings marked secret are not
-available to code plugins, which is why the key is read from a file.
+empty, so a key from the environment is not used by accident.
 
 ## Installing agents
 
@@ -320,9 +319,10 @@ Terminals that the agent no longer needs are released when the chat ends. A comm
 running then stops, and its tab stays open.
 
 The command line of the agent runs in `sh -c`, or in PowerShell on Windows, in the workspace folder
-or in a folder inside it. Winc does not allow a command to set `PATH` or `HOME`, so the plugin leaves
-these two out of the variables the agent asks for. The terminal module of Winc has to be turned on.
-If a terminal cannot be opened, the error appears in the chat and the agent gets an error too.
+or in a folder inside it. Winc does not allow a command to set `PATH`, `HOME` or `USERPROFILE`, so
+the plugin leaves them out of the variables the agent asks for. The terminal module of Winc has to
+be turned on. If a terminal cannot be opened, the error appears in the chat and the agent gets an
+error too.
 
 For a folder on an SSH host, Winc can only open a terminal on this machine. The terminal then runs
 `ssh` with the command, so the command runs in the folder on the host and the tab shows its output.
@@ -345,15 +345,13 @@ For a folder on an SSH host, Winc can only open a terminal on this machine. The 
   and `tar` or `unzip` to download agents and `npm` for agents published as npm packages. This
   machine needs `ssh` for hosts.
 - The terminal module of Winc, for the commands of the agent and for the sign in commands.
-- A Winc that reports capabilities revision 35 for the clickable rows, 36 for the keys of the
-  command list and the picker, and 37 for pasting and dropping images and the file chooser. An
-  older Winc keeps links in the command list, buttons in the picker, no keys, a dialog for the
-  path of an image in place of the file chooser, and no paste or drop.
 
 The plugin starts the agent programs and `npm` itself, so it asks for the permission to start
-programs. It also asks for the permission to change files in the workspace. The agents run commands
-and change files on your behalf under your account, so connect only agents you trust. What you type, and the files the agent reads, go to the service of the
-agent.
+programs. It also asks for the permission to change files and for access to all files, because the
+`ssh` terminals for a host start in the plugin folder, which is outside the workspace. The plugin
+reads and writes files for an agent only inside the workspace folder. The agents run commands and
+change files on your behalf under your account, so connect only agents you trust. What you type, and
+the files the agent reads, go to the service of the agent.
 
 The plugin runs as the native program `.winc-bin/winc-agent` (`.exe` on Windows) in the plugin
 folder. To build it, run `cargo build --release` and copy `winc-agent` from `target/release` into

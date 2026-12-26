@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.4
+
+- Remove a wrong statement about language servers and formatters from the README.
+
 ## 1.1.3
 
 - The method snippet offers a list for the visibility and the exception class snippet for the

@@ -44,29 +44,32 @@ The tabs **Pull Requests** and **Issues** switch the list. The filters show open
 entries, those waiting for your review or assigned to you, and your own. The search on GitHub also
 takes filters such as `author:name` or `label:bug`. Enter `#12` there to open that number.
 
-The button with the GitHub or GitLab icon opens the web page of what is shown.
+The button with the GitHub or GitLab icon opens the web page of what is shown. The controls and the
+comment field stay in place while the content between them scrolls. The lower edge of the page says
+that it is loading and what became of the last action.
 
 ## References
 
 A reference such as `#12` in a description or a comment is a link, and so is `!12` on GitLab. The
 setting **Open references such as #12** decides where it leads:
 
-- **In the same tab** replaces the page. The button with the arrow goes back, and a comment that you
-  have not sent is still there.
+- **In the same tab** replaces the page. The button with the arrow goes back.
 - **In a new tab** keeps the page and opens another tab.
 
-The button with the plus sign above a pull request or an issue opens it in a new tab at any time.
+The button with the arrow out of a frame opens a pull request or an issue in a new tab at any time.
 
 ## Reviewing
 
 - **Conversation** shows the description, the comments and the unresolved threads. Click a thread
-  to go to its place in the code.
+  to go to its place in the code. Threads without a place in the changed files are shown in full.
 - **Files** lists the changed files. Click one to see its diff with the threads between the lines.
   Click a line number to comment on that line. **Open Diff** shows the whole file on both sides.
 - Tick a file once you have viewed it. **Viewed, Next File** does that and opens the next one.
-- **Approve** and **Request Changes** send the text in the field below as a review.
+- **Approve** and **Request Changes** send the text in the comment field as a review.
 
-Comments and reviews are sent as soon as you press the button. They are not collected as drafts.
+Comments and reviews are sent as soon as you press the button or Cmd+Enter (Ctrl+Enter on Windows
+and Linux) in the field. They are not collected as drafts. A comment that you have not sent is still
+there when you come back to its page, until the tab is closed.
 
 ## Issues
 
@@ -78,12 +81,13 @@ Issue** opens the web page, where the templates of the repository are.
 
 **Checks** lists the checks of the latest commit, the failed ones first, with links to their logs.
 
-- **Approve CI to Run** starts the workflows of a fork that wait for a maintainer. Read the changes
+- **Approve CI** starts the workflows of a fork that wait for a maintainer. Read the changes
   first, because the workflows run code of the fork. On GitLab, **Run Pipeline** starts a missing
   pipeline and **Run** starts a manual job.
 - **Re-run Failed** repeats the failed jobs.
 - **Merge** asks for the method and merges the commit that the page shows. If the branch has new
-  commits, the server refuses. **Merge When Ready** merges once everything required has passed.
+  commits, the server refuses. **Auto-merge** merges once everything required has passed, or
+  adds the pull request to the merge queue of the branch.
 - **Update Branch**, **Convert to Draft**, **Ready for Review**, **Close** and **Reopen** do what
   they do on the web page.
 
@@ -94,9 +98,9 @@ button to see new results.
 
 - The viewed marks are stored on GitHub. GitLab has no interface for them, so there they last until
   the page is closed.
-- The page reads up to 1,000 files, 100 comments, 100 reviews, 100 threads and 100 checks of a
-  pull request, and says so when there are more. For GitLab it reads up to 1,000 discussions. Of an
-  issue it reads the last 100 comments.
-- A diff shows up to 3,000 lines and 60,000 characters. **Open Diff** works for files whose two
-  sides are up to 900,000 bytes together.
-- Images in comments are not loaded.
+- The page reads up to 700 files, 1,000 checks and the last 100 comments, reviews and threads of
+  a pull request, and says so when there are more. For GitLab it reads up to 1,000 discussions. Of
+  an issue it reads the last 100 comments. Comments that are hidden on GitHub are left out.
+- A diff shows up to 2,000 lines and 60,000 characters. **Open Diff** works for files whose two
+  sides are up to about 1 MB together.
+- Images in comments are not loaded. The page shows links to them.

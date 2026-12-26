@@ -10,7 +10,7 @@ use crate::cell::KINDS;
 use crate::env::Env;
 use crate::lang::{thousands, tr, trf};
 use crate::measure;
-use crate::native::{Limit, Native, NodeExt, Res, boxed, button, size, text};
+use crate::native::{Limit, Native, NodeExt, Res, align, boxed, button, size, text};
 use crate::nodes::{Node, Span, Text};
 use crate::outputs::{LOADER_MIMES, RenderContext, render_markdown_cell, render_output};
 use crate::page::{Page, Removed};
@@ -24,14 +24,19 @@ const GROUP: usize = 50;
 const GUTTER: i64 = 28;
 /// 右侧一列的宽度（逻辑像素），与菜单相同。
 const SIDE: i64 = 48;
-/// 页面两侧留白与三列之间的空隙之和（逻辑像素）。
-const MARGINS: f64 = 80.0;
 /// 没有数字时编号一栏的高度（逻辑像素）。
 const NUMBER: i64 = 16;
-/// Markdown 正文的最大宽度（逻辑像素）。
-const MEASURE: i64 = 760;
+/// 代码框左缘到其中文字的距离（逻辑像素），输出和 Markdown 正文按它缩进。
+const INSET: i64 = 10;
+/// 代码框上缘低于按钮上缘的距离（逻辑像素），使第一行文字与按钮的图标居中对齐。
+const DROP: i64 = 2;
 /// 一行中相邻部分的间距（逻辑像素）。
 const GAP: i64 = 8;
+/// 输出两侧的两列、缩进与三列之间的空隙之和（逻辑像素）。
+const MARGINS: i64 = GUTTER + INSET + SIDE + 2 * GAP;
+/// 页面内容一栏在第一次绘制之前和之后的最大宽度（逻辑像素）。
+const UNDRAWN: f64 = 720.0;
+const WIDE: f64 = 1200.0;
 /// 输出区域不经展开的最大高度和展开后的最大高度（逻辑像素）。
 const REGION: i64 = 400;
 const TALL: i64 = 2400;
@@ -337,16 +342,16 @@ impl Page {
             return false;
         }
         let separate = limits.code_inputs.is_some();
-        // 每个单元格有外框、一行、按钮、正文和菜单，代码单元格还有输出行、编号和输出区域。
-        // 输出行有了内容时再加上内容和右侧空白。
-        let mut nodes = 5 * cells.len();
+        // 每个单元格至少有六个节点：外框、一行、按钮、正文、菜单和一处空白。代码单元格还有正文一列、
+        // 输出行、编号和输出区域。输出行有了内容时再加上内容和右侧空白。
+        let mut nodes = 6 * cells.len();
         if separate && nodes > limits.nodes {
             return false;
         }
         let (mut editors, mut chars) = (0, 0);
         for cell in cells {
             if separate && cell.kind == "code" {
-                nodes += OUTPUT;
+                nodes += 1 + OUTPUT;
                 if nodes > limits.nodes {
                     return false;
                 }
@@ -552,7 +557,7 @@ impl Page {
     fn marker(&self, key: &str, height: i64) -> Value {
         let id = self.name(key, "number");
         let Some(cell) = self.book().cell(key) else {
-            return blank(GUTTER).with("id", id);
+            return blank(GUTTER + INSET).with("id", id);
         };
         let label = self.prompt(cell);
         let live = self.session.collector_id(key);
@@ -581,7 +586,7 @@ impl Page {
         if stale {
             body.push_str(r##"<circle cx="14" cy="20" r="2.5" fill="#e2a336"/>"##);
         }
-        let mut node = drawing(GUTTER, height, &body).with("id", id);
+        let mut node = drawing(GUTTER + INSET, height, &body).with("id", id);
         if stale {
             node.set(
                 "hotspots",
@@ -893,11 +898,17 @@ impl Page {
                     text(tr("markdownLimit")).with("muted", true)
                 })
         };
-        let mut line = vec![self.lead(key), body];
-        let spare = self.column() as i64 - MEASURE - GAP;
-        if card.get("activate").is_some() && spare > 0 {
-            line.push(blank(spare));
+        let mut line = vec![self.lead(key)];
+        let preview = card.get("activate").is_some();
+        if preview {
+            line.push(blank(INSET - GAP));
         }
+        // 标题的行高不小于按钮，不需要下移。
+        line.push(if preview && source.trim_start().starts_with('#') {
+            body
+        } else {
+            boxed(vec![drawing(1, DROP, ""), body]).with("gap", 0)
+        });
         line.push(self.menu(key, index));
         let mut children = vec![row(line)];
         if let Some(output) = output {
@@ -1141,9 +1152,31 @@ impl Page {
         (node, need)
     }
 
-    /// 正文一列的宽度（逻辑像素）。
+    /// 正文一列的宽度（逻辑像素）。第一次绘制之前的最大宽度按绘制后的最大宽度计。
     fn column(&self) -> f64 {
-        (self.width.min(1200.0 + 64.0) - 64.0 - MARGINS - 12.0).max(160.0)
+        let width = if self.width == UNDRAWN {
+            WIDE
+        } else {
+            self.width
+        };
+        (width - MARGINS as f64).max(160.0)
+    }
+
+    /// 采用页面内容一栏的新宽度，重绘因此放不下或重新放得下的输出。
+    pub fn set_width(&mut self, width: f64) {
+        let before = self.column();
+        self.width = width;
+        let after = self.column();
+        let clipped = |key: &str, nodes: &[Value], column: f64| {
+            measure::column(nodes, column).ceil() as i64 > self.row_height(key)
+        };
+        let keys = self
+            .native
+            .iter()
+            .filter(|(key, n)| clipped(key, &n.nodes, before) != clipped(key, &n.nodes, after))
+            .map(|(key, _)| key.clone())
+            .collect();
+        self.changed(keys);
     }
 
     /// 单元格输出一行的高度。
@@ -1228,6 +1261,9 @@ impl Page {
             if let Some(height) = self.heights.get_mut(key) {
                 *height = (*height).max(room);
             }
+        }
+        if let Some(native) = self.native.get_mut(key) {
+            native.nodes = children.clone();
         }
         let height = self.reserve(key, need, stream);
         let clipped = need.ceil() as i64 > height;
@@ -1389,6 +1425,7 @@ impl Page {
         }
         self.native.insert(key.to_owned(), native);
         let (top, end) = self.output_controls(key, hidden, start, end < count);
+        align(&mut nodes);
         let mut children: Vec<Value> = top.into_iter().chain(nodes).chain(end).collect();
         let mut need = measure::column(&children, self.column());
         if streaming && let Some(item) = &last_item {

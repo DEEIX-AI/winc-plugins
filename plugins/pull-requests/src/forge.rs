@@ -8,12 +8,15 @@ use winc_plugin::Host;
 
 /// How long a program may run, in seconds.
 const TIMEOUT: u64 = 60;
+/// How long a server needs to find out whether a pull request can be merged. The first question
+/// starts that.
+pub const MERGEABLE: Duration = Duration::from_secs(2);
 /// Characters kept of the message of a program that failed.
 const MAX_REASON: usize = 1000;
 /// Characters kept of the patch of a file.
 pub const MAX_PATCH: usize = 60_000;
 /// Files read of a pull request.
-pub const MAX_FILES: usize = 1000;
+pub const MAX_FILES: usize = 700;
 
 /// `text` cut to `max` characters.
 pub fn clip(text: &str, max: usize) -> String {
@@ -64,7 +67,17 @@ impl Repo {
             true => host,
             false => host.split(':').next()?,
         };
-        let path = path.trim_matches('/');
+        let host = match host {
+            "ssh.github.com" | "www.github.com" => "github.com",
+            "altssh.gitlab.com" => "gitlab.com",
+            host if host.starts_with("github.com-") => "github.com",
+            host => host,
+        };
+        let path = path.trim_matches('/').split("/-/").next()?;
+        let path = match path.match_indices('/').nth(1) {
+            Some((end, _)) if host == "github.com" => &path[..end],
+            _ => path,
+        };
         let path = path.strip_suffix(".git").unwrap_or(path);
         let plain = |text: &str, more: &str| {
             !text.is_empty()
@@ -73,10 +86,7 @@ impl Repo {
         };
         let valid = plain(host, "-.:") && plain(path, "-._/~+") && path.contains('/');
         valid.then(|| Self {
-            host: match host {
-                "ssh.github.com" | "www.github.com" => "github.com".to_owned(),
-                host => host.to_owned(),
-            },
+            host: host.to_owned(),
             path: path.to_owned(),
         })
     }
@@ -205,6 +215,8 @@ impl Filter {
 
 /// A pull request or an issue in the list.
 pub struct Summary {
+    /// What the platform writes before the number.
+    pub sign: char,
     pub number: u64,
     pub title: String,
     pub author: String,
@@ -218,6 +230,13 @@ pub struct Summary {
     pub verdict: Option<Verdict>,
     pub checks: Option<Checks>,
     pub labels: Vec<String>,
+}
+
+impl Summary {
+    /// The number as the platform writes it, such as `#12`.
+    pub fn name(&self) -> String {
+        format!("{}{}", self.sign, self.number)
+    }
 }
 
 #[derive(Default)]
@@ -248,6 +267,7 @@ pub struct Thread {
     pub node: String,
     /// What a reply refers to.
     pub id: String,
+    /// Empty when the thread is not about a file.
     pub path: String,
     /// `None` when the code has changed since or the thread is about the whole file.
     pub spot: Option<Spot>,
@@ -269,7 +289,7 @@ pub struct Check {
     pub seconds: Option<i64>,
     /// The run that holds the check.
     pub run: Option<String>,
-    /// The job that waits for a manual start.
+    /// The address that starts the job, when it waits for that.
     pub job: Option<String>,
 }
 
@@ -329,8 +349,9 @@ pub struct Pull {
     pub id: String,
     pub url: String,
     pub body: String,
-    /// Whether the user opened it.
-    pub mine: bool,
+    /// Whether the user can approve it and request changes.
+    pub approves: bool,
+    pub requests: bool,
     pub merge: Merge,
     pub checks: Vec<Check>,
     /// The workflow runs that wait for an approval, by identifier and name.
@@ -396,7 +417,7 @@ impl Client {
                 )
                 .is_ok_and(|output| output.ok);
         Ok(match github {
-            true => Self::GitHub(github::Client::new(host, repo)),
+            true => Self::GitHub(github::Client::new(host, repo)?),
             false => Self::GitLab(gitlab::Client::new(host, repo)?),
         })
     }

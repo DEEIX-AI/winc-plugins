@@ -2,8 +2,7 @@
 
 [English](README.md) · 简体中文
 
-使用 `kotlinc` 编译并运行单个 Kotlin 文件，以及运行 Kotlin 脚本。Winc 已经为 Kotlin 自动选择语言服务器与
-格式化工具，因此本插件不声明这两项。使用 Gradle 构建的 Kotlin 项目由 Gradle 插件支持。
+使用 `kotlinc` 编译并运行单个 Kotlin 文件，以及运行 Kotlin 脚本。使用 Gradle 构建的 Kotlin 项目由 Gradle 插件支持。
 
 ## 所需程序
 

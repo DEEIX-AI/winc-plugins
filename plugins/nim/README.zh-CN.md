@@ -28,8 +28,8 @@ GCC 或 Clang，Windows 上为 MinGW-w64。`nim` 与 `nimble` 须位于 Winc 所
 
 nimble 命令均在项目目录中运行，并先保存全部文件。
 
-Winc 没有内置的 Nim 语言，因此本插件按扩展名识别 Nim 文件，不提供快捷键。请使用插件栏按钮或菜单。在 Nimble
-项目中，`.nim` 文件的插件栏上显示「运行文件」「使用 Nimble 构建」与「运行 Nimble 测试」。
+「运行文件」在 `.nim` 文件中的快捷键为 `ctrl+alt+n`。在 Nimble 项目中，`.nim` 文件的插件栏上显示「运行文件」
+「使用 Nimble 构建」与「运行 Nimble 测试」。
 
 **问题。** 「Nimble 构建」将形如 `src/demo.nim(4, 10) Error: undeclared identifier: 'x'` 的编译器信息连同级别
 （错误、警告与提示）作为诊断显示，再次运行时替换上一次的结果。在其他命令的终端输出中，这类信息、`unittest`

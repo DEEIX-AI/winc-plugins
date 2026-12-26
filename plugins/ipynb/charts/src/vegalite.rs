@@ -610,6 +610,15 @@ impl<'a> VChart<'a> {
         }
     }
 
+    fn title(&self) -> Title {
+        Title {
+            text: self.title.clone(),
+            x: 0.5,
+            anchor: "middle",
+            paper: false,
+        }
+    }
+
     fn cartesian(&self, x: Axis, y: Axis, layers: Vec<Layer>, colors: Colors) -> Cartesian {
         Cartesian {
             width: self.w,
@@ -617,7 +626,7 @@ impl<'a> VChart<'a> {
             x,
             y,
             layers,
-            title: self.title.clone(),
+            title: self.title(),
             legend: colors.legend,
             legend_title: colors.legend_title,
             colorbar: colors.colorbar,
@@ -1228,7 +1237,7 @@ impl<'a> VChart<'a> {
             clockwise: true,
             start: 0.0,
             percent_labels: false,
-            title: self.title.clone(),
+            title: self.title(),
             legend: colors.legend.clone(),
             legend_title: colors.legend_title.clone(),
         })

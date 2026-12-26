@@ -24,6 +24,8 @@ use winc_plugin::{Call, Fault, Handler, Host, Reply, RpcError};
 
 /// How long a document must be left alone before it is read again.
 const SETTLE: Duration = Duration::from_millis(150);
+/// The pause in typing after which a JSONPath without results is shown as such.
+const TYPING: Duration = Duration::from_millis(600);
 const FILE_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a page waits for what the last page of its document keeps.
 const KEPT_TIMEOUT: Duration = Duration::from_secs(1);
@@ -31,6 +33,10 @@ const KEPT_TIMEOUT: Duration = Duration::from_secs(1);
 const STACK: usize = 64 << 20;
 /// Logical pixels of a page when Winc does not tell them.
 const WIDTH: usize = 240;
+/// The least width of a page with the whole toolbar on one line, and with a button for each view
+/// in it.
+const ONE_LINE: usize = 420;
+const VIEW_BUTTONS: usize = 540;
 /// Rows on the page.
 pub const MAX_ROWS: usize = 900;
 /// Characters of a value in a row.
@@ -225,6 +231,7 @@ impl Handler for Plugin {
                     data: Data::default(),
                     open: Open::default(),
                     query: String::new(),
+                    typed: None,
                     hits: Hits::default(),
                     shown: STEP,
                     selected: None,
@@ -347,6 +354,8 @@ struct View {
     data: Data,
     open: Open,
     query: String,
+    /// A JSONPath without results that waits for a pause in typing.
+    typed: Option<String>,
     hits: Hits,
     /// How many search results are shown.
     shown: usize,
@@ -647,20 +656,8 @@ pub fn open_file(host: &Host, place: &Value, (line, column): (u32, u32)) {
 
 impl View {
     fn run(mut self, events: Receiver<(String, Value)>) -> Kept {
-        let host = self.link.host.clone();
         self.link.render(json!([
-            {"type":"box","direction":"row","gap":8,"children":[
-                {"type":"box","gap":2,"children":[
-                    {"type":"box","children":[]},
-                    {"type":"input","id":"find","placeholder":host.tr("find"),
-                     "tooltip":host.tr("find.tip"),"keys":["up","down","enter","escape"]},
-                ]},
-                {"type":"select","kind":"buttons","id":"mode","value":usize::from(self.columns),
-                 "options":[host.tr("mode.tree"),host.tr("mode.columns")]},
-                button(&host, "collapse", "winc:layers"),
-                button(&host, "source", "winc:file-code"),
-                self.formats(false),
-            ]},
+            self.bar(false, false, false),
             {"type":"box","id":"note","children":[]},
             {"type":"box","id":"tree","grow":true,"children":[]},
             {"type":"box","id":"info","children":[]},
@@ -671,11 +668,21 @@ impl View {
         let mut queue = VecDeque::new();
         loop {
             if queue.is_empty() {
-                match events.recv_timeout(if stale { SETTLE } else { Duration::MAX }) {
+                let wait = match (stale, &self.typed) {
+                    (true, _) => SETTLE,
+                    (_, Some(_)) => TYPING,
+                    _ => Duration::MAX,
+                };
+                match events.recv_timeout(wait) {
                     Ok(event) => queue.push_back(event),
                     Err(RecvTimeoutError::Timeout) => {
-                        stale = false;
-                        self.reload();
+                        if stale {
+                            stale = false;
+                            self.reload();
+                        } else {
+                            self.settle();
+                            self.draw();
+                        }
                         continue;
                     }
                     Err(RecvTimeoutError::Disconnected) => {
@@ -757,10 +764,12 @@ impl View {
         self.draw();
     }
 
-    fn search(&mut self) {
-        let Some(root) = &self.data.root else { return };
-        let query = self.query.trim();
+    fn hits(&self, query: &str) -> Hits {
         let mut hits = Hits::default();
+        let Some(root) = &self.data.root else {
+            return hits;
+        };
+        let query = query.trim();
         hits.invalid = !query.is_empty()
             && !find(root, query, &mut |path, _| {
                 hits.total += 1;
@@ -768,11 +777,33 @@ impl View {
                     hits.paths.push(path.clone());
                 }
             });
-        self.hits = hits;
+        hits
+    }
+
+    fn search(&mut self) {
+        self.hits = self.hits(&self.query);
+        let Some(root) = &self.data.root else { return };
         if let Some(path) = &mut self.selected {
             while root.at_path(path).is_none() {
                 path.pop();
             }
+        }
+    }
+
+    fn show_hits(&mut self, query: String, hits: Hits) {
+        self.note = None;
+        self.query = query;
+        self.hits = hits;
+        self.shown = STEP;
+        self.selected = (!self.searching()).then(Path::new);
+        self.group = None;
+    }
+
+    /// Shows that the path that waits for a pause in typing finds nothing.
+    fn settle(&mut self) {
+        if let Some(query) = self.typed.take() {
+            let hits = self.hits(&query);
+            self.show_hits(query, hits);
         }
     }
 
@@ -874,17 +905,19 @@ impl View {
         let id = p["id"].as_str().unwrap_or_default();
         if matches!(method, "winc/click" | "winc/change" | "winc/key") {
             self.note = None;
+            self.settle();
         }
         match (method, id) {
             ("winc/input", "find") => {
                 let query = p["value"].as_str().unwrap_or_default();
+                self.typed = None;
                 if query != self.query {
-                    self.note = None;
-                    self.query = query.to_owned();
-                    self.shown = STEP;
-                    self.selected = (!self.searching()).then(Path::new);
-                    self.group = None;
-                    self.search();
+                    let hits = self.hits(query);
+                    if hits.total == 0 && is_path(query.trim()) {
+                        self.typed = Some(query.to_owned());
+                    } else {
+                        self.show_hits(query.to_owned(), hits);
+                    }
                 }
             }
             ("winc/key", "find") => self.key(p["key"].as_str().unwrap_or_default()),
@@ -897,7 +930,7 @@ impl View {
                 }
             }
             ("winc/change", "save") => {
-                self.link.sent.remove("save");
+                self.link.sent.remove("bar");
                 if let Some(format) = p["value"].as_u64() {
                     self.save(format as usize);
                 }
@@ -1077,14 +1110,10 @@ impl View {
             };
             self.data.root = Some(root);
         }
-        let mut source = button(&host, "source", "winc:file-code");
-        source["disabled"] = json!(!(placed && is_file(&self.data.place)));
-        self.link.update("source", source);
-        let mut collapse = button(&host, "collapse", "winc:layers");
         let flat = self.data.root.as_ref().is_none_or(|root| root.len() == 0);
-        collapse["disabled"] = json!(flat || self.columns || self.searching());
-        self.link.update("collapse", collapse);
-        self.link.update("save", self.formats(whole));
+        let collapse = !(flat || self.columns || self.searching());
+        let bar = self.bar(collapse, placed, whole);
+        self.link.update("bar", bar);
         let group = |id: &str, gap: u64, children: Vec<Value>| json!({"type":"box","id":id,"gap":gap,"children":children});
         self.link.update("note", group("note", 8, note));
         let mut tree = group("tree", 0, rows);
@@ -1100,6 +1129,37 @@ impl View {
             details["maxHeight"] = json!(INFO_HEIGHT);
         }
         self.link.update("info", details);
+    }
+
+    /// The toolbar. `collapse`, `source` and `save` tell whether their controls are enabled.
+    fn bar(&self, collapse: bool, source: bool, save: bool) -> Value {
+        let host = &self.link.host;
+        let find = json!({"type":"box","gap":2,"children":[
+            {"type":"box","children":[]},
+            {"type":"input","id":"find","placeholder":host.tr("find"),
+             "tooltip":host.tr("find.tip"),"keys":["up","down","enter","escape"]},
+        ]});
+        let mut mode = json!({"type":"select","id":"mode","value":usize::from(self.columns),
+            "options":[host.tr("mode.tree"),host.tr("mode.columns")]});
+        match self.width < VIEW_BUTTONS {
+            true => mode["compact"] = json!(true),
+            false => mode["kind"] = json!("buttons"),
+        }
+        let mut all = button(host, "collapse", "winc:layers");
+        all["disabled"] = json!(!collapse);
+        let mut place = button(host, "source", "winc:file-code");
+        place["disabled"] = json!(!(source && is_file(&self.data.place)));
+        let save = self.formats(save);
+        let row =
+            |children: Value| json!({"type":"box","direction":"row","gap":8,"children":children});
+        let mut bar = match self.width < ONE_LINE {
+            true => json!({"type":"box","gap":8,"children":[
+                find, row(json!([row(json!([mode, all])), place, save])),
+            ]}),
+            false => row(json!([find, mode, all, place, save])),
+        };
+        bar["id"] = json!("bar");
+        bar
     }
 
     /// Adds a row for `path` that shows `spans`.
@@ -1671,10 +1731,14 @@ fn times(host: &Host, time: Timestamp) -> Value {
         let zoned = time.to_zoned(zone);
         zoned.strftime("%Y-%m-%d %H:%M:%S %:z").to_string()
     };
+    let local = show(TimeZone::system());
+    let width = local.chars().count();
+    let utc = format!("{:\u{a0}<width$}", show(TimeZone::UTC));
+    let unix = format!("{:\u{a0}<width$}", time.as_second());
     json!({"type":"text","mono":true,"spans":[
-        show(TimeZone::system()), {"text":format!("  {}\n", host.tr("time.local")),"dim":true},
-        show(TimeZone::UTC), {"text":"  UTC\n","dim":true},
-        time.as_second().to_string(), {"text":"  Unix","dim":true},
+        local, {"text":format!("  {}\n", host.tr("time.local")),"dim":true},
+        utc, {"text":"  UTC\n","dim":true},
+        unix, {"text":"  Unix","dim":true},
     ]})
 }
 

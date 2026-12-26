@@ -3,8 +3,7 @@
 English · [简体中文](README.zh-CN.md)
 
 Run Julia files and projects, instantiate project environments and run package tests with the
-`julia` command. Winc already chooses a language server and a formatter for Julia, so this plugin
-declares neither.
+`julia` command.
 
 ## Requirements
 

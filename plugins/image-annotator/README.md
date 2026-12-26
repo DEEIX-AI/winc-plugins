@@ -36,7 +36,8 @@ A box grows to the height of its text and moves up near the lower edge of the im
 ## Drawing and saving
 
 - Use the pen, highlighter, line, arrow, rectangle, ellipse or text tool. Set the colour and
-  stroke width in Winc. The first widths and the font size follow the size of the image.
+  stroke width in Winc. The first widths and the font size are larger on images wider
+  than 860 pixels.
 - Select annotations to move them. The eraser removes a whole annotation, including both parts
   of an arrow. It leaves the underlying image intact.
 - **Undo** and **Redo** step through your edits. **Revert** reloads the file and clears the

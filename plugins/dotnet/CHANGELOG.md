@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- Remove a wrong statement about language servers and formatters from the README.
+
 ## 1.3.0
 
 - Support `.NET` solutions and projects one or two levels below the opened folder.

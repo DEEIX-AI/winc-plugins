@@ -30,9 +30,8 @@ after Winc started are found after Winc restarts.
 
 The nimble commands run in the project folder and save all files first.
 
-Winc has no built-in Nim language, so the plugin recognizes Nim files by extension and adds no
-key binding. Use the plugin toolbar buttons or the menus. In a Nimble project, `.nim` files show
-Run File, Build with Nimble and Run Nimble Tests on the plugin toolbar.
+Run File also has the key binding `ctrl+alt+n` in `.nim` files. In a Nimble project, `.nim` files
+show Run File, Build with Nimble and Run Nimble Tests on the plugin toolbar.
 
 **Problems.** Nimble Build shows compiler messages such as `src/demo.nim(4, 10) Error: undeclared
 identifier: 'x'` as diagnostics with their severity: errors, warnings and hints. A new run replaces

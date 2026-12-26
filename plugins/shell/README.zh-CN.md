@@ -2,8 +2,7 @@
 
 [English](README.md) · 简体中文
 
-在 Winc 中运行 sh、bash、zsh 与 PowerShell 脚本，并使用 ShellCheck 检查 shell 脚本。Winc 已经为这些语言自动选择
-语言服务器与格式化工具，因此本插件不声明这两项。
+在 Winc 中运行 sh、bash、zsh 与 PowerShell 脚本，并使用 ShellCheck 检查 shell 脚本。
 
 ## 所需程序
 

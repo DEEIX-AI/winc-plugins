@@ -101,7 +101,7 @@ pub fn title_of(text: &str) -> String {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or_default();
-    line.chars().take(TITLE_CHARS).collect()
+    line.to_owned()
 }
 
 /// The text without the block of context that this plugin appends to each message, which is
@@ -154,7 +154,8 @@ fn remember(ctx: &Ctx, with_title: bool) {
     let Some(workspace) = state.workspace.as_ref().map(|workspace| workspace.key()) else {
         return;
     };
-    let title = state.session_title.clone().unwrap_or_default();
+    let title = state.session_title.as_deref().unwrap_or_default();
+    let title: String = title.chars().take(TITLE_CHARS).collect();
     if with_title && title.is_empty() {
         return;
     }
@@ -173,8 +174,8 @@ pub fn note_session(ctx: &Ctx, _session: &str) {
     remember(ctx, false);
 }
 
-/// Records the time and the title of the open session when a turn starts.
-pub fn note_turn(ctx: &Ctx) {
+/// Records the time and the title of the open session when a turn starts or its title changes.
+pub fn note_title(ctx: &Ctx) {
     remember(ctx, true);
 }
 
@@ -346,7 +347,7 @@ pub fn open(ctx: &Ctx, entry: HistoryEntry) {
         state.replaying = matches!(way, Way::Load);
         state.replay_message = None;
         state.session = Some(entry.id.clone());
-        state.session_title = Some(entry.title.clone()).filter(|title| !title.is_empty());
+        state.session_title = Some(title_of(&entry.title)).filter(|title| !title.is_empty());
         state.commands.clear();
         state.phase = Phase::Working(ctx.tr(STEP_SESSION));
         (

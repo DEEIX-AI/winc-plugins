@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.0
+
+- Provide the Lua language server.
+- Requires Winc 0.4.0 or later.
+
+## 1.1.3
+
+- Remove a wrong statement about formatters from the README.
+
 ## 1.1.2
 
 - Adopt the versioned plugin manifest and repository layout.

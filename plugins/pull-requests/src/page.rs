@@ -10,7 +10,7 @@ use crate::patch::{self, Kind, Line};
 use jiff::{Timestamp, tz::TimeZone};
 use serde_json::{Value, json};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,15 +22,17 @@ use winc_plugin::{Call, Fault, Handler, Host, Reply};
 const TAB: usize = 4;
 /// Characters shown of a branch.
 const MAX_BRANCH: usize = 40;
+/// Characters of the column with the times of the checks.
+const TIME: usize = 8;
 /// Lines of a diff in one text node, which allows 64 links.
 const CHUNK: usize = 60;
 /// Lines shown of a diff.
-const MAX_LINES: usize = 3000;
+const MAX_LINES: usize = 2000;
 /// Characters of all comments on the page, and of one of them.
 const MAX_TEXT: usize = 500_000;
 const MAX_COMMENT: usize = 65_536;
-/// Bytes of both sides of a file in the diff editor.
-const MAX_DIFF: usize = 900_000;
+/// Bytes of both sides of a file in the diff editor, as the message to Winc has them.
+const MAX_DIFF: usize = 1_000_000;
 /// Characters kept of a title or a name.
 const MAX_NAME: usize = 200;
 /// Pages kept to go back to.
@@ -38,7 +40,7 @@ const MAX_TRAIL: usize = 20;
 /// Labels shown of an entry in the list.
 const MAX_LABELS: usize = 5;
 /// The error code for a request that needs a recent action of the user.
-const LATE: i32 = -32009;
+const LATE: i32 = -32004;
 
 #[derive(Default)]
 pub struct Plugin {
@@ -106,7 +108,7 @@ impl Handler for Plugin {
                     host: host.clone(),
                     page: p["page"].as_str().unwrap_or_default().to_owned(),
                     tab,
-                    sent: HashMap::new(),
+                    sent: None,
                 });
                 view.apart = self.apart.clone();
                 let path = p["path"].as_str().map(str::to_owned);
@@ -126,13 +128,13 @@ impl Handler for Plugin {
     }
 }
 
-/// Sends the parts of a page that changed.
+/// Sends what a page shows.
 struct Link {
     host: Host,
     page: String,
     tab: u64,
-    /// The hash of each part as Winc has it.
-    sent: HashMap<&'static str, u64>,
+    /// The hash of the nodes that Winc has.
+    sent: Option<u64>,
 }
 
 impl Link {
@@ -142,14 +144,20 @@ impl Link {
         self.host.notify(method, params);
     }
 
-    /// Replaces the children of the box `id`.
-    fn update(&mut self, id: &'static str, gap: u64, children: Vec<Value>) {
-        let node = json!({"type":"box","id":id,"gap":gap,"children":children});
+    /// Scrolls to the node `id`, or moves the keyboard focus there.
+    fn go(&self, method: &str, id: &str) {
+        let params = json!({"page":self.page,"tab":self.tab,"id":id});
+        self.host.request_then(method, params, |_, _| ());
+    }
+
+    /// Shows `nodes` if they differ from what the page has.
+    fn render(&mut self, nodes: Vec<Value>) {
+        let nodes = Value::from(nodes);
         let mut hasher = DefaultHasher::new();
-        node.to_string().hash(&mut hasher);
+        nodes.to_string().hash(&mut hasher);
         let hash = hasher.finish();
-        if self.sent.insert(id, hash) != Some(hash) {
-            self.send("winc/update", json!({"id":id,"node":node}));
+        if self.sent.replace(hash) != Some(hash) {
+            self.send("winc/render", json!({"width":"wide","nodes":nodes}));
         }
     }
 }
@@ -207,6 +215,17 @@ enum Shown {
 }
 
 impl Shown {
+    /// Exchanges the unsent texts of the comment field and of the field for a line or a reply.
+    fn swap(&mut self, [comment, draft]: &mut [String; 2]) {
+        match self {
+            Self::Pull(open) => {
+                std::mem::swap(&mut open.comment, comment);
+                std::mem::swap(&mut open.draft, draft);
+            }
+            Self::Issue(topic) => std::mem::swap(&mut topic.comment, comment),
+        }
+    }
+
     fn summary(&self) -> &Summary {
         match self {
             Self::Pull(open) => &open.pull.summary,
@@ -222,9 +241,13 @@ struct View {
     repos: Vec<Repo>,
     repo: usize,
     client: Option<Client>,
+    /// The file of the tab until its page was read.
+    path: Option<String>,
     /// The text of the address field, shown without a repository.
     address: String,
     search: String,
+    /// The search that found the entries of the list.
+    query: String,
     /// Whether the list shows issues.
     issues: bool,
     /// The index of the shown filter.
@@ -237,14 +260,31 @@ struct View {
     trail: Vec<Shown>,
     /// The viewed marks of merge requests, which GitLab does not store.
     viewed: HashSet<(u64, String)>,
-    /// Counts the texts that were sent. A field is empty under a new number.
-    sent: u64,
-    /// A message at the top and whether it is an error.
+    /// The unsent texts of the pages that were left, by repository, kind and number.
+    kept: HashMap<(usize, bool, u64), [String; 2]>,
+    /// Counts the texts that were sent from the comment field and from the field for a line or a
+    /// reply. A field is empty under a new number.
+    sent: [u64; 2],
+    /// Whether the last event had to wait for the server.
+    waited: bool,
+    /// Whether the page waits for the server now.
+    waits: bool,
+    /// A message and whether it is an error.
     note: Option<(String, bool)>,
 }
 
 fn muted(text: impl Into<String>) -> Value {
     json!({"type":"text","muted":true,"text":text.into()})
+}
+
+/// `node`, a field in a row with buttons, in the middle of their height.
+fn level(node: Value) -> Value {
+    json!({"type":"box","gap":2,"children":[{"type":"box"},node]})
+}
+
+/// The question `text` above the `buttons` that answer it.
+fn ask(text: String, buttons: Vec<Value>) -> Value {
+    json!({"type":"box","gap":8,"children":[{"type":"text","text":text},row(buttons)]})
 }
 
 fn row(children: Vec<Value>) -> Value {
@@ -292,20 +332,6 @@ fn duration(seconds: i64) -> String {
     }
 }
 
-/// `body` without the hidden comments that templates leave in it.
-fn clean(body: &str) -> String {
-    let mut out = String::new();
-    let mut rest = body;
-    while let Some(start) = rest.find("<!--") {
-        out += &rest[..start];
-        rest = rest[start..]
-            .split_once("-->")
-            .map_or("", |(_, after)| after);
-    }
-    out += rest;
-    out.replace("\r\n", "\n").trim().to_owned()
-}
-
 /// The index in an identifier such as `f12`.
 fn index(id: &str, prefix: &str) -> Option<usize> {
     id.strip_prefix(prefix)?.parse().ok()
@@ -321,7 +347,7 @@ fn verdict(host: &Host, verdict: Verdict) -> Value {
 /// The line below the title in the list.
 fn facts(host: &Host, s: &Summary) -> Vec<Value> {
     let mut spans = vec![
-        dim(format!("#{}  ", s.number)),
+        dim(format!("{}  ", s.name())),
         json!(clip(&s.author, MAX_NAME)),
         dim(format!("  {}", time(host, &s.updated))),
     ];
@@ -409,8 +435,10 @@ impl View {
             repos: Vec::new(),
             repo: 0,
             client: None,
+            path: None,
             address: String::new(),
             search: String::new(),
+            query: String::new(),
             issues: false,
             filter: 0,
             list: List::default(),
@@ -418,22 +446,18 @@ impl View {
             topic: None,
             trail: Vec::new(),
             viewed: HashSet::new(),
-            sent: 0,
+            kept: HashMap::new(),
+            sent: [0; 2],
+            waited: false,
+            waits: false,
             note: None,
         }
     }
 
     /// Handles `events`. A tab for a reference has the `path` of its file.
     fn run(&mut self, path: Option<&str>, events: Receiver<(String, Value)>) {
-        self.link.send(
-            "winc/render",
-            json!({"width":"wide","nodes":[
-                {"type":"box","id":"head"},{"type":"box","id":"status"},{"type":"box","id":"main"}
-            ]}),
-        );
-        self.busy();
         if let Some(path) = path {
-            self.result(|view| view.start(path));
+            self.result(|view| view.start(path.to_owned()));
         } else {
             let remotes = run(&self.link.host, &["git", "remote", "-v"], "");
             if let Ok(output) = remotes {
@@ -441,23 +465,42 @@ impl View {
             }
             self.result(|view| view.connect());
         }
-        for (method, p) in events {
+        let mut queue = VecDeque::new();
+        while let Some((method, p)) = queue.pop_front().or_else(|| events.recv().ok()) {
             let id = p["id"].as_str().unwrap_or_default();
             if method == "winc/input" {
                 self.typed(id, p["value"].as_str().unwrap_or_default());
                 continue;
             }
-            self.note = None;
+            // Winc scrolls only to the caret. The buttons below the field belong to it.
+            if method == "winc/focused" && id.starts_with("draft") {
+                self.link.go("winc/reveal", "field");
+                continue;
+            }
+            if !matches!(&*method, "winc/click" | "winc/submit" | "winc/change") {
+                continue;
+            }
+            if !matches!(id, "tabs" | "web" | "new") {
+                self.note = None;
+            }
+            self.waited = false;
             self.result(|view| view.event(&method, id, &p));
+            if self.waited {
+                // The clicks in between were for what the page showed before.
+                queue.extend(events.try_iter());
+                queue.retain(|(method, _)| !matches!(&**method, "winc/click" | "winc/submit"));
+            }
         }
     }
 
     /// Shows what the file at `path` stands for.
-    fn start(&mut self, path: &str) -> Result<(), String> {
+    fn start(&mut self, path: String) -> Result<(), String> {
         let host = &self.link.host;
-        let (repo, goal) = read_marker(path).ok_or_else(|| host.tr("failed").to_owned())?;
-        self.client = Some(Client::new(host, repo.clone())?);
-        self.repos = vec![repo];
+        let found = read_marker(&path);
+        self.path = Some(path);
+        let (repo, goal) = found.ok_or_else(|| host.tr("failed").to_owned())?;
+        self.repos = vec![repo.clone()];
+        self.client = Some(Client::new(host, repo)?);
         let found = self.find(goal)?;
         self.enter(found);
         Ok(())
@@ -465,30 +508,33 @@ impl View {
 
     /// Runs `work`, shows its error and renders the page.
     fn result(&mut self, work: impl FnOnce(&mut Self) -> Result<(), String>) {
-        if let Err(reason) = work(self) {
+        // With a message there the action succeeded and only the reading after it failed.
+        if let Err(reason) = work(self)
+            && self.note.is_none()
+        {
             self.note = Some((reason, true));
         }
+        self.waits = false;
         self.show();
     }
 
     /// Says that the page waits for the server.
     fn busy(&mut self) {
-        let text = muted(self.link.host.tr("busy"));
-        self.link.update("status", 8, vec![text]);
+        self.waited = true;
+        self.waits = true;
+        self.show();
     }
 
+    /// Keeps what the user typed, except into a field whose text was sent since.
     fn typed(&mut self, id: &str, value: &str) {
-        if let Some(topic) = &mut self.topic
-            && id.starts_with("comment")
-        {
-            value.clone_into(&mut topic.comment);
-            return;
-        }
-        let field = match (id, &mut self.open) {
-            ("address", _) => &mut self.address,
-            ("search", _) => &mut self.search,
-            (id, Some(open)) if id.starts_with("draft") => &mut open.draft,
-            (id, Some(open)) if id.starts_with("comment") => &mut open.comment,
+        let comment = id == format!("comment{}", self.sent[0]);
+        let draft = id == format!("draft{}", self.sent[1]);
+        let field = match (&mut self.open, &mut self.topic) {
+            _ if id == "address" => &mut self.address,
+            _ if id == "search" => &mut self.search,
+            (Some(open), _) if draft => &mut open.draft,
+            (Some(open), _) if comment => &mut open.comment,
+            (_, Some(topic)) if comment => &mut topic.comment,
             _ => return,
         };
         *field = value.to_owned();
@@ -502,6 +548,7 @@ impl View {
             return Ok(());
         };
         self.client = Some(Client::new(&self.link.host, repo.clone())?);
+        self.busy();
         self.load(None)
     }
 
@@ -510,7 +557,10 @@ impl View {
         let Some(client) = &self.client else {
             return self.connect();
         };
-        let (filter, search) = (self.filters()[self.filter], self.search.trim());
+        if after.is_none() {
+            self.query = self.search.trim().to_owned();
+        }
+        let (filter, search) = (self.filters()[self.filter], &*self.query);
         let mut found = match self.issues {
             true => client.issues(filter, search, after)?,
             false => client.list(filter, search, after)?,
@@ -551,10 +601,13 @@ impl View {
         };
         let (pull, files) = thread::scope(|scope| {
             let pull = scope.spawn(|| client.pull(number));
-            (pull.join(), client.files(number))
+            let files = client.files(number);
+            (pull.join(), files)
         });
         let pull = pull.map_err(|_| failed())??;
         let (mut files, more) = files?;
+        // The files of a folder stand together, those of the root first.
+        files.sort_by(|a, b| a.path.rsplit_once('/').cmp(&b.path.rsplit_once('/')));
         for file in &mut files {
             file.viewed |= self.viewed.contains(&(number, file.path.clone()));
         }
@@ -577,24 +630,40 @@ impl View {
     /// Takes what the page shows in place of the list.
     fn leave(&mut self) -> Option<Shown> {
         let pull = self.open.take().map(|open| Shown::Pull(Box::new(open)));
-        pull.or_else(|| Some(Shown::Issue(Box::new(self.topic.take()?))))
+        let mut shown = pull.or_else(|| Some(Shown::Issue(Box::new(self.topic.take()?))))?;
+        let mut texts = Default::default();
+        shown.swap(&mut texts);
+        self.kept.insert(self.place(&shown), texts);
+        Some(shown)
+    }
+
+    /// Where the texts of `shown` are kept.
+    fn place(&self, shown: &Shown) -> (usize, bool, u64) {
+        let pull = matches!(shown, Shown::Pull(_));
+        (self.repo, pull, shown.summary().number)
     }
 
     /// Shows `shown` in place of what the page has.
-    fn enter(&mut self, shown: Shown) {
+    fn enter(&mut self, mut shown: Shown) {
         let s = shown.summary();
-        let title = format!("#{} {}", s.number, clip(&s.title, MAX_NAME));
+        let title = format!("{} {}", s.name(), clip(&s.title, MAX_NAME));
         self.link.send("winc/setTitle", json!({"title":title}));
         self.leave();
+        self.path = None;
+        let place = self.place(&shown);
+        shown.swap(&mut self.kept.remove(&place).unwrap_or_default());
         match shown {
             Shown::Pull(open) => self.open = Some(*open),
             Shown::Issue(topic) => self.topic = Some(*topic),
         }
-        self.sent += 1;
+        self.sent = self.sent.map(|n| n + 1);
     }
 
-    /// Reads the shown pull request or issue again.
+    /// Reads what the page shows again.
     fn reread(&mut self) -> Result<(), String> {
+        if let Some(path) = self.path.clone() {
+            return self.start(path);
+        }
         if self.topic.is_some() {
             return self.refresh();
         }
@@ -607,6 +676,7 @@ impl View {
             new.file = shown.and_then(|f| new.files.iter().position(|n| n.path == f.path));
             new.tab = last.tab;
             new.comment = last.comment;
+            new.draft = last.draft;
             self.open = Some(*new);
         }
         Ok(())
@@ -624,7 +694,8 @@ impl View {
         }
         self.enter(found);
         self.show();
-        self.link.send("winc/reveal", json!({"id":"head"}));
+        let place = self.main().0;
+        self.link.go("winc/reveal", &place);
         Ok(())
     }
 
@@ -652,16 +723,23 @@ impl View {
         Ok(())
     }
 
-    /// Reads the comments again after one was sent.
+    /// Reads the comments again after one was sent, and the files if there are new commits.
     fn refresh(&mut self) -> Result<(), String> {
-        self.sent += 1;
         if let (Some(client), Some(topic)) = (&self.client, &mut self.topic)
             && let Some(issue) = client.issue(topic.issue.summary.number)?
         {
             topic.issue = issue;
         }
         if let (Some(client), Some(open)) = (&self.client, &mut self.open) {
-            open.pull = client.pull(open.pull.summary.number)?;
+            let pull = client.pull(open.pull.summary.number)?;
+            if pull.head != open.pull.head {
+                return self.reread();
+            }
+            if let Some(Target::Thread(i)) = open.target {
+                let same = |thread: &Thread| thread.node == open.pull.threads[i].node;
+                open.target = pull.threads.iter().position(same).map(Target::Thread);
+            }
+            open.pull = pull;
         }
         Ok(())
     }
@@ -673,19 +751,40 @@ impl View {
                 false => self.follow(goal),
             };
         }
+        let listed = self.open.is_none() && self.topic.is_none();
+        // Cmd+Enter or Ctrl+Enter in a field is a click on its button.
+        let (method, id) = match (method, id) {
+            ("winc/submit", id) if id.starts_with("comment") => ("winc/click", "comment"),
+            ("winc/submit", id) if id.starts_with("draft") => ("winc/click", "post"),
+            other => other,
+        };
         match (method, id) {
+            // The controls of the list are out of date once a page has opened.
+            ("winc/change", "kind" | "filter" | "repo") if !listed => Ok(()),
             ("winc/submit", "address") | ("winc/click", "connect") => {
                 let Some(repo) = Repo::parse(&self.address) else {
                     return Err(self.link.host.tr("badaddress").to_owned());
                 };
                 self.busy();
                 self.repos = vec![repo];
-                self.connect()
+                let found = self.connect();
+                if found.is_err() {
+                    self.repos.clear();
+                }
+                found
             }
             ("winc/submit", "search") => {
                 if let Some(goal) = Goal::parse(self.search.trim()) {
-                    return self.follow(goal);
+                    let gitlab = matches!(self.client, Some(Client::GitLab(_)));
+                    self.follow(match goal {
+                        Goal::Issue(number) if gitlab && !self.issues => Goal::Merge(number),
+                        goal => goal,
+                    })?;
+                    self.search.clear();
+                    self.list = List::default();
+                    return Ok(());
                 }
+                self.list = List::default();
                 self.busy();
                 self.load(None)
             }
@@ -699,6 +798,7 @@ impl View {
             ("winc/change", "filter") => {
                 let filter = p["value"].as_u64().unwrap_or_default() as usize;
                 self.filter = filter.min(self.filters().len() - 1);
+                self.list = List::default();
                 self.busy();
                 self.load(None)
             }
@@ -717,15 +817,21 @@ impl View {
                 self.load(next.as_deref())
             }
             ("winc/click", "back") => {
-                self.leave();
-                self.trail.clear();
+                let left = self.leave();
+                let first = self.trail.drain(..).next().or(left);
                 self.link.send(
                     "winc/setTitle",
                     json!({"title":self.link.host.tr("page.review")}),
                 );
                 if self.list.entries.is_empty() {
                     self.busy();
-                    return self.load(None);
+                    self.load(None)?;
+                }
+                let number = first.map(|shown| shown.summary().number);
+                if self.list.entries.iter().any(|s| Some(s.number) == number) {
+                    self.show();
+                    let id = format!("n{}", number.unwrap_or_default());
+                    self.link.go("winc/reveal", &id);
                 }
                 Ok(())
             }
@@ -756,13 +862,13 @@ impl View {
                 (_, Some(topic)) => self.open_apart(Goal::Issue(topic.issue.summary.number)),
                 _ => Ok(()),
             },
-            ("winc/click", id) if self.open.is_none() && self.topic.is_none() => {
-                let Some(entry) = index(id, "n").and_then(|i| self.list.entries.get(i)) else {
+            ("winc/click", id) if listed => {
+                let Some(number) = index(id, "n") else {
                     return Ok(());
                 };
                 self.follow(match self.issues {
-                    true => Goal::Issue(entry.number),
-                    false => Goal::Merge(entry.number),
+                    true => Goal::Issue(number as u64),
+                    false => Goal::Merge(number as u64),
                 })
             }
             ("winc/click", id) if self.topic.is_some() => self.discuss(id),
@@ -794,6 +900,7 @@ impl View {
         let done = match action {
             Some(action) => {
                 client.act_on_issue(number, &action)?;
+                self.list = List::default();
                 match action {
                     Action::Reopen => "done.reopen",
                     _ => "done.issue",
@@ -806,6 +913,7 @@ impl View {
                 }
                 client.comment_on_issue(number, body)?;
                 topic.comment.clear();
+                self.sent[0] += 1;
                 "done.comment"
             }
         };
@@ -838,7 +946,11 @@ impl View {
             "post" => return self.post(),
             "diff" => return self.diff(),
             "next" => return self.next(),
-            "cancel" => open.target = None,
+            "cancel" => {
+                open.target = None;
+                open.draft.clear();
+                self.sent[1] += 1;
+            }
             "merge" => open.confirm = Some(Confirm::Merge),
             "close" => open.confirm = Some(Confirm::Close),
             "dismiss" => open.confirm = None,
@@ -881,20 +993,24 @@ impl View {
             open.tab = 1;
             open.target = None;
             self.show();
-            (self.link).send("winc/reveal", json!({"id":format!("k{i}")}));
+            self.link.go("winc/reveal", &format!("k{i}"));
             return Ok(());
         }
         if let Some(i) = index(id, "f") {
             open.file = (open.file != Some(i)).then_some(i);
             open.target = None;
+            self.show();
+            self.link.go("winc/reveal", id);
+            return Ok(());
         }
         let target = index(id, "l")
             .map(Target::Line)
             .or_else(|| index(id, "t").map(Target::Thread));
         if target.is_some() && open.target != target {
             open.target = target;
-            open.draft.clear();
-            self.sent += 1;
+            self.show();
+            self.link
+                .go("winc/focus", &format!("draft{}", self.sent[1]));
         }
         Ok(())
     }
@@ -906,6 +1022,9 @@ impl View {
             return Ok(());
         };
         client.act(&open.pull, &action)?;
+        if !matches!(action, Action::Resolve { .. }) {
+            self.list = List::default();
+        }
         let done = match action {
             Action::Merge { later: false, .. } => "done.merge",
             Action::Merge { .. } => "done.later",
@@ -917,9 +1036,6 @@ impl View {
         };
         if !done.is_empty() {
             self.note = Some((self.link.host.tr(done).to_owned(), false));
-        }
-        if let Some(open) = &mut self.open {
-            open.target = None;
         }
         self.refresh()
     }
@@ -964,13 +1080,13 @@ impl View {
         let Some(i) = open.file else { return Ok(()) };
         let count = open.files.len();
         let following = (i + 1..count).chain(0..i).find(|i| !open.files[*i].viewed);
+        open.files[i].viewed = true;
         open.target = None;
         open.file = following;
-        let marked = self.mark(i, true);
         self.show();
         let shown = following.unwrap_or(i);
-        (self.link).send("winc/reveal", json!({"id":format!("v{shown}")}));
-        marked
+        self.link.go("winc/reveal", &format!("v{shown}"));
+        self.mark(i, true)
     }
 
     /// Sends the text of the conversation field, as a review with `verdict`.
@@ -988,6 +1104,10 @@ impl View {
             None => client.comment(&open.pull, body)?,
         }
         open.comment.clear();
+        self.sent[0] += 1;
+        if verdict.is_some() {
+            self.list = List::default();
+        }
         let key = match verdict {
             Some(Verdict::Approved) => "done.approved",
             Some(Verdict::Changes) => "done.changed",
@@ -1033,6 +1153,8 @@ impl View {
         }
         open.target = None;
         open.draft.clear();
+        self.sent[1] += 1;
+        self.note = Some((self.link.host.tr("done.comment").to_owned(), false));
         self.refresh()
     }
 
@@ -1063,7 +1185,8 @@ impl View {
             });
             let old = old.map_err(|_| host.tr("failed").to_owned())??;
             let texts = [old, new?];
-            if texts.iter().map(String::len).sum::<usize>() > MAX_DIFF {
+            let size = |text: &String| json!(text).to_string().len();
+            if texts.iter().map(size).sum::<usize>() > MAX_DIFF {
                 return Err(host.tr("toolarge").to_owned());
             }
             if texts.iter().any(|text| text.contains('\0')) {
@@ -1089,42 +1212,115 @@ impl View {
             })
     }
 
+    /// Shows the page: the controls, the content, which scrolls between them, and the comment form.
     fn show(&mut self) {
-        let head = self.head();
-        self.link.update("head", 12, head);
-        let note = self.note.as_ref().map(|(text, error)| match error {
-            true => json!({"type":"text","tone":"error","text":text}),
-            false => json!({"type":"text","tone":"success","text":text}),
-        });
-        self.link.update("status", 8, note.into_iter().collect());
-        let main = match (&self.open, &self.topic) {
-            (Some(open), _) => self.pull(open),
-            (_, Some(topic)) => self.issue(topic),
-            _ => self.entries(),
+        let head = match (&self.open, &self.topic) {
+            (Some(open), _) => vec![self.bar(&open.pull.url)],
+            (_, Some(topic)) => vec![self.bar(&topic.issue.url)],
+            _ => self.head(),
         };
-        self.link.update("main", 8, main);
+        let (id, gap, nodes) = self.main();
+        let foot = self.foot();
+        self.link.render(vec![
+            json!({"type":"box","children":head}),
+            json!({"type":"box","id":id,"grow":true,"gap":gap,"children":nodes}),
+            json!({"type":"box","gap":8,"children":foot}),
+        ]);
+    }
+
+    /// The identifier, the gap and the nodes of the part that scrolls.
+    fn main(&self) -> (String, u64, Vec<Value>) {
+        match (&self.open, &self.topic) {
+            (Some(open), _) => {
+                let mut nodes = self.top(open);
+                nodes.push(self.pull(open));
+                (format!("p{}", open.pull.summary.number), 12, nodes)
+            }
+            (_, Some(topic)) => {
+                let mut nodes = self.top_of_issue(topic);
+                nodes.extend(self.issue(topic));
+                (format!("i{}", topic.issue.summary.number), 12, nodes)
+            }
+            _ => ("list".to_owned(), 4, self.entries()),
+        }
+    }
+
+    /// The comment form, and that the page waits or what became of the last action.
+    fn foot(&self) -> Vec<Value> {
+        let host = &self.link.host;
+        let colored =
+            |text: &str, color: &str| json!({"type":"text","spans":[{"text":text,"fg":color}]});
+        let note = match &self.note {
+            _ if self.waits => Some(muted(host.tr("busy"))),
+            Some((text, true)) => Some(colored(text, "ansi:red")),
+            Some((text, false)) => Some(colored(text, "ansi:green")),
+            None => None,
+        };
+        let writes = self.open.as_ref().is_some_and(|open| open.target.is_some());
+        let (comment, mut buttons) = match (&self.open, &self.topic) {
+            (Some(open), _) => (&open.comment, self.verdicts(open)),
+            (_, Some(topic)) => (&topic.comment, Vec::new()),
+            _ if self.list.entries.is_empty() => return Vec::new(),
+            // The line keeps its place without a note.
+            _ => return vec![note.unwrap_or_else(|| muted(" "))],
+        };
+        // The empty box moves the note down to the texts of the buttons.
+        let mut line = vec![json!({"type":"box"})];
+        line.extend(note);
+        buttons.insert(0, json!({"type":"box","gap":4,"children":line}));
+        buttons.push(json!({"type":"button","id":"comment","primary":!writes,
+            "text":host.tr("comment")}));
+        vec![
+            json!({"type":"separator"}),
+            json!({"type":"input","id":format!("comment{}", self.sent[0]),"multiline":true,
+                "value":comment,"placeholder":host.tr("write")}),
+            row(buttons),
+        ]
+    }
+
+    /// The buttons that review a pull request.
+    fn verdicts(&self, open: &Open) -> Vec<Value> {
+        let mut buttons = Vec::new();
+        if matches!(open.pull.summary.state, State::Open | State::Draft) {
+            if open.pull.requests {
+                let text = self.link.host.tr("changes");
+                buttons.push(json!({"type":"button","id":"changes","text":text}));
+            }
+            if open.pull.approves {
+                buttons.push(self.button("approve", "winc:check"));
+            }
+        }
+        buttons
+    }
+
+    /// The error that the empty list shows in place of entries.
+    fn error(&self) -> Option<&str> {
+        let (text, error) = self.note.as_ref()?;
+        (*error && !self.waits && self.list.entries.is_empty()).then_some(text)
     }
 
     fn button(&self, id: &str, icon: &str) -> Value {
         json!({"type":"button","id":id,"icon":icon,"text":self.link.host.tr(id)})
     }
 
+    /// A button that shows only its icon.
+    fn small(&self, id: &str, icon: &str) -> Value {
+        let mut button = self.button(id, icon);
+        button["compact"] = true.into();
+        button
+    }
+
     fn head(&self) -> Vec<Value> {
         let host = &self.link.host;
-        let mut refresh = self.button("refresh", "winc:refresh");
-        refresh["compact"] = true.into();
-        if let Some(open) = &self.open {
-            return self.top(open, refresh);
-        }
-        if let Some(topic) = &self.topic {
-            return self.top_of_issue(topic, refresh);
-        }
         if self.repos.is_empty() {
             return vec![
                 muted(host.tr("norepo")),
-                json!({"type":"input","id":"address","value":self.address,
-                    "label":host.tr("address"),"placeholder":"https://github.com/owner/name"}),
-                json!({"type":"button","id":"connect","primary":true,"text":host.tr("connect")}),
+                row(vec![
+                    level(json!({"type":"input","id":"address","value":self.address,
+                        "placeholder":"https://github.com/owner/name"})),
+                    json!({"type":"button","id":"connect","primary":true,
+                        "text":host.tr("connect")}),
+                ]),
             ];
         }
         let filters: Vec<&str> = (self.filters().iter())
@@ -1139,12 +1335,9 @@ impl View {
             .collect();
         let filter = json!({"type":"select","id":"filter","kind":"buttons","options":filters,
             "value":self.filter});
-        let mut pages = [json!({"type":"box"}), json!({"type":"box"})];
-        pages[usize::from(self.issues)] = json!({"type":"box","children":[filter]});
-        let kinds = json!({"type":"tabs","id":"kind","children":pages,
-            "titles":[host.tr("kind.pulls"),host.tr("kind.issues")],
-            "selected":usize::from(self.issues)});
-        let mut controls = Vec::new();
+        let search = json!({"type":"input","id":"search","value":self.search,
+            "placeholder":host.tr("search"),"tooltip":host.tr("search.tip")});
+        let mut controls = vec![filter, level(search)];
         if self.repos.len() > 1 {
             let names: Vec<&str> = self.repos.iter().map(|r| r.path.as_str()).collect();
             controls.push(
@@ -1152,24 +1345,24 @@ impl View {
                 "tooltip":host.tr("repo")}),
             );
         }
-        controls.push(json!({"type":"input","id":"search","value":self.search,
-            "placeholder":host.tr("search"),"tooltip":host.tr("search.tip")}));
-        controls.push(refresh);
-        controls.extend(self.web());
         if self.issues && self.client.is_some() {
-            controls.push(json!({"type":"button","id":"new","text":host.tr("newissue")}));
+            controls.push(self.small("new", "winc:add"));
         }
-        vec![row(controls), kinds]
+        controls.push(self.small("refresh", "winc:refresh"));
+        controls.extend(self.web());
+        let mut pages = [json!({"type":"box"}), json!({"type":"box"})];
+        pages[usize::from(self.issues)] = row(controls);
+        vec![json!({"type":"tabs","id":"kind","children":pages,
+            "titles":[host.tr("kind.pulls"),host.tr("kind.issues")],
+            "selected":usize::from(self.issues)})]
     }
 
     /// The button with the icon of the platform, which opens the web page.
     fn web(&self) -> Option<Value> {
-        let (icon, name) = match self.client.as_ref()? {
-            Client::GitHub(_) => ("icons/github.svg", "GitHub"),
-            Client::GitLab(_) => ("icons/gitlab.svg", "GitLab"),
-        };
-        Some(json!({"type":"button","id":"web","icon":icon,"text":name,
-            "tooltip":self.link.host.tr("web")}))
+        Some(match self.client.as_ref()? {
+            Client::GitHub(_) => self.small("web", "icons/github.svg"),
+            Client::GitLab(_) => self.small("web", "icons/gitlab.svg"),
+        })
     }
 
     /// The address of the repository.
@@ -1179,19 +1372,17 @@ impl View {
     }
 
     /// The controls above a pull request or an issue whose web page is `url`.
-    fn bar(&self, refresh: Value, url: &str) -> Value {
+    fn bar(&self, url: &str) -> Value {
         let host = &self.link.host;
-        let mut controls = Vec::new();
+        let mut controls = vec![self.button("back", "winc:list")];
         if let Some(last) = self.trail.last() {
-            let number = last.summary().number.to_string();
+            let number = last.summary().name();
             let text = (host.messages()).format("return", &[("number", &number)]);
             controls.push(json!({"type":"button","id":"return","text":text}));
         }
-        controls.push(self.button("back", "winc:list"));
-        controls.push(refresh);
-        let mut apart = self.button("apart", "winc:add");
-        apart["compact"] = true.into();
-        controls.push(apart);
+        controls.push(json!({"type":"box"}));
+        controls.push(self.small("refresh", "winc:refresh"));
+        controls.push(self.small("apart", "winc:export"));
         if url.starts_with("https://") {
             controls.extend(self.web());
         }
@@ -1199,18 +1390,17 @@ impl View {
     }
 
     /// The nodes above the text of an issue.
-    fn top_of_issue(&self, topic: &Topic, refresh: Value) -> Vec<Value> {
+    fn top_of_issue(&self, topic: &Topic) -> Vec<Value> {
         let host = &self.link.host;
         let issue = &topic.issue;
         let s = &issue.summary;
         let about = json!([
             state(host, s.state),
-            dim(format!("  #{}  ", s.number)),
+            dim(format!("  {}  ", s.name())),
             clip(&s.author, MAX_NAME),
             dim(format!("  {}", time(host, &s.updated)))
         ]);
         let mut nodes = vec![
-            self.bar(refresh, &issue.url),
             json!({"type":"heading","text":clip(&s.title, MAX_NAME * 2)}),
             json!({"type":"text","spans":about}),
         ];
@@ -1240,10 +1430,9 @@ impl View {
                 buttons.push(button("drop", "drop"));
             }
             buttons.push(button("dismiss", "cancel"));
-            let number = s.number.to_string();
+            let number = s.name();
             let text = (host.messages()).format("issue.ask", &[("number", &number)]);
-            nodes.push(json!({"type":"box","style":"card","gap":8,
-                "children":[{"type":"text","text":text},row(buttons)]}));
+            nodes.push(ask(text, buttons));
         } else {
             for action in [Action::Close, Action::Reopen] {
                 if issue.actions.contains(&action) {
@@ -1259,12 +1448,11 @@ impl View {
         let mut left = MAX_TEXT;
         let mut nodes = vec![json!({"type":"separator"})];
         nodes.extend(self.talk(&issue.body, issue.partial, &issue.comments, &mut left));
-        nodes.extend(self.form(&topic.comment, Vec::new()));
         nodes
     }
 
     /// The nodes above the tabs of a pull request.
-    fn top(&self, open: &Open, refresh: Value) -> Vec<Value> {
+    fn top(&self, open: &Open) -> Vec<Value> {
         let host = &self.link.host;
         let pull = &open.pull;
         let s = &pull.summary;
@@ -1275,13 +1463,12 @@ impl View {
         );
         let about = json!([
             state(host, s.state),
-            dim(format!("  #{}  ", s.number)),
+            dim(format!("  {}  ", s.name())),
             clip(&s.author, MAX_NAME),
             dim(branches),
             dim(format!("  {}", time(host, &s.updated)))
         ]);
         let mut nodes = vec![
-            self.bar(refresh, &pull.url),
             json!({"type":"heading","text":clip(&s.title, MAX_NAME * 2)}),
             json!({"type":"text","spans":about}),
         ];
@@ -1320,7 +1507,9 @@ impl View {
         }
         let mut actions_row = Vec::new();
         if pull.actions.contains(&Action::Allow) {
-            actions_row.push(self.allow(pull));
+            let mut allow = self.button("allow", "winc:run");
+            allow["primary"] = true.into();
+            actions_row.push(allow);
         }
         if pull.merge.now || pull.merge.later {
             actions_row.push(
@@ -1338,13 +1527,6 @@ impl View {
             nodes.push(row(actions_row));
         }
         nodes
-    }
-
-    /// The button that lets the workflows of a fork run.
-    fn allow(&self, pull: &Pull) -> Value {
-        let n = pull.waiting.len().to_string();
-        let text = (self.link.host.messages()).format("allow", &[("n", &n)]);
-        json!({"type":"button","id":"allow","icon":"winc:run","primary":true,"text":text})
     }
 
     /// How many checks passed or failed, and the color for that.
@@ -1370,24 +1552,16 @@ impl View {
         let host = &self.link.host;
         let merge = &open.pull.merge;
         let button = |id: &str, name: &str, primary: bool| json!({"type":"button","id":id,"primary":primary,"text":host.tr(name)});
-        let number = open.pull.summary.number.to_string();
+        let number = open.pull.summary.name();
         let to = clip(&open.pull.summary.to, MAX_BRANCH);
         let values = [("number", number.as_str()), ("branch", to.as_str())];
-        let mut nodes = Vec::new();
         let mut buttons = Vec::new();
-        match confirm {
+        let question = match confirm {
             Confirm::Close => {
-                nodes.push(json!({"type":"text",
-                    "text":host.messages().format("close.ask", &values)}));
                 buttons.push(button("confirm", "close", true));
+                "close.ask"
             }
             Confirm::Merge => {
-                nodes.push(json!({"type":"text",
-                    "text":host.messages().format("merge.ask", &values)}));
-                if !merge.ready {
-                    nodes.push(json!({"type":"text","tone":"warning",
-                        "text":host.tr(merge.status)}));
-                }
                 let methods: Vec<&str> = (merge.methods.iter())
                     .map(|method| match method {
                         Method::Merge => host.tr("method.merge"),
@@ -1396,8 +1570,8 @@ impl View {
                     })
                     .collect();
                 if methods.len() > 1 {
-                    nodes.push(json!({"type":"select","id":"method","kind":"buttons",
-                    "options":methods,"value":open.method}));
+                    buttons.push(json!({"type":"select","kind":"dropdown","compact":true,
+                        "id":"method","options":methods,"value":open.method}));
                 }
                 if merge.now {
                     buttons.push(button("confirm", "merge", true));
@@ -1405,17 +1579,17 @@ impl View {
                 if merge.later {
                     buttons.push(button("later", "later", !merge.now));
                 }
+                "merge.ask"
             }
-        }
+        };
         buttons.push(button("dismiss", "cancel", false));
-        nodes.push(row(buttons));
-        json!({"type":"box","style":"card","gap":8,"children":nodes})
+        ask(host.messages().format(question, &values), buttons)
     }
 
     fn entries(&self) -> Vec<Value> {
         let host = &self.link.host;
-        let mut nodes: Vec<Value> = (self.list.entries.iter().enumerate())
-            .map(|(i, s)| {
+        let mut nodes: Vec<Value> = (self.list.entries.iter())
+            .map(|s| {
                 let mut title = vec![json!({"text":clip(&s.title, MAX_NAME * 2),"bold":true})];
                 if s.state == State::Draft {
                     title.push(json!({"text":format!("  {}", host.tr("state.draft")),
@@ -1424,11 +1598,15 @@ impl View {
                 if s.state == State::Dropped {
                     title.push(dim(format!("  {}", host.tr("state.dropped"))));
                 }
-                json!({"type":"box","id":format!("n{i}"),"click":true,"gap":2,"children":[
+                json!({"type":"box","id":format!("n{}", s.number),"click":true,"gap":2,"children":[
                     {"type":"text","spans":title},{"type":"text","spans":facts(host, s)}]})
             })
             .collect();
-        if nodes.is_empty() && self.client.is_some() && self.note.is_none() {
+        if let Some(text) = self.error() {
+            nodes.push(json!({"type":"text","tone":"error","text":text}));
+        } else if nodes.is_empty() && self.waits {
+            nodes.push(muted(host.tr("busy")));
+        } else if nodes.is_empty() && self.client.is_some() {
             let key = if self.issues { "none.issues" } else { "none" };
             nodes.push(muted(host.tr(key)));
         }
@@ -1438,13 +1616,14 @@ impl View {
         nodes
     }
 
-    fn pull(&self, open: &Open) -> Vec<Value> {
+    /// The tabs of a pull request.
+    fn pull(&self, open: &Open) -> Value {
         let host = &self.link.host;
         let count = open.files.len().to_string();
         let checks = &open.pull.checks;
         let failed = checks.iter().filter(|c| c.state == Checks::Failed).count();
         let all = match failed {
-            0 => checks.len().to_string(),
+            0 => (checks.len() + open.pull.waiting.len()).to_string(),
             n => format!("✗ {n}"),
         };
         let titles = [
@@ -1459,19 +1638,10 @@ impl View {
             1 => pages[1] = self.files(open, &mut left),
             _ => pages[2] = self.checks(&open.pull),
         }
-        let children = pages.map(|nodes| json!({"type":"box","gap":8,"children":nodes}));
-        let mut nodes = vec![json!({"type":"tabs","id":"tabs","titles":titles,
-            "selected":open.tab,"children":children})];
-        if open.tab < 2 {
-            let mut buttons = Vec::new();
-            let state = open.pull.summary.state;
-            if !open.pull.mine && matches!(state, State::Open | State::Draft) {
-                buttons.push(self.button("approve", "winc:check"));
-                buttons.push(json!({"type":"button","id":"changes","text":host.tr("changes")}));
-            }
-            nodes.extend(self.form(&open.comment, buttons));
-        }
-        nodes
+        // The gap between the paragraphs of a description, or a smaller one between rows.
+        let gap = if open.tab == 0 { 12 } else { 8 };
+        let children = pages.map(|nodes| json!({"type":"box","gap":gap,"children":nodes}));
+        json!({"type":"tabs","id":"tabs","titles":titles,"selected":open.tab,"children":children})
     }
 
     /// The checks, those that need attention first.
@@ -1487,12 +1657,12 @@ impl View {
         if !buttons.is_empty() {
             nodes.push(row(buttons));
         }
+        let mut rows = Vec::new();
         for (_, name) in &pull.waiting {
-            let text = clip(name, MAX_NAME);
-            nodes.push(
-                json!({"type":"text","spans":[{"text":"○  ","fg":"ansi:yellow"},
-                {"text":text,"bold":true},dim(format!("  {}", host.tr("waiting")))]}),
-            );
+            let name = clip(name, MAX_NAME);
+            let sign = format!("○{:TIME$}  ", "");
+            let label = format!("  {}", host.tr("waiting"));
+            rows.push(json!([{"text":sign,"fg":"ansi:yellow","bold":true},name,dim(label)]));
         }
         if pull.checks.is_empty() && pull.waiting.is_empty() {
             nodes.push(muted(host.tr("nochecks")));
@@ -1506,28 +1676,27 @@ impl View {
             let checks = pull.checks.iter().enumerate();
             for (i, check) in checks.filter(|(_, check)| check.state == state) {
                 let (sign, color) = sign(state);
+                let time = check.seconds.filter(|s| *s > 0).map(duration);
                 let mut name = json!({"text":clip(&check.name, MAX_NAME)});
                 if check.url.starts_with("https://") {
                     name["link"] = check.url.as_str().into();
                 }
                 let mut spans = vec![
-                    json!({"text":format!("{sign}  "),"fg":color,"bold":true}),
+                    json!({"text":sign,"fg":color,"bold":true}),
+                    dim(format!("{:>TIME$}  ", time.unwrap_or_default())),
                     name,
                 ];
-                let label = check.label.to_lowercase();
+                let label = check.label.to_lowercase().replace('_', " ");
                 let label = match label.as_str() {
-                    "success" | "failure" | "failed" | "error" => "",
+                    "success" | "failure" | "failed" | "error" | "manual" => "",
                     "cancelled" | "canceled" => host.tr("label.cancelled"),
                     "skipped" => host.tr("label.skipped"),
                     "queued" | "pending" | "waiting" | "created" => host.tr("label.queued"),
-                    "in_progress" | "running" => host.tr("label.running"),
+                    "in progress" | "running" => host.tr("label.running"),
                     label => label,
                 };
                 if !label.is_empty() {
                     spans.push(dim(format!("  {label}")));
-                }
-                if let Some(seconds) = check.seconds {
-                    spans.push(dim(format!("  {}", duration(seconds))));
                 }
                 if check.required {
                     spans.push(dim(format!("  {}", host.tr("required"))));
@@ -1536,9 +1705,13 @@ impl View {
                     spans.push(json!("  "));
                     spans.push(json!({"text":host.tr("play"),"link":format!("j{i}")}));
                 }
-                nodes.push(json!({"type":"text","spans":spans}));
+                rows.push(spans.into());
             }
         }
+        let rows = (rows.into_iter())
+            .map(|spans| json!({"type":"text","mono":true,"spans":spans}))
+            .collect::<Vec<_>>();
+        nodes.push(json!({"type":"box","gap":4,"children":rows}));
         nodes
     }
 
@@ -1563,7 +1736,11 @@ impl View {
     /// The Markdown in `body`, cut to `max` characters, with links for its references.
     fn linked(&self, body: &str, max: usize) -> String {
         let merges = matches!(self.client, Some(Client::GitLab(_)));
-        link(&clip(&clean(body), max), merges)
+        let mut body = clip(&body.replace("\r\n", "\n"), max);
+        if merges && let Some(address) = self.address() {
+            body = body.replace("](/uploads/", &format!("]({address}/uploads/"));
+        }
+        link(&body, merges).trim().to_owned()
     }
 
     /// The nodes of a description and the comments on it.
@@ -1604,7 +1781,19 @@ impl View {
                 let first = thread.comments.first()?;
                 let line = thread.spot.map(|spot| format!(":{}", spot.line));
                 let place = format!("{}{}", thread.path, line.unwrap_or_default());
-                let body = clean(&first.body);
+                if !open.files.iter().any(|file| file.path == thread.path) {
+                    let mut nodes = vec![self.thread(open, i, thread, left)];
+                    if !place.is_empty() {
+                        nodes.insert(0, json!({"type":"text","mono":true,"text":place}));
+                    }
+                    return Some(json!({"type":"box","gap":4,"children":nodes}));
+                }
+                let mut body = first.body.trim_start();
+                while let Some(hidden) = body.strip_prefix("<!--")
+                    && let Some((_, after)) = hidden.split_once("-->")
+                {
+                    body = after.trim_start();
+                }
                 let body = clip(body.lines().next().unwrap_or_default(), MAX_NAME);
                 Some(
                     json!({"type":"box","id":format!("u{i}"),"click":true,"gap":2,"children":[
@@ -1623,19 +1812,6 @@ impl View {
         nodes
     }
 
-    /// The field with the text of a comment or a review, and the `more` buttons for it.
-    fn form(&self, comment: &str, more: Vec<Value>) -> Vec<Value> {
-        let host = &self.link.host;
-        let mut buttons = vec![json!({"type":"button","id":"comment","text":host.tr("comment")})];
-        buttons.extend(more);
-        vec![
-            json!({"type":"separator"}),
-            json!({"type":"input","id":format!("comment{}", self.sent),"multiline":true,
-                "value":comment,"placeholder":host.tr("write")}),
-            row(buttons),
-        ]
-    }
-
     fn files(&self, open: &Open, left: &mut usize) -> Vec<Value> {
         let host = &self.link.host;
         let viewed = open.files.iter().filter(|f| f.viewed).count();
@@ -1646,18 +1822,33 @@ impl View {
         if open.more {
             nodes.push(muted(host.tr("morefiles")));
         }
-        let mut last = None;
+        let mut rows = Vec::new();
+        let name = |file: &File| {
+            file.path
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .count()
+        };
+        let widest = open.files.iter().map(name).max().unwrap_or_default();
+        let widest = widest.min(MAX_BRANCH);
+        let digits = |count: fn(&File) -> u64| {
+            let most = open.files.iter().map(count).max().unwrap_or_default();
+            most.to_string().len()
+        };
+        let (added, removed) = (digits(|file| file.added), digits(|file| file.removed));
+        let mut last = "";
         for (i, file) in open.files.iter().enumerate() {
             let shown = open.file == Some(i);
             let (folder, name) = match file.path.rfind('/') {
                 Some(at) => file.path.split_at(at + 1),
                 None => ("", file.path.as_str()),
             };
-            if last != Some(folder) && !(folder.is_empty() && last.is_none()) {
-                let text = if folder.is_empty() { "/" } else { folder };
-                nodes.push(json!({"type":"text","mono":true,"muted":true,"text":text}));
+            if last != folder {
+                rows.push(json!({"type":"text","mono":true,"muted":true,"text":folder}));
             }
-            last = Some(folder);
+            last = folder;
             let color = match file.status {
                 'A' => "ansi:green",
                 'D' => "ansi:red",
@@ -1667,16 +1858,20 @@ impl View {
             let mut spans = vec![
                 json!({"text":if shown { "▾ " } else { "▸ " },"dim":true}),
                 json!({"text":format!("{} ", file.status),"fg":color}),
-                json!({"text":name,"bold":true}),
+                json!({"text":format!("{name:<widest$}"),"bold":true}),
             ];
+            for (sign, count, width, color) in [
+                ('+', file.added, added, "ansi:green"),
+                ('−', file.removed, removed, "ansi:red"),
+            ] {
+                let text = match count {
+                    0 => String::new(),
+                    count => format!("{sign}{count}"),
+                };
+                spans.push(json!({"text":format!("  {text:>0$}", width + 1),"fg":color}));
+            }
             if file.old_path != file.path {
                 spans.push(dim(format!("  ← {}", file.old_path)));
-            }
-            if file.added > 0 {
-                spans.push(json!({"text":format!("  +{}", file.added),"fg":"ansi:green"}));
-            }
-            if file.removed > 0 {
-                spans.push(json!({"text":format!("  −{}", file.removed),"fg":"ansi:red"}));
             }
             let threads = |resolved: bool| {
                 (open.pull.threads.iter())
@@ -1697,7 +1892,7 @@ impl View {
                     _ => json!({"text":format!("  {text}"),"fg":"ansi:yellow"}),
                 });
             }
-            nodes.push(row(vec![
+            rows.push(row(vec![
                 json!({"type":"checkbox","id":format!("v{i}"),"value":file.viewed,
                     "tooltip":host.tr("view.tip")}),
                 json!({"type":"box","id":format!("f{i}"),"click":true,"selected":shown,
@@ -1705,23 +1900,29 @@ impl View {
             ]));
             if shown {
                 let diff = self.patch(open, file, left);
-                nodes.push(json!({"type":"box","id":"patch","gap":8,"children":diff}));
+                rows.push(json!({"type":"box","id":"patch","gap":8,"children":diff}));
             }
         }
+        nodes.push(json!({"type":"box","gap":2,"children":rows}));
         nodes
     }
 
     /// The field for a comment on a line or a reply.
-    fn field(&self, open: &Open) -> Vec<Value> {
+    fn field(&self, open: &Open) -> Value {
         let host = &self.link.host;
-        vec![
-            json!({"type":"input","id":format!("draft{}", self.sent),"multiline":true,
+        let send = match open.target {
+            Some(Target::Thread(_)) => "reply",
+            _ => "comment",
+        };
+        let nodes = vec![
+            json!({"type":"input","id":format!("draft{}", self.sent[1]),"multiline":true,
                 "value":open.draft,"placeholder":host.tr("write")}),
             row(vec![
-                json!({"type":"button","id":"post","primary":true,"text":host.tr("comment")}),
+                json!({"type":"button","id":"post","primary":true,"text":host.tr(send)}),
                 json!({"type":"button","id":"cancel","text":host.tr("cancel")}),
             ]),
-        ]
+        ];
+        json!({"type":"box","id":"field","gap":8,"children":nodes})
     }
 
     fn thread(&self, open: &Open, i: usize, thread: &Thread, left: &mut usize) -> Value {
@@ -1736,7 +1937,7 @@ impl View {
             nodes.extend(self.comment(comment, left));
         }
         if open.target == Some(Target::Thread(i)) {
-            nodes.extend(self.field(open));
+            nodes.push(self.field(open));
         } else {
             let mut buttons = Vec::new();
             if thread.replies {
@@ -1777,7 +1978,8 @@ impl View {
             }
         };
         place(None, &mut nodes);
-        if file.patch.is_none() {
+        let moved = file.status == 'R' && file.added + file.removed == 0;
+        if file.patch.is_none() && !moved {
             nodes.push(muted(host.tr("nopatch")));
         }
         if !lines.is_empty() {
@@ -1806,7 +2008,7 @@ impl View {
                 let number = number.to_string();
                 let pad = " ".repeat(width - number.len());
                 spans.push(dim(format!("{break_}{before}{pad}")));
-                spans.push(json!({"text":number,"dim":true,"link":link}));
+                spans.push(json!({"text":number,"fg":"ansi:brightBlack","link":link}));
                 let text = format!("{after}{text}");
                 spans.push(match line.kind {
                     Kind::Added => json!({"text":text,"fg":"ansi:green"}),
@@ -1818,8 +2020,7 @@ impl View {
             let mut below = Vec::new();
             place(Some(i), &mut below);
             if open.target == Some(Target::Line(i)) {
-                below.push(json!({"type":"box","style":"card","gap":8,
-                    "children":self.field(open)}));
+                below.push(json!({"type":"box","style":"card","children":[self.field(open)]}));
             }
             if !below.is_empty() || links == CHUNK || i + 1 == shown.len() {
                 let spans = std::mem::take(&mut spans);

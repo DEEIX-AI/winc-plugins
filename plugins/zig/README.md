@@ -2,8 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Run Zig files, and build, run, test and format Zig projects with the `zig` command. Winc already
-chooses a language server and a formatter for Zig, so this plugin declares neither.
+Run Zig files, and build, run, test and format Zig projects with the `zig` command.
 
 ## Requirements
 

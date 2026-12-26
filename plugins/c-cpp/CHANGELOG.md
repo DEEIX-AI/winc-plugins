@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- Provide the C and C++ language server.
+- Provide the LLDB debugger for C and C++.
+- Requires Winc 0.4.0 or later.
+
 ## 1.1.2
 
 - Adopt the versioned plugin manifest and repository layout.

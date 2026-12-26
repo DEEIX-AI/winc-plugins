@@ -2,8 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Run OCaml files with the `ocaml` toplevel, and build, run, test and format dune projects. Winc
-already chooses a language server and a formatter for OCaml, so this plugin declares neither.
+Run OCaml files with the `ocaml` toplevel, and build, run, test and format dune projects.
 
 ## Requirements
 

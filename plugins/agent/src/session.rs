@@ -591,7 +591,7 @@ pub fn run_auth_terminal(ctx: &Ctx, at: usize) {
     let env: Vec<(String, String)> = env
         .into_iter()
         .filter(|(name, _)| {
-            !["PATH", "HOME"]
+            !["PATH", "HOME", "USERPROFILE"]
                 .iter()
                 .any(|known| known.eq_ignore_ascii_case(name))
         })
@@ -729,7 +729,11 @@ pub fn set_choice(ctx: &Ctx, at: usize, value_at: usize) {
 }
 
 fn context_block(ctx: &Ctx, cancel: &Cancel, workspace: &str) -> String {
-    let editor = winc::get_editor(&ctx.host, cancel).ok().flatten();
+    let host = ctx.lock().workspace.as_ref().and_then(|w| w.host.clone());
+    let editor = winc::get_editor(&ctx.host, cancel)
+        .ok()
+        .flatten()
+        .filter(|editor| editor.host == host);
     let mut lines = vec!["<context>".to_owned(), format!("Workspace: {workspace}")];
     match editor.as_ref().and_then(|e| e.path.as_deref()) {
         Some(path) => lines.push(format!("Active file: {path}")),
@@ -827,7 +831,7 @@ fn run_turn(ctx: &Ctx, turn: Turn) {
             Dirty::Attachments,
         ],
     );
-    history::note_turn(ctx);
+    history::note_title(ctx);
     start_ticker(ctx);
     let Turn {
         conn,
@@ -1253,6 +1257,7 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
     let mut waiting = Vec::new();
     let thinking;
     let mut edits = None;
+    let mut titled = false;
     {
         let mut state = ctx.lock();
         if state.generation != generation {
@@ -1330,6 +1335,7 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
             | acp::Update::Plan(_)
             | acp::Update::Options(_)
             | acp::Update::Commands(_)
+            | acp::Update::Title(_)
             | acp::Update::Mode(_)
                 if owner.is_some() => {}
             acp::Update::UserImage(image) => {
@@ -1421,6 +1427,11 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
                 state.commands = commands;
                 dirty.extend([Dirty::Commands, Dirty::Status]);
             }
+            acp::Update::Title(title) => {
+                state.session_title = Some(history::title_of(&title));
+                titled = state.turn > 0;
+                dirty.push(Dirty::Status);
+            }
             acp::Update::Mode(mode) => {
                 if let Some(choice) = state.choices.iter_mut().find(|c| c.legacy_mode) {
                     choice.current = mode;
@@ -1432,6 +1443,9 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
         thinking = page::animating(ctx, &state);
     }
     answer_cancelled(waiting);
+    if titled {
+        history::note_title(ctx);
+    }
     page::touch(ctx, &dirty);
     if let Some((id, files)) = edits {
         review::keep_texts(ctx, &id, files);

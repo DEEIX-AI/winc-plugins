@@ -90,7 +90,7 @@ fn create_request(params: &Value) -> Result<Create, AcpError> {
                 .iter()
                 .filter_map(|item| {
                     let name = item["name"].as_str()?;
-                    let reserved = ["PATH", "HOME"]
+                    let reserved = ["PATH", "HOME", "USERPROFILE"]
                         .iter()
                         .any(|known| known.eq_ignore_ascii_case(name));
                     (!reserved).then(|| {

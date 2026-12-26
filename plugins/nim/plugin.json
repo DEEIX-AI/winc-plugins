@@ -5,8 +5,8 @@
   "license": "MIT",
   "id": "winc.nim",
   "name": "%plugin.name%",
-  "version": "1.1.1",
-  "winc": ">=0.2.713",
+  "version": "1.2.0",
+  "winc": ">=0.3.539",
   "description": "%plugin.description%",
   "permissions": [{ "kind": "process", "command": "nim" }, { "kind": "process", "command": "nimble" }],
   "problemPatterns": {
@@ -75,6 +75,7 @@
         "problemPattern": "run"
       }
     ],
+    "keybindings": [{ "key": "ctrl+alt+n", "command": "winc.nim.run-file", "language": "nim" }],
     "buttons": [
       {
         "command": "winc.nim.run-file",

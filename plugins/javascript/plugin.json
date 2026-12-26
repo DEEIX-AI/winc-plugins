@@ -5,10 +5,11 @@
   "license": "MIT",
   "id": "winc.javascript",
   "name": "%plugin.name%",
-  "version": "1.2.0",
-  "winc": ">=0.3.539",
+  "version": "1.3.0",
+  "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "permissions": [
+    "process",
     { "kind": "process", "command": "node" },
     { "kind": "process", "command": "npm" },
     { "kind": "process", "command": "npm.cmd" },
@@ -19,7 +20,11 @@
     { "kind": "process", "command": "bun" },
     { "kind": "process", "command": "bun.cmd" },
     { "kind": "process", "command": "sh" },
-    { "kind": "process", "command": "powershell" }
+    { "kind": "process", "command": "powershell" },
+    { "kind": "process", "command": "typescript-language-server" },
+    { "kind": "process", "command": "tsc" },
+    { "kind": "process", "command": "oxlint" },
+    { "kind": "process", "command": "vue-language-server" }
   ],
   "problemPatterns": {
     "stack-trace": [
@@ -61,6 +66,73 @@
     ]
   },
   "contributes": {
+    "languageServers": [
+      {
+        "languages": ["typescript", "tsx", "javascript"],
+        "command": "typescript-language-server",
+        "args": ["--stdio"],
+        "versionArgs": ["--version"],
+        "rootMarkers": [{ "files": ["package.json", "tsconfig.json", "jsconfig.json"] }],
+        "npmPackage": {
+          "name": "typescript-language-server",
+          "loads": {
+            "package": "typescript",
+            "file": "lib/tsserver.js",
+            "message": "%server.noTsserver%",
+            "installMessage": "%server.installTypescript%"
+          }
+        },
+        "install": [{ "via": "npm", "command": "npm install -g typescript-language-server" }]
+      },
+      {
+        "languages": ["typescript", "tsx", "javascript"],
+        "command": "tsc",
+        "args": ["--lsp", "--stdio"],
+        "versionArgs": ["--version"],
+        "npmPackage": { "name": "typescript", "without": "lib/tsserver.js" }
+      },
+      {
+        "languages": ["typescript", "tsx", "javascript"],
+        "command": "oxlint",
+        "args": ["--lsp"],
+        "auto": false,
+        "versionArgs": ["--version"],
+        "settingsSection": "oxc_language_server",
+        "install": [{ "via": "npm", "command": "npm install -g oxlint" }]
+      },
+      {
+        "language": "vue",
+        "command": "vue-language-server",
+        "args": ["--stdio"],
+        "rootMarkers": [{ "files": ["package.json", "tsconfig.json", "jsconfig.json"] }],
+        "npmPackage": { "name": "@vue/language-server" },
+        "companion": {
+          "language": "typescript",
+          "server": "typescript-language-server",
+          "initializationOptions": {
+            "plugins": [
+              {
+                "name": "@vue/typescript-plugin",
+                "location": "${server:package}",
+                "languages": ["vue"]
+              }
+            ]
+          },
+          "dependency": "vue",
+          "peer": {
+            "package": "typescript",
+            "minimum": "5.0.0",
+            "since": "2.0.0",
+            "unless": "tsserver.path",
+            "message": "%server.oldTypescript%"
+          },
+          "missing": "%server.noTypescriptServer%",
+          "unusable": "%server.nativeTypescript%",
+          "packageMissing": "%server.noPlugin%"
+        },
+        "install": [{ "via": "npm", "command": "npm install -g \"@vue/language-server\"" }]
+      }
+    ],
     "settings": [
       {
         "key": "typescriptRunner",
@@ -647,6 +719,29 @@
       { "command": "winc.javascript.type-check", "where": ["folder"], "title": "%menu.typeCheck%" },
       { "command": "winc.javascript.lint", "where": ["folder"], "title": "%menu.lint%" },
       { "command": "winc.javascript.lint-fix", "where": ["folder"], "title": "%menu.lintFix%" }
+    ],
+    "debuggers": [
+      {
+        "type": "node",
+        "languages": ["javascript", "typescript"],
+        "commands": [
+          "js-debug-adapter 0 127.0.0.1",
+          "js-debug 0 127.0.0.1",
+          "node ~/.local/share/js-debug/src/dapDebugServer.js 0 127.0.0.1"
+        ],
+        "port": true,
+        "arguments": { "console": "integratedTerminal" },
+        "commonArguments": {
+          "type": "pwa-node",
+          "__workspaceFolder": "${workspaceFolder}",
+          "skipFiles": ["<node_internals>/**"]
+        },
+        "program": "${file}",
+        "install": {
+          "windows": "$d = Join-Path $HOME .local/share; New-Item -ItemType Directory -Force $d | Out-Null; $f = Join-Path $env:TEMP js-debug.tar.gz; curl.exe -fL https://github.com/microsoft/vscode-js-debug/releases/download/v1.151.0/js-debug-dap-v1.151.0.tar.gz -o $f; tar -xzf $f -C $d; Remove-Item $f -ErrorAction SilentlyContinue",
+          "default": "mkdir -p ~/.local/share && curl -L https://github.com/microsoft/vscode-js-debug/releases/download/v1.151.0/js-debug-dap-v1.151.0.tar.gz | tar xz -C ~/.local/share"
+        }
+      }
     ],
     "snippets": [
       { "language": "javascript", "path": "snippets/common.json" },

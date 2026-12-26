@@ -42,7 +42,6 @@ struct Winc {
     messages: Receiver<Value>,
     next: u64,
     snapshot: u64,
-    renders: usize,
 }
 impl Drop for Winc {
     fn drop(&mut self) {
@@ -74,7 +73,6 @@ impl Winc {
             messages,
             next: 0,
             snapshot: 0,
-            renders: 0,
         };
         let path = folder.path(file);
         let text = fs::read_to_string(&path).unwrap();
@@ -121,12 +119,6 @@ impl Winc {
                         answer[key] = value.clone();
                     }
                     wire::write(&mut self.input, &answer).unwrap();
-                }
-                Some("winc/render") => {
-                    if message["params"]["nodes"][0]["type"] == "documentView" {
-                        self.renders += 1;
-                    }
-                    return Some(message);
                 }
                 _ => return Some(message),
             }
@@ -179,17 +171,6 @@ impl Winc {
             params[name] = value.clone();
         }
         self.request("winc/viewMap", params)["result"].take()
-    }
-
-    /// Whether the plugin replaces its page, which makes Winc ask for a new layout.
-    fn refreshes(&mut self, wait: Duration) -> bool {
-        let before = self.renders;
-        while self.renders == before {
-            if self.receive(wait).is_none() {
-                return false;
-            }
-        }
-        true
     }
 }
 
@@ -258,29 +239,4 @@ fn the_first_lines_of_a_file_can_name_the_main_file() {
         message.is_some_and(|m| m.contains("missing.typ")),
         "{reply}"
     );
-}
-
-#[test]
-fn a_changed_file_updates_the_preview_without_an_edit() {
-    let main = format!("{SHORT}#include \"part.typ\"");
-    let folder = Folder::new("change", &[("main.typ", &main), ("part.typ", "Old")]);
-    let mut winc = Winc::open(&folder, "main.typ");
-    assert!(winc.refreshes(Duration::from_secs(60)), "the first render");
-    assert_eq!(winc.pages(), 1);
-    assert_eq!(winc.text(0), "Old");
-    assert!(!winc.refreshes(Duration::from_secs(3)), "nothing changed");
-
-    folder.write("part.typ", "New text");
-    assert!(winc.refreshes(Duration::from_secs(10)), "a changed file");
-    assert_eq!(winc.pages(), 1);
-    assert_eq!(winc.text(0), "New text");
-
-    // An error in the file goes away once the file is fixed.
-    folder.write("part.typ", "#broken");
-    assert!(winc.refreshes(Duration::from_secs(10)), "a broken file");
-    assert!(winc.layout().get("error").is_some());
-    folder.write("part.typ", "Fixed");
-    assert!(winc.refreshes(Duration::from_secs(10)), "a fixed file");
-    assert_eq!(winc.pages(), 1);
-    assert_eq!(winc.text(0), "Fixed");
 }

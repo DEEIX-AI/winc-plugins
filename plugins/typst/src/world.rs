@@ -5,7 +5,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
-use std::time::UNIX_EPOCH;
+use std::time::SystemTime;
 use typst::diag::{FileError, FileResult, PackageError};
 use typst::foundations::{Bytes, Datetime, Duration};
 use typst::syntax::{FileId, RootedPath, Source, VirtualPath, VirtualRoot};
@@ -18,8 +18,8 @@ use typst_kit::packages::FsPackages;
 pub const FILE_LIMIT: usize = 16 << 20;
 const PROJECT_LIMIT: usize = 128 << 20;
 pub type ReadFile = fn(&Path) -> FileResult<Bytes>;
-/// The time of the last change in nanoseconds and the size of a file.
-pub type Version = (u64, u64);
+/// The time of the last change and the size of a file.
+pub type Version = (SystemTime, u64);
 
 // The latest text of every source. Editing it in place keeps the spans of unchanged nodes, so
 // a compile reuses the results of the one before.
@@ -171,8 +171,7 @@ impl Project {
 
 pub fn version(path: &Path) -> Option<Version> {
     let meta = path.metadata().ok()?;
-    let time = meta.modified().ok()?.duration_since(UNIX_EPOCH);
-    Some((time.map_or(0, |time| time.as_nanos() as u64), meta.len()))
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 pub fn local(path: &Path) -> FileResult<Vec<u8>> {
