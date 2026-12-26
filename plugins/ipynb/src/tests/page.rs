@@ -584,3 +584,78 @@ fn a_file_over_the_limit_never_opens_and_never_saves_a_valid_prefix() {
             .contains("16")
     );
 }
+
+#[test]
+fn a_variable_probe_cannot_finish_a_cell_or_split_run_all() {
+    let (mut env, rec) = env();
+    let mut page = page(RAW);
+    page.book_mut().insert_cell(2, "code", "下一格").unwrap();
+    let sent = running(&mut page);
+    page.show(&mut env, 0, true, false, None).unwrap();
+    let mut server = Server::new(env);
+    server.pages.insert(4, page);
+    server.handle(notification(
+        "winc/activeEditorChanged",
+        json!({"plugin":"winc.ipynb","page":"notebook","tab":4}),
+    ));
+    assert!(sent.borrow().code.is_empty());
+    server.handle(notification(
+        "winc/pageOpened",
+        json!({"page":"variables","tab":7,"width":260}),
+    ));
+    let status = |id, state: &str| Event::Kernel {
+        tab: 4,
+        serial: 0,
+        event: KernelEvent::Iopub(Msg::new(
+            "status",
+            json!({"execution_state":state}),
+            Some(id),
+        )),
+    };
+    let reply = |id, count| Event::Kernel {
+        tab: 4,
+        serial: 0,
+        event: KernelEvent::Shell(Msg::new(
+            "execute_reply",
+            json!({"status":"ok","execution_count":count}),
+            Some(id),
+        )),
+    };
+    server.handle(status("run1", "busy"));
+    assert_eq!(server.pages[&4].state, "idle");
+    server.handle(notification(
+        "winc/action",
+        json!({"action":"run-all","context":{"tab":4,"page":"notebook"}}),
+    ));
+    server.handle(status("run1", "idle"));
+    server.handle(reply("run1", 99));
+    server.handle(reply("run2", 1));
+    assert_eq!(sent.borrow().code, ["", "初始值"]);
+    assert!(server.pages[&4].session.running.contains("x"));
+    server.handle(status("run2", "idle"));
+    assert_eq!(sent.borrow().code, ["", "初始值", "下一格"]);
+    server.handle(status("run3", "idle"));
+    server.handle(reply("run3", 2));
+    assert_eq!(sent.borrow().code, ["", "初始值", "下一格", ""]);
+    server.handle(Event::Kernel {
+        tab: 4,
+        serial: 0,
+        event: KernelEvent::Shell(Msg::new(
+            "execute_reply",
+            json!({
+                "status":"ok", "user_expressions":{"variables":{"status":"ok","data":{
+                    "text/plain": r#"'{"total":1,"rows":[{"name":"x","detail":"int · 2"}]}'"#
+                }}}
+            }),
+            Some("run4"),
+        )),
+    });
+    server.handle(status("run4", "idle"));
+    let nodes = rec.last_render();
+    let tree = find(&nodes, "variables").unwrap();
+    assert_eq!(tree["type"], "tree");
+    assert_eq!(tree["items"][0]["text"], "x");
+    assert_eq!(tree["items"][0]["detail"], "int · 2");
+    let page = &server.pages[&4];
+    assert_eq!(page.prompt(page.book().cell("x").unwrap()), "1");
+}

@@ -22,6 +22,8 @@ notebook, or use **Open With** to switch between the notebook page and the text 
 
 - The buttons between the tab and the page run all cells, interrupt the kernel, restart it and
   clear all outputs. Restarting also clears variables and disconnects live widgets.
+- Open **Variables** from the status bar to inspect the last active notebook’s Python kernel.
+  Click a row with an arrow to expand or collapse it. You can keep several rows open.
 - The button to the left of a cell runs it, stops it while it runs, or switches Markdown between
   editing and preview. The highlighted button marks the current cell. Double-clicking a Markdown
   cell also edits it.

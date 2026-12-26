@@ -138,6 +138,23 @@ impl Kernel {
         Ok(id)
     }
 
+    /// 变量查询不占用单元格的执行记录。
+    pub fn probe(&mut self, expression: &str) -> Result<String, Died> {
+        self.check_usable()?;
+        self.transport.send_shell(
+            "execute_request",
+            &json!({
+                "code": "",
+                "silent": true,
+                "store_history": false,
+                "allow_stdin": false,
+                "stop_on_error": false,
+                "user_expressions": {"variables": expression},
+            }),
+            &[],
+        )
+    }
+
     /// 在 comm 上发送一条消息。
     pub fn send_comm_msg(
         &mut self,

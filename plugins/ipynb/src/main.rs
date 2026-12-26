@@ -25,6 +25,7 @@ mod session;
 #[cfg(test)]
 mod tests;
 mod util;
+mod variables;
 mod view;
 mod widget_view;
 mod widgets;

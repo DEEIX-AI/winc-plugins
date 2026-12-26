@@ -53,7 +53,7 @@ if __name__ == "__main__":
 "#;
 
 /// 读回来等于 `text` 的 Python 字符串字面量。
-fn literal(text: &str) -> String {
+pub fn literal(text: &str) -> String {
     let mut out = String::from("'");
     for c in text.chars() {
         match c {

@@ -16,6 +16,7 @@ use crate::native::{NodeExt, text};
 use crate::nodes::WebCard;
 use crate::page::{Location, Page};
 use crate::util;
+use crate::variables::Variables;
 
 const SAVE_TIMEOUT: Duration = Duration::from_secs(59);
 /// Winc 没有告知页面宽度时采用的宽度（逻辑像素）。
@@ -68,6 +69,7 @@ struct Save {
 pub struct Server {
     pub env: Env,
     pub pages: HashMap<u64, Page>,
+    variables: Variables,
     /// 各标签页的宽度（逻辑像素）。
     widths: HashMap<u64, f64>,
     opening: HashMap<u64, Open>,
@@ -82,6 +84,7 @@ impl Server {
         Self {
             env,
             pages: HashMap::new(),
+            variables: Variables::default(),
             widths: HashMap::new(),
             opening: HashMap::new(),
             reading: None,
@@ -224,6 +227,7 @@ impl Server {
             }
         }
         self.pump_pages();
+        self.guarded(|server| server.variables.pump(&server.env, &mut server.pages));
     }
 
     fn dispatch_event(&mut self, event: Event) {
@@ -246,7 +250,9 @@ impl Server {
                 }
             }
             Event::Kernel { tab, serial, event } => {
-                if let Some(page) = self.pages.get_mut(&tab) {
+                if !self.variables.receive(tab, serial, &event)
+                    && let Some(page) = self.pages.get_mut(&tab)
+                {
                     page.kernel_event(&mut self.env, serial, event);
                 }
             }
@@ -294,7 +300,8 @@ impl Server {
                 self.env.link.respond(token, Ok(Value::Null));
             }
         } else if method == "winc/activeEditorChanged" {
-            self.env.active = if p["plugin"] == "winc.ipynb" {
+            self.env.active = if p["plugin"] == "winc.ipynb" && p["page"] == "notebook" {
+                self.variables.follow(tab);
                 tab
             } else {
                 None
@@ -315,11 +322,17 @@ impl Server {
                 self.env
                     .send("winc/openFile", json!({"path": context["path"]}));
             }
+        } else if p["page"] == "variables"
+            && token.is_none()
+            && let Some(tab) = tab
+        {
+            self.variables.event(method, tab, p);
         } else if p["page"] == "notebook" && tab.is_some() {
             let tab = tab.unwrap_or_default();
             let has_page = self.pages.contains_key(&tab);
             match method {
                 "winc/pageClosed" => {
+                    self.variables.closed(tab);
                     self.widths.remove(&tab);
                     self.cancel_open(tab);
                     if let Some(mut page) = self.pages.remove(&tab) {

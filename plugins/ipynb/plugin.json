@@ -30,6 +30,12 @@
         "opens": [
           "*.ipynb"
         ]
+      },
+      {
+        "id": "variables",
+        "title": "%page.variables%",
+        "where": "panel",
+        "icon": "icons/variables.svg"
       }
     ],
     "fileIcons": [
