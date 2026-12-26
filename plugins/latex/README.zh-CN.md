@@ -7,7 +7,7 @@
 
 ## 所需程序
 
-本插件只启动 `latexmk`，再由它按需运行 TeX 引擎以及 BibTeX 或 Biber。请安装包含 latexmk 的 TeX 发行版：
+本插件的命令只启动 `latexmk`，再由它按需运行 TeX 引擎以及 BibTeX 或 Biber。请安装包含 latexmk 的 TeX 发行版：
 
 - **macOS：** 安装 MacTeX，例如执行 `brew install --cask mactex-no-gui`。其中已包含 latexmk。
 - **Linux：** 使用发行版提供的 TeX Live，例如在 Debian 与 Ubuntu 上执行
@@ -42,6 +42,14 @@
 
 XeLaTeX 与 LuaLaTeX 支持 Unicode 文本和系统字体。编写中文、日文或韩文文档时，请选用其中之一，例如配合
 `ctex` 宏包使用。
+
+## 语言服务器
+
+语言服务器默认关闭。开启后，即使本插件处于关闭状态，Winc 也会使用其中的声明，并在需要时自动安装本插件。
+
+**语言服务器。** 为 LaTeX 文件启动 `texlab`。
+
+缺少程序时，Winc 会显示安装命令。Winc 设置中自行填写的命令优先。
 
 ## 已知限制
 

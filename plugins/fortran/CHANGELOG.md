@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.0
+
+- Compile and Run File has the key binding `ctrl+alt+n` in Fortran documents.
+- Requires Winc 0.3.539 or later.
+
 ## 1.1.2
 
 - Adopt the versioned plugin manifest and repository layout.

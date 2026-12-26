@@ -35,8 +35,8 @@ Fortran files are those ending in `.f90`, `.f95`, `.f03`, `.f08` (free form) and
 runs the preprocessor for upper-case extensions such as `.F90`. The fpm commands run in the project
 folder and save all files first.
 
-Winc has no built-in Fortran language, so the plugin recognizes Fortran files by extension and adds
-no key binding. Use the plugin toolbar buttons or the menus.
+Compile and Run File also has the key binding `ctrl+alt+n` in Fortran documents, except in
+`.ftn` and `.fpp` files, which Winc opens as plain text.
 
 **Problems.** Compile Only shows messages such as `main.f90:5:7: Error: Symbol 'y' at (1) has no
 IMPLICIT type` as diagnostics with their severity. fpm Build shows the location lines that gfortran

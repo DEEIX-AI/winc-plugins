@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0
+
+- Provide the JavaScript, TypeScript and Vue language servers.
+- Provide the Node.js debugger.
+- Requires Winc 0.4.0 or later.
+
 ## 1.2.0
 
 - Choose a Node version per project from the status bar.

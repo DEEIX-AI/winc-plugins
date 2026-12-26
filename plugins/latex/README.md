@@ -8,7 +8,7 @@ editor menus, and the plugin toolbar of `.tex` files. It has no key binding.
 
 ## Requirements
 
-The plugin starts only `latexmk`, which runs the TeX engine and BibTeX or Biber as needed. Install
+The commands start only `latexmk`, which runs the TeX engine and BibTeX or Biber as needed. Install
 a TeX distribution that includes latexmk:
 
 - **macOS:** MacTeX, for example `brew install --cask mactex-no-gui`. It includes latexmk.
@@ -47,6 +47,16 @@ previous results. In the terminal output of Watch and Rebuild the same lines bec
 
 XeLaTeX and LuaLaTeX handle Unicode text and system fonts. Use one of them for Chinese, Japanese or
 Korean documents, for example with the `ctex` package.
+
+## Language server
+
+Language servers are off by default. When they are on, Winc uses this plugin for them even while the
+plugin itself is off, and installs the plugin when it is needed.
+
+**Language server.** Winc starts `texlab` for LaTeX files.
+
+Winc shows the install command when a program is missing. A command of your own in the Winc settings
+comes first.
 
 ## Known limits
 

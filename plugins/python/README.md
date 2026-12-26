@@ -4,8 +4,7 @@ English · [简体中文](README.zh-CN.md)
 
 Run Python files, modules, projects, tests and notebooks from Winc, lint and type check with Ruff
 and mypy, manage the project's environment with venv, uv, Poetry or conda, and insert common Python
-snippets. Winc already chooses a language server and a formatter for Python, so this plugin declares
-neither.
+snippets. The plugin also provides the language servers and the debugger for Python.
 
 ## Requirements
 
@@ -188,6 +187,21 @@ In the terminal output, traceback lines such as `File "app.py", line 3` and pyte
 `tests/test_app.py:7: AssertionError` become links. Hold ⌘ (Ctrl on Windows and Linux) and click
 to open the file at that line. Ruff problems such as `app.py:1:8: F401 [*] ...` and mypy problems
 such as `app.py:12:5: error: ...  [arg-type]` appear in the editor.
+
+## Language server and debugger
+
+Language servers and debugging are off by default. When they are on, Winc uses this plugin for them
+even while the plugin itself is off, and installs the plugin when it is needed.
+
+**Language server.** Winc starts the first installed of `basedpyright-langserver`,
+`pyright-langserver`, `ty` and `pylsp` for Python files. Ruff can be added as a second server.
+
+**Debugger.** Winc starts `debugpy` with the interpreter of the project and debugs the current
+Python file or the configurations of type `python` in `.winc/run.json`. Install it with `python3 -m
+pip install debugpy`.
+
+Winc shows the install command when a program is missing. A command of your own in the Winc settings
+comes first.
 
 ## Known limits
 

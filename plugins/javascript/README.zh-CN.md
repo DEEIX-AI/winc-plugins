@@ -3,8 +3,8 @@
 [English](README.md) · 简体中文
 
 以 Node.js 运行 JavaScript 与 TypeScript 文件及测试，以项目所用的包管理器（按锁文件在 npm、pnpm、Yarn 与 Bun
-中选用）运行项目脚本，以 `tsc` 进行类型检查，以 ESLint 检查代码，以 Prettier 格式化，并提供常用代码片段。Winc
-已经为 JavaScript 与 TypeScript 自动选择语言服务器与格式化工具，因此本插件不声明这两项。
+中选用）运行项目脚本，以 `tsc` 进行类型检查，以 ESLint 检查代码，以 Prettier 格式化，并提供常用代码片段。本插件
+还提供 JavaScript、TypeScript 与 Vue 的语言服务器，以及 Node.js 的调试器。
 
 ## 所需程序
 
@@ -179,6 +179,18 @@ Node.js，由其去除类型注解后运行。Node.js 22.6 起可用。自 23.6 
 | React（JavaScript 与 TSX） | `us`、`ue`、`uref`、`umemo`、`ucb` |
 
 `desc`、`it` 与 `exp` 使用 Vitest 与 Jest 共有的 `describe`、`it` 与 `expect`。
+
+## 语言服务器与调试器
+
+语言服务器与调试默认关闭。开启后，即使本插件处于关闭状态，Winc 也会使用其中的声明，并在需要时自动安装本插件。
+
+**语言服务器。** 为 JavaScript 与 TypeScript 文件启动 `typescript-language-server`，使用 TypeScript 7 时启动
+`tsc --lsp`，为 Vue 文件启动 `vue-language-server`。Vue 的脚本功能还需要 `typescript-language-server`。可另外
+添加 Oxlint 作为第二个服务器。
+
+**调试器。** 启动 js-debug，调试当前 JavaScript 或 TypeScript 文件，或 `.winc/run.json` 中类型为 `node` 的配置。
+
+缺少程序时，Winc 会显示安装命令。Winc 设置中自行填写的命令优先。
 
 ## 已知限制
 

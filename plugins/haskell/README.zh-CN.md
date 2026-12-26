@@ -2,8 +2,7 @@
 
 [English](README.md) · 简体中文
 
-使用 `runghc` 运行 Haskell 文件，以及构建、运行和测试 Cabal 与 Stack 项目。Winc 已经为 Haskell 自动选择
-语言服务器与格式化工具，因此本插件不声明这两项。
+使用 `runghc` 运行 Haskell 文件，以及构建、运行和测试 Cabal 与 Stack 项目。
 
 ## 所需程序
 

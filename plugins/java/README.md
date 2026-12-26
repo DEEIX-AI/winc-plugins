@@ -3,8 +3,8 @@
 English · [简体中文](README.zh-CN.md)
 
 Run Java source files with the `java` launcher, check them with `javac` and try code in JShell,
-without a build tool, and insert common Java snippets. Winc already chooses a language server and a formatter for Java, so this plugin declares neither.
-For Maven and Gradle projects, install the Maven or Gradle plugin as well.
+without a build tool, and insert common Java snippets. For Maven and Gradle projects, install the
+Maven or Gradle plugin as well.
 
 ## Requirements
 

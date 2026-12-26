@@ -2,9 +2,8 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Run, build, test, publish and watch C#, F# and Visual Basic projects with the `dotnet` command,
-and run single C# files and F# scripts. Winc already chooses a language server and a formatter for
-C# and F#, so this plugin declares neither.
+Run, build, test, publish and watch C#, F# and Visual Basic projects with the `dotnet` command, and
+run single C# files and F# scripts.
 
 ## Requirements
 
