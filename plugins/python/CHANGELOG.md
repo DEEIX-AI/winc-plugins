@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.0
+
+- Run Code Block runs the Python code block at the cursor of a Markdown file.
+
 ## 1.4.0
 
 - Provide the Python language servers.

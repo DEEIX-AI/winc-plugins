@@ -5,7 +5,7 @@
   "license": "MIT",
   "id": "winc.python",
   "name": "%plugin.name%",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "permissions": [
@@ -290,6 +290,40 @@
         "save": "file",
         "when": { "extensions": ["py", "pyw"] },
         "problemPattern": "winc:python"
+      },
+      {
+        "id": "run-code-block",
+        "title": "%command.runCodeBlock%",
+        "command": { "default": "sh", "windows": "powershell" },
+        "args": {
+          "default": [
+            "-c",
+            "interp=$1 conda_env=$2 code=$3\nstore=$HOME/.local/state/winc-plugins/python-environments tab=$(printf '\\t') here=$(pwd -P) sel= best=0\nif [ -f \"$store\" ]; then\n  while IFS=$tab read -r root python; do\n    case $here/ in \"$root\"/*) if [ ${#root} -gt $best ]; then best=${#root} sel=$python; fi ;; esac\n  done < \"$store\"\nfi\nif [ -n \"$sel\" ]; then\n  if [ ! -x \"$sel\" ]; then echo \"$sel does not exist. Choose another Python environment for this project.\" >&2; exit 127; fi\n  interp=$sel\nfi\nd=$PWD\nwhile :; do\n  if [ -f \"$d/uv.lock\" ] || [ -f \"$d/poetry.lock\" ] || [ -x \"$d/.venv/bin/python\" ]; then break; fi\n  if [ -z \"$d\" ] || [ \"$d\" = / ]; then d=; break; fi\n  d=${d%/*}\n  [ -z \"$d\" ] && d=/\ndone\nif [ -n \"$interp\" ]; then\n  case $interp in \"~/\"*) interp=$HOME/${interp#\"~/\"} ;; esac\n  kind=interp; set -- \"$interp\"\nelif [ -n \"$d\" ] && [ -f \"$d/uv.lock\" ]; then kind=uv; set -- uv run python\nelif [ -n \"$d\" ] && [ -f \"$d/poetry.lock\" ]; then kind=poetry; set -- poetry run python\nelif [ -n \"$d\" ]; then kind=venv; set -- \"$d/.venv/bin/python\"\nelif [ -n \"$conda_env\" ]; then kind=conda; set -- conda run -n \"$conda_env\" --no-capture-output python\nelse kind=system; set -- python3\nfi\nr=$PWD\nwhile [ -n \"$r\" ]; do\n  if [ -f \"$r/pyproject.toml\" ] || [ -f \"$r/setup.py\" ] || [ -d \"$r/.venv\" ] || [ -e \"$r/.git\" ]; then\n    PYTHONPATH=$r${PYTHONPATH:+:$PYTHONPATH}\n    export PYTHONPATH\n    break\n  fi\n  r=${r%/*}\ndone\nexec \"$@\" -c \"$code\"",
+            "sh",
+            "${setting:interpreter}",
+            "${setting:condaEnv}",
+            "import json, sys, traceback\nblock = json.load(sys.stdin.buffer)\nif block['language'] != 'python':\n    sys.exit('The code block is not marked as Python.')\nsys.argv = [block['file']]\nlines = '\\n' * (block['range']['start']['line'] - 1)\ntry:\n    exec(compile(lines + block['text'], block['file'], 'exec'), {'__name__': '__main__'})\nexcept Exception as error:\n    traceback.print_exception(type(error), error, error.__traceback__.tb_next)\n    sys.exit(1)"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$LASTEXITCODE = 1; $store = Join-Path $env:LOCALAPPDATA 'winc-plugins\\python-environments'; $here = (Get-Location).Path.TrimEnd('\\') + '\\'; $sel = ''; $best = 0; if (Test-Path -LiteralPath $store) { foreach ($l in [IO.File]::ReadAllLines($store)) { $r, $v = $l -split [string][char]9, 2; if ($r.Length -gt $best -and $here.StartsWith($r.TrimEnd('\\') + '\\', [StringComparison]::OrdinalIgnoreCase)) { $best = $r.Length; $sel = $v } } }; if ($sel) { if (-not (Test-Path -LiteralPath $sel)) { [Console]::Error.WriteLine($sel + ' does not exist. Choose another Python environment for this project.'); exit 127 }; $env:PLUGIN_INTERP = $sel }; $d = (Get-Location).Path; $found = $null; while ($d) { if ((Test-Path -LiteralPath (Join-Path $d 'uv.lock')) -or (Test-Path -LiteralPath (Join-Path $d 'poetry.lock')) -or (Test-Path -LiteralPath (Join-Path $d '.venv\\Scripts\\python.exe'))) { $found = $d; break }; $q = Split-Path -Parent $d; if ($q -eq $d) { break }; $d = $q }; $p = @('py'); $kind = 'system'; $i = $env:PLUGIN_INTERP; if ($i) { if ($i.StartsWith('~/') -or $i.StartsWith('~\\')) { $i = Join-Path $HOME $i.Substring(2) }; $p = @($i); $kind = 'interp' } elseif ($found -and (Test-Path -LiteralPath (Join-Path $found 'uv.lock'))) { $p = @('uv', 'run', 'python'); $kind = 'uv' } elseif ($found -and (Test-Path -LiteralPath (Join-Path $found 'poetry.lock'))) { $p = @('poetry', 'run', 'python'); $kind = 'poetry' } elseif ($found) { $p = @((Join-Path $found '.venv\\Scripts\\python.exe')); $kind = 'venv' } elseif ($env:PLUGIN_CONDA_ENV) { $p = @('conda', 'run', '-n', $env:PLUGIN_CONDA_ENV, '--no-capture-output', 'python'); $kind = 'conda' }; $exe = $p[0]; $pre = @($p | Select-Object -Skip 1); $r = (Get-Location).ProviderPath; while ($r -and -not ('pyproject.toml', 'setup.py', '.venv', '.git' | Where-Object { Test-Path -LiteralPath (Join-Path $r $_) })) { $r = Split-Path -Parent $r }; if ($r) { if ($env:PYTHONPATH) { $env:PYTHONPATH = $r + ';' + $env:PYTHONPATH } else { $env:PYTHONPATH = $r } }; & $exe @pre -c 'import os; exec(os.environ[''PLUGIN_CODE''])'; exit $LASTEXITCODE"
+          ]
+        },
+        "env": {
+          "default": { "PYTHONIOENCODING": "utf-8" },
+          "windows": {
+            "PYTHONIOENCODING": "utf-8",
+            "PLUGIN_INTERP": "${setting:interpreter}",
+            "PLUGIN_CONDA_ENV": "${setting:condaEnv}",
+            "PLUGIN_CODE": "import json, sys, traceback\nblock = json.load(sys.stdin.buffer)\nif block['language'] != 'python':\n    sys.exit('The code block is not marked as Python.')\nsys.argv = [block['file']]\nlines = '\\n' * (block['range']['start']['line'] - 1)\ntry:\n    exec(compile(lines + block['text'], block['file'], 'exec'), {'__name__': '__main__'})\nexcept Exception as error:\n    traceback.print_exception(type(error), error, error.__traceback__.tb_next)\n    sys.exit(1)"
+          }
+        },
+        "cwd": "${file:dir}",
+        "in": "background",
+        "stdin": "codeBlockJson",
+        "when": { "languages": ["markdown"] }
       },
       {
         "id": "run-project",
@@ -821,6 +855,12 @@
         "when": { "extensions": ["py"] }
       },
       { "command": "winc.python.run-test-at-cursor", "where": ["editor"], "title": "%menu.runTestAtCursor%" },
+      {
+        "command": "winc.python.run-code-block",
+        "where": ["editor"],
+        "title": "%menu.runCodeBlock%",
+        "when": { "languages": ["markdown"] }
+      },
       {
         "command": "winc.python.run-notebook",
         "where": ["file", "tab", "editor"],
