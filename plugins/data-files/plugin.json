@@ -1,0 +1,44 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "code",
+  "license": "MIT",
+  "id": "winc.data-files",
+  "name": "%plugin.name%",
+  "version": "1.0.0",
+  "winc": ">=0.4.0",
+  "description": "%plugin.description%",
+  "categories": ["viewers", "tools"],
+  "permissions": [
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-data-files" },
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-data-files.exe" },
+    { "kind": "file", "scope": "all" }
+  ],
+  "main": {
+    "command": {
+      "macos": "${plugin:dir}/.winc-bin/winc-data-files",
+      "linux": "${plugin:dir}/.winc-bin/winc-data-files",
+      "windows": "${plugin:dir}/.winc-bin/winc-data-files.exe"
+    },
+    "platforms": ["macos", "linux", "windows"]
+  },
+  "contributes": {
+    "pages": [
+      {
+        "id": "tree",
+        "title": "%page.tree%",
+        "icon": "winc:list",
+        "where": "preview",
+        "preview": {
+          "languages": ["json", "yaml", "toml", "xml", "ini", "properties", "dotenv"]
+        }
+      },
+      {
+        "id": "outline",
+        "title": "%page.outline%",
+        "icon": "winc:list",
+        "where": "section"
+      }
+    ]
+  }
+}

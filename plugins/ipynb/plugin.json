@@ -1,0 +1,75 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "code",
+  "license": "MIT",
+  "id": "winc.ipynb",
+  "name": "%plugin.name%",
+  "version": "1.0.0",
+  "winc": ">=0.4.0",
+  "description": "%plugin.description%",
+  "categories": ["viewers", "tools"],
+  "permissions": [
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-ipynb" },
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-ipynb.exe" },
+    "file"
+  ],
+  "main": {
+    "command": {
+      "macos": "${plugin:dir}/.winc-bin/winc-ipynb",
+      "linux": "${plugin:dir}/.winc-bin/winc-ipynb",
+      "windows": "${plugin:dir}/.winc-bin/winc-ipynb.exe"
+    },
+    "platforms": ["macos", "linux", "windows"]
+  },
+  "contributes": {
+    "pages": [
+      {
+        "id": "notebook",
+        "title": "%page.notebook%",
+        "opens": [
+          "*.ipynb"
+        ]
+      },
+      {
+        "id": "variables",
+        "title": "%page.variables%",
+        "where": "panel",
+        "icon": "icons/variables.svg"
+      }
+    ],
+    "fileIcons": [
+      { "icon": "icons/notebook.svg", "extensions": ["ipynb"] }
+    ],
+    "buttons": [
+      {
+        "command": "main:winc.ipynb.clear-all",
+        "where": "toolbar",
+        "title": "%clearAll%",
+        "icon": "winc:clean",
+        "when": { "extensions": ["ipynb"] }
+      },
+      {
+        "command": "main:winc.ipynb.restart",
+        "where": "toolbar",
+        "title": "%restart%",
+        "icon": "winc:restart",
+        "when": { "extensions": ["ipynb"] }
+      },
+      {
+        "command": "main:winc.ipynb.interrupt",
+        "where": "toolbar",
+        "title": "%interrupt%",
+        "icon": "winc:stop",
+        "when": { "extensions": ["ipynb"] }
+      },
+      {
+        "command": "main:winc.ipynb.run-all",
+        "where": "toolbar",
+        "title": "%all%",
+        "icon": "winc:run",
+        "when": { "extensions": ["ipynb"] }
+      }
+    ]
+  }
+}

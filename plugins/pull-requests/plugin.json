@@ -1,0 +1,66 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "code",
+  "license": "MIT",
+  "id": "winc.pull-requests",
+  "name": "%plugin.name%",
+  "version": "1.0.0",
+  "winc": ">=0.4.0",
+  "description": "%plugin.description%",
+  "categories": ["source-control"],
+  "permissions": [
+    { "kind": "file", "scope": "all" },
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-pull-requests" },
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-pull-requests.exe" },
+    { "kind": "process", "command": "git" },
+    { "kind": "process", "command": "gh" },
+    { "kind": "process", "command": "glab" }
+  ],
+  "main": {
+    "command": {
+      "macos": "${plugin:dir}/.winc-bin/winc-pull-requests",
+      "linux": "${plugin:dir}/.winc-bin/winc-pull-requests",
+      "windows": "${plugin:dir}/.winc-bin/winc-pull-requests.exe"
+    },
+    "platforms": ["macos", "linux", "windows"]
+  },
+  "contributes": {
+    "pages": [
+      {
+        "id": "review",
+        "title": "%page.review%",
+        "icon": "winc:git-branch"
+      },
+      {
+        "id": "item",
+        "title": "%page.item%",
+        "icon": "winc:git-branch",
+        "opens": ["*.winc-github", "*.winc-gitlab"]
+      }
+    ],
+    "fileIcons": [
+      { "icon": "icons/github.svg", "extensions": ["winc-github"] },
+      { "icon": "icons/gitlab.svg", "extensions": ["winc-gitlab"] }
+    ],
+    "settings": [
+      {
+        "key": "references",
+        "title": "%setting.references.title%",
+        "description": "%setting.references.description%",
+        "type": "choice",
+        "options": ["here", "tab"],
+        "optionLabels": ["%setting.references.here%", "%setting.references.tab%"],
+        "default": "here"
+      }
+    ],
+    "menus": [
+      {
+        "command": "page:winc.pull-requests.review",
+        "where": ["repository"],
+        "title": "%page.review%",
+        "icon": "winc:git-branch"
+      }
+    ]
+  }
+}

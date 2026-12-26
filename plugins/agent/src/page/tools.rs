@@ -1,0 +1,413 @@
+//! Tool calls: the compact row with its details and the card of a permission request.
+
+use super::*;
+use crate::acp::PermissionOption;
+use crate::diffstat::line_stats;
+
+/// The changed files of a tool call that are listed.
+const MAX_DIFFS: usize = 5;
+/// The distance from the left edge of a tool row to its title, where the details start.
+pub(super) const DETAIL_INDENT: u32 = 28;
+/// The colour of a command line. It comes from the theme and is legible on light and dark ones.
+const COMMAND_COLOUR: &str = "ansi:magenta";
+
+/// The last `count` lines of `text`, without the blank lines at its end.
+fn last_lines(text: &str, count: usize) -> &str {
+    let text = text.trim_end();
+    let start = text
+        .rmatch_indices('\n')
+        .nth(count.saturating_sub(1))
+        .map_or(0, |(at, _)| at + 1);
+    &text[start..]
+}
+
+/// The end of the output as muted monospaced text. A first line of three dots stands for the lines left out.
+fn output_node(state: &State, text: &str) -> Value {
+    let whole = text.trim_end();
+    let tail = relative(state, last_lines(text, TAIL_LINES));
+    let start = tail.ceil_char_boundary(tail.len().saturating_sub(MAX_TOOL_TEXT));
+    let more = relative(state, whole).len() > tail.len() - start;
+    let dots = if more { "…\n" } else { "" };
+    let mut node = mono(&format!("{dots}{}", &tail[start..]));
+    node["muted"] = json!(true);
+    node
+}
+
+/// The text without the code fence around it.
+fn unfenced(text: &str) -> &str {
+    let fence = |line: &str| line.len() >= 3 && line.chars().all(|c| c == '`');
+    match text.trim().split_once('\n') {
+        Some((first, rest)) if first.starts_with("```") => match rest.rsplit_once('\n') {
+            Some((body, last)) if fence(last.trim()) => body,
+            None if fence(rest.trim()) => "",
+            _ => text,
+        },
+        _ => text,
+    }
+}
+
+/// The text a tool call reports, each part as `read` returns it.
+fn tool_text(tool: &Tool, read: fn(&str) -> &str) -> String {
+    tool.content
+        .iter()
+        .filter_map(|content| match content {
+            Content::Text(text) => Some(read(text)),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The command lines of a tool call that `title` does not contain.
+fn commands<'a>(state: &'a State, tool: &'a Tool, title: &str) -> Vec<&'a str> {
+    let terminals = tool.content.iter().filter_map(|content| match content {
+        Content::Terminal(id) => state.terminals.iter().find(|term| term.id == *id),
+        _ => None,
+    });
+    let mut lines: Vec<&str> = Vec::new();
+    for line in (tool.command.as_deref().into_iter()).chain(terminals.map(|t| t.command.as_str())) {
+        if !title.contains(line) && !lines.contains(&line) {
+            lines.push(line);
+        }
+    }
+    lines
+}
+
+/// Whether the title of a tool call is a command line.
+fn says_command(state: &State, tool: &Tool) -> bool {
+    tool.kind == "execute" && commands(state, tool, &tool.title).is_empty()
+}
+
+/// A command line as monospaced text in its own colour.
+fn command_node(line: &str) -> Value {
+    let spans = [span(cut(line, MAX_TEXT), Some(COMMAND_COLOUR))];
+    json!({"type": "text", "mono": true, "spans": spans})
+}
+
+/// Whether `title` names the only file that a tool call changes.
+fn names_the_file(state: &State, tool: &Tool, title: &str) -> bool {
+    let mut paths = tool.content.iter().filter_map(|content| match content {
+        Content::Diff { path, .. } => Some(relative(state, path)),
+        _ => None,
+    });
+    paths.next().is_some_and(|path| title.contains(&path)) && paths.next().is_none()
+}
+
+/// A row for each changed file: its path, its line counts and the button that opens the diff.
+fn diff_nodes(ctx: &Ctx, state: &State, (at, tool): (usize, &Tool), label: &str) -> Vec<Value> {
+    let diffs = tool.content.iter().filter_map(|content| match content {
+        Content::Diff { path, old, new } => Some((path, old, new)),
+        _ => None,
+    });
+    let mut nodes = Vec::new();
+    for (n, (path, old, new)) in diffs.clone().take(MAX_DIFFS).enumerate() {
+        let shown = relative(state, path);
+        let (added, removed) = line_stats(old.as_deref().unwrap_or_default(), new);
+        let mut spans = vec![span(shown.as_str(), None)];
+        spans.extend(count_spans(added, removed));
+        nodes.push(file_row(vec![
+            lowered(json!({"type": "text", "spans": spans})),
+            compact(
+                format!("tdiff:{at}:{n}"),
+                ctx.tr(label),
+                "winc:diff",
+                &shown,
+            ),
+        ]));
+    }
+    let count = diffs.count();
+    if count > MAX_DIFFS {
+        let more = (count - MAX_DIFFS).to_string();
+        nodes.push(muted(ctx.format(UI_MORE_DIFFS, &[("count", &more)])));
+    }
+    nodes
+}
+
+/// The nodes shown when the details of a tool call are open: what the row does not say.
+/// `short` is the title as the row shows it.
+fn tool_details(
+    ctx: &Ctx,
+    state: &State,
+    (at, tool): (usize, &Tool),
+    (title, short): (&str, &str),
+) -> Vec<Value> {
+    let mut children = Vec::new();
+    if short != title {
+        children.push(if says_command(state, tool) {
+            command_node(title)
+        } else {
+            mono(title)
+        });
+    }
+    for command in commands(state, tool, &tool.title) {
+        children.push(command_node(&relative(state, command)));
+    }
+    let text = tool_text(tool, unfenced);
+    if !text.trim().is_empty() {
+        children.push(output_node(state, &text));
+    }
+    for content in &tool.content {
+        if let Content::Terminal(id) = content
+            && let Some(term) = state.terminals.iter().find(|term| term.id == *id)
+            && !term.tail.trim().is_empty()
+            && term.tail.trim() != text.trim()
+        {
+            children.push(output_node(state, &term.tail));
+        }
+    }
+    if names_the_file(state, tool, title) {
+        let mut open = button(format!("tdiff:{at}:0"), ctx.tr(UI_DIFF), false);
+        open["icon"] = json!("winc:diff");
+        children.push(open);
+    } else {
+        children.extend(diff_nodes(ctx, state, (at, tool), UI_DIFF));
+    }
+    children
+}
+
+/// What the agent wants to do, from the kind of the tool call.
+fn action_text(ctx: &Ctx, tool: &Tool) -> String {
+    ctx.tr(match tool.kind.as_str() {
+        "edit" => PERM_EDIT,
+        "delete" => PERM_DELETE,
+        "move" => PERM_MOVE,
+        "read" => PERM_READ,
+        "search" => PERM_SEARCH,
+        "execute" => PERM_EXECUTE,
+        "fetch" => PERM_FETCH,
+        _ => PERM_OTHER,
+    })
+}
+
+/// The answers to a permission request: first Allow once, then Deny, then the other options with
+/// the label of the agent. With `named` every option keeps that label. A label that is too long
+/// for a button gets a row of its own, on which it wraps, and named options are all rows then.
+fn permission_buttons(ctx: &Ctx, at: usize, options: &[PermissionOption], named: bool) -> Value {
+    let long = |label: &str| cut_columns(label, OPTION_WIDTH) != label;
+    let clicks = winc::supports(&ctx.host, winc::REV_CLICK);
+    let listed = clicks && named && options.iter().any(|option| long(&option.name));
+    let first = |kind: &str| options.iter().position(|option| option.kind == kind);
+    let (once, deny) = (first("allow_once"), first("reject_once"));
+    let main = once.into_iter().chain(deny);
+    let others = (0..options.len()).filter(|index| ![once, deny].contains(&Some(*index)));
+    let (mut buttons, mut rows) = (Vec::new(), Vec::new());
+    for index in main.chain(others) {
+        let option = &options[index];
+        let id = format!("perm:{at}:{index}");
+        let primary = once == Some(index);
+        let label = if named {
+            option.name.clone()
+        } else if primary {
+            ctx.tr(PERM_ONCE)
+        } else if deny == Some(index) {
+            ctx.tr(PERM_DENY)
+        } else {
+            option.name.clone()
+        };
+        if listed || (clicks && long(&label)) {
+            let allows = option.kind.starts_with("allow");
+            rows.push(json!({
+                "type": "box",
+                "id": id,
+                "click": true,
+                "activate": true,
+                "selected": primary,
+                "direction": "row",
+                "gap": 8,
+                "children": [
+                    icons::mark(if allows { "completed" } else { "failed" }, ""),
+                    {"type": "text", "text": cut(&label, MAX_TEXT)},
+                ],
+            }));
+        } else {
+            let mut node = button(id, label, primary);
+            node["tooltip"] = json!(clip(&option.name, 500));
+            buttons.push(node);
+        }
+    }
+    if !buttons.is_empty() {
+        rows.insert(
+            0,
+            json!({"type": "box", "direction": "row", "gap": 8, "children": buttons}),
+        );
+    }
+    json!({"type": "box", "gap": 4, "children": rows})
+}
+
+/// The card that asks the user to allow what the agent wants to do. It shows the title and the
+/// command of the tool call as the agent sent them, and its raw input when nothing else
+/// describes it. A change of the mode asks with its title and the names of its options.
+fn permission_card(
+    ctx: &Ctx,
+    state: &State,
+    (at, tool): (usize, &Tool),
+    options: &[PermissionOption],
+) -> Value {
+    let title = tool.title.trim();
+    let named = tool.kind == "switch_mode" && !title.is_empty();
+    let heading = bold(if named {
+        cut(title, MAX_TEXT)
+    } else {
+        let name = match tool.owner {
+            Some(at) => {
+                let name = subagent_name(ctx, &state.subagents[at]);
+                format!("“{}”", cut_line(&name, TOOL_WIDTH))
+            }
+            None => agents::find(&state.agents, &state.provider).name.clone(),
+        };
+        let action = action_text(ctx, tool);
+        ctx.format(PERM_TITLE, &[("agent", &name), ("action", &action)])
+    });
+    let mut children = vec![heading];
+    let only_names_file = tool.kind == "edit"
+        && title.split_whitespace().count() <= 2
+        && names_the_file(state, tool, &relative(state, title));
+    if !named && !title.is_empty() && !only_names_file {
+        children.push(if says_command(state, tool) {
+            command_node(title)
+        } else {
+            json!({"type": "text", "text": cut(title, MAX_TEXT)})
+        });
+    }
+    let mut details: Vec<Value> = commands(state, tool, title)
+        .into_iter()
+        .map(command_node)
+        .collect();
+    let scrolling = |node: Value| {
+        json!({
+            "type": "box",
+            "id": format!("request{at}"),
+            "maxHeight": REQUEST_HEIGHT,
+            "children": [node],
+        })
+    };
+    let text = tool_text(tool, |text| text);
+    if !text.trim().is_empty() {
+        let source = cut(&text, MAX_REPLY);
+        details.push(scrolling(json!({"type": "markdown", "source": source})));
+    }
+    details.extend(diff_nodes(ctx, state, (at, tool), UI_PREVIEW));
+    if let (true, None, Some(input)) = (details.is_empty(), &tool.command, &tool.input) {
+        details.push(scrolling(mono(input)));
+    }
+    children.extend(details);
+    children.extend(tool_images(ctx, state, tool));
+    children.push(permission_buttons(ctx, at, options, named));
+    json!({
+        "type": "box",
+        "id": format!("tool{at}"),
+        "gap": 0,
+        "children": [
+            icons::spacer(1, 4),
+            {"type": "box", "style": "card", "gap": 6, "children": children},
+            icons::spacer(1, 4),
+        ],
+    })
+}
+
+/// The name of the status of a tool call or of an entry of the plan.
+pub(super) fn status_name(ctx: &Ctx, status: &str) -> String {
+    ctx.tr(match status {
+        "in_progress" => TOOL_RUNNING,
+        "completed" => TOOL_DONE,
+        "failed" => TOOL_FAILED,
+        "cancelled" => TOOL_CANCELLED,
+        "unknown" => TOOL_UNKNOWN,
+        _ => TOOL_PENDING,
+    })
+}
+
+/// The row of a tool call. With details it is a click target, else it keeps the room that a
+/// click target has around its content.
+pub(super) fn tool_row(id: Option<&str>, children: Vec<Value>) -> Value {
+    let mut row = json!({"type": "box", "direction": "row", "gap": 6, "children": children});
+    if let Some(id) = id {
+        row["id"] = json!(id);
+        row["click"] = json!(true);
+        row["activate"] = json!(true);
+        return row;
+    }
+    json!({"type": "box", "direction": "row", "gap": 0, "children": [
+        icons::spacer(6, 32),
+        {"type": "box", "gap": 0, "children": [icons::spacer(1, 6), row]},
+        icons::spacer(6, 1),
+    ]})
+}
+
+pub(super) fn tool_node(ctx: &Ctx, state: &State, at: usize, tool: &Tool) -> Value {
+    if let Some(prompt) = &tool.prompt {
+        return permission_card(ctx, state, (at, tool), &prompt.options);
+    }
+    let title = relative(
+        state,
+        if tool.title.is_empty() {
+            &tool.id
+        } else {
+            &tool.title
+        },
+    );
+    let (mut added, mut removed) = (0, 0);
+    for content in &tool.content {
+        if let Content::Diff { old, new, .. } = content {
+            let (more, less) = line_stats(old.as_deref().unwrap_or_default(), new);
+            added += more;
+            removed += less;
+        }
+    }
+    let counts = count_spans(added, removed);
+    let taken: usize = counts
+        .iter()
+        .map(|span| span["text"].as_str().or(span.as_str()).map_or(0, str::len))
+        .sum();
+    // A title that says the command line looks like one and is cut at its end.
+    let is_command = says_command(state, tool);
+    let short = if is_command {
+        cut_line(&title, COMMAND_WIDTH)
+    } else {
+        short_name(&title, TOOL_WIDTH.saturating_sub(taken))
+    };
+    let details = tool_details(ctx, state, (at, tool), (&title, &short));
+    let toggle = format!("tt:{at}");
+    let click = (!details.is_empty()).then_some(toggle.as_str());
+    let tip: String = title.chars().take(500).collect();
+    let colour = match tool.status.as_str() {
+        "failed" => Some("ansi:red"),
+        _ => is_command.then_some(COMMAND_COLOUR),
+    };
+    let mut spans = vec![span(short, colour)];
+    spans.extend(counts);
+    let mut text = json!({"type": "text", "spans": spans});
+    if is_command {
+        text["mono"] = json!(true);
+        // Monospaced lines are lower than the icons beside them.
+        text = json!({"type": "box", "gap": 0, "children": [icons::spacer(1, 2), text]});
+    }
+    let row = tool_row(
+        click,
+        vec![
+            icons::kind(&tool.kind, &tip, click),
+            text,
+            icons::status(&tool.status, &status_name(ctx, &tool.status), click),
+        ],
+    );
+    let mut below = tool_images(ctx, state, tool);
+    if tool.open {
+        below.extend(details);
+    }
+    let mut children = vec![row];
+    if !below.is_empty() {
+        below.push(icons::spacer(1, 2));
+        children.push(
+            json!({"type": "box", "direction": "row", "gap": 0, "children": [
+                icons::spacer(DETAIL_INDENT, 1),
+                {"type": "box", "gap": 6, "children": below},
+            ]}),
+        );
+    }
+    json!({
+        "type": "box",
+        "id": format!("tool{at}"),
+        "gap": 2,
+        "children": children,
+    })
+}
