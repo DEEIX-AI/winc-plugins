@@ -23,6 +23,7 @@
   "filter": "Filter",
   "filter.tip": "Press Enter to filter",
   "sort": "Sort",
+  "sort.none": "No sorting",
   "page": "Rows",
   "prev": "Previous",
   "next": "Next",

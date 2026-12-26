@@ -9,6 +9,7 @@ use indexmap::IndexMap;
 use regex::Regex;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use winc_ipynb_charts::{ellipsize, esc};
 use winc_plugin::wire;
 
 use crate::lang::{tr, trf};
@@ -16,7 +17,7 @@ use crate::link::Link;
 use crate::measure;
 use crate::nodes::{ErrorOutput, Image, Node, Span, WebCard};
 use crate::util::{self, clip};
-use crate::view::drawing;
+use crate::view::{drawing, row};
 
 static DATA: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"data:(image/(?:png|jpeg|gif|webp|svg\+xml));base64,([\w+/=]+)")
@@ -256,6 +257,8 @@ pub struct Native {
     pub keys: Vec<String>,
     pub events: HashMap<String, Target>,
     pub inputs: HashMap<String, String>,
+    /// 输出区域中的节点，图片未经缩小。
+    pub nodes: Vec<Value>,
     occurrences: HashMap<String, usize>,
     pub controls: usize,
     pub cells: usize,
@@ -273,6 +276,7 @@ impl Native {
             keys: Vec::new(),
             events: HashMap::new(),
             inputs: HashMap::new(),
+            nodes: Vec::new(),
             occurrences: HashMap::new(),
             controls: 0,
             cells: 0,
@@ -735,4 +739,142 @@ impl Native {
         }
         Ok(result)
     }
+}
+
+/// 说明一列的最大宽度（逻辑像素），更长的说明以省略号结尾。
+const CAPTION: f64 = 220.0;
+
+/// SVG 中的文字能否正确显示 `c`：逐个从左到右排列、不与前后字符组合的文字，以及常用标点和符号。
+fn drawable(c: char) -> bool {
+    matches!(c, ' '..='~' | '\u{a0}'..='\u{ac}' | '\u{ae}'..='\u{2ff}' | '\u{370}'..='\u{482}'
+        | '\u{48a}'..='\u{52f}' | '\u{1e00}'..='\u{1fff}' | '\u{2010}'..='\u{2027}'
+        | '\u{2030}'..='\u{205e}' | '\u{2070}'..='\u{209c}' | '\u{20a0}'..='\u{20bf}'
+        | '\u{2100}'..='\u{218b}' | '\u{2190}'..='\u{22ff}' | '\u{3001}'..='\u{3029}'
+        | '\u{3041}'..='\u{3096}' | '\u{30a0}'..='\u{30ff}' | '\u{3371}'..='\u{33df}'
+        | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7a3}' | '\u{ff01}'..='\u{ff5e}'
+        | '\u{ffe0}'..='\u{ffe6}')
+}
+
+/// 图中文字的字距，为字号的倍数。图中的字形比同字号的界面文字窄，加上字距后宽度相同。
+const SPACING: f64 = 0.06;
+
+/// 画出说明 `text` 所需的宽度，包括字距，以及比 [`measure::label`] 按平均宽度估算的结果更宽的字符。
+fn drawn(text: &str) -> f64 {
+    let spare = text.chars().map(|c| match c {
+        '\u{1c4}'..='\u{1cc}' | '\u{1f1}'..='\u{1f3}' => 0.6,
+        'Æ' | 'æ' | 'Œ' | 'œ' | '©' | 'Љ' | 'љ' | 'Њ' | 'њ' | 'Ж' | 'Ш' | 'Щ' | 'Ю' => {
+            0.35
+        }
+        'Ŵ' | 'ŵ' | 'ж' | 'ш' | 'щ' | 'ю' | 'М' | 'м' | 'Ф' | 'ф' | 'Ы' | '¼'..='¾' => {
+            0.2
+        }
+        'Μ' | 'Φ' | 'φ' | 'Ψ' | 'ψ' | 'Ω' | 'ω' | 'Ώ' | 'ώ' => 0.2,
+        '\u{a0}'..='\u{17f}' | '\u{386}'..='\u{3ce}' | '\u{400}'..='\u{45f}' => 0.0,
+        '\u{1ea0}'..='\u{1ef9}' => 0.0,
+        '\u{7f}'..='\u{1fff}' => 0.25,
+        '\u{2000}'..='\u{2e7f}' => 0.6,
+        _ => 0.0,
+    });
+    measure::label(text) + spare.map(|em| em + SPACING).sum::<f64>() * measure::FONT
+}
+
+/// 说明显示在左侧，并且可以画成图的控件。
+fn captioned(node: &Value) -> bool {
+    matches!(
+        node["type"].as_str(),
+        Some("slider" | "select" | "play" | "input")
+    ) && node["label"]
+        .as_str()
+        .is_some_and(|label| !label.is_empty() && label.chars().all(drawable))
+}
+
+/// 把各列中带说明的控件交给 `each`，返回的节点放在控件左边。横排的容器只看第一个子节点。嵌套过深的控件
+/// 放不进新的容器，保持原样。输入框在横排中只有自然宽度，因此少一层。
+fn beside(nodes: &mut [Value], depth: usize, each: &mut dyn FnMut(&mut Value) -> Option<Value>) {
+    for node in nodes {
+        if captioned(node) {
+            let deepest = if node["type"] == "input" { 2 } else { 3 };
+            if depth <= deepest
+                && let Some(side) = each(node)
+            {
+                let mut control = node.take();
+                if depth <= 2 {
+                    // 容器取说明右侧的全部宽度，各控件因此在同样的宽度下换行，较宽的控件随之收窄。
+                    control = boxed(vec![control]);
+                }
+                *node = row(vec![side, control]);
+            }
+            continue;
+        }
+        let across = node["direction"] == "row";
+        let Some(children) = node.get_mut("children").and_then(Value::as_array_mut) else {
+            continue;
+        };
+        if !across {
+            beside(children, depth + 1, each);
+            continue;
+        }
+        let flat = children.iter().all(|c| !c["children"].is_array());
+        let first = children.first_mut().filter(|c| captioned(c));
+        if let Some(side) = first.and_then(&mut *each) {
+            if flat && depth <= 2 {
+                // 宽度不够时，这一排中的节点在说明右侧换行。
+                *node = row(vec![side, node.take()]);
+                continue;
+            }
+            children.insert(0, side);
+        }
+        for child in children.iter_mut().filter(|c| c["children"].is_array()) {
+            beside(std::slice::from_mut(child), depth + 1, each);
+        }
+    }
+}
+
+/// 使各列中带说明的控件从同一位置开始：说明画成宽度相同的图，放在控件左边。
+pub fn align(nodes: &mut [Value]) {
+    let clipped = |label: &str| ellipsize(label, measure::FONT, CAPTION / 1.2);
+    let mut labels = Vec::new();
+    beside(nodes, 0, &mut |node| {
+        labels.push(clipped(node["label"].as_str().unwrap_or_default()));
+        None
+    });
+    if labels.iter().all(|label| *label == labels[0]) {
+        return;
+    }
+    let width = labels
+        .iter()
+        .map(|label| drawn(label))
+        .fold(0.0, f64::max)
+        .ceil() as i64;
+    beside(nodes, 0, &mut |node| {
+        let label = node["label"].as_str().unwrap_or_default().to_owned();
+        let shown = clipped(&label);
+        let opacity = if node["disabled"] == true { ".5" } else { "1" };
+        let height = if node["type"] == "input" { 24 } else { 28 };
+        // 中日韩文字的字形宽度不随字号变化。
+        let spacing = if shown.chars().any(|c| c > '\u{2e7f}') {
+            0.0
+        } else {
+            SPACING * measure::FONT
+        };
+        node.set("label", "");
+        let mut side = drawing(
+            width,
+            i64::from(height),
+            &format!(
+                r#"<text y="{}" font-family="system-ui, sans-serif" font-size="{}" fill="currentColor" fill-opacity="{opacity}" letter-spacing="{spacing:.2}">{}</text>"#,
+                f64::from(height) / 2.0 + 4.5,
+                measure::FONT,
+                // SVG 把连续的空格合并为一个，不换行空格则保留。
+                esc(&shown).replace(' ', "\u{a0}")
+            ),
+        );
+        if shown != label {
+            side.set(
+                "hotspots",
+                json!([{"x": 0, "y": 0, "w": width, "h": height, "tooltip": clip(&label, 500)}]),
+            );
+        }
+        Some(side)
+    });
 }

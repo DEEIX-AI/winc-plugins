@@ -72,6 +72,19 @@ or use Insert Snippet in the command palette.
 | Input and output | `fopen`, `readlines`, `printf`, `eprintf`, `scanf`, `dbg` | `cout`, `dbg`, `ifstream`, `ofstream` |
 | Other | `cmp`, `clock` | `chrono` |
 
+## Language server and debugger
+
+Language servers and debugging are off by default. When they are on, Winc uses this plugin for them
+even while the plugin itself is off, and installs the plugin when it is needed.
+
+**Language server.** Winc starts `clangd` for C and C++ files.
+
+**Debugger.** Winc starts `lldb-dap` and debugs a built program with the configurations of type
+`lldb` in `.winc/run.json`. Winc can generate one from the current file.
+
+Winc shows the install command when a program is missing. A command of your own in the Winc settings
+comes first.
+
 ## Known limits
 
 - Only one source file is compiled. Programs split over several files need a build system, such as

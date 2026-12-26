@@ -2,7 +2,7 @@
 //! handles its events in order and renders it.
 
 use crate::form::Form;
-use crate::link::{Link, error, lock};
+use crate::link::{Link, Size, error, lock};
 use crate::output::{self, RESULT};
 use crate::session::{Session, Source};
 use serde_json::{Value, json};
@@ -157,7 +157,7 @@ impl Plugin {
     fn opened(&self, host: &Host, page: &'static str, p: Value) {
         let Ok(tab) = number(&p["tab"]) else { return };
         let link = Arc::new(Link::new(host.clone(), page, tab));
-        link.resized(&p);
+        link.shown().size = Size::opened(&p);
         let mut state = lock(&self.state);
         if !state.supported {
             return link.render(true, |_| json!([error(host.tr("upgrade"))]));
@@ -200,17 +200,24 @@ impl Handler for Plugin {
                     let Ok(tab) = number(&p["tab"]) else { return };
                     let state = lock(&self.state);
                     match output::source(&p["path"]).and_then(|t| state.tabs.get(&t)) {
-                        Some(source) => source.link.result_opened(tab),
+                        Some(source) => source.link.result_opened(tab, &p),
                         None => output::blank(host, tab),
                     }
                 }
                 _ => {}
             },
             "winc/pageResized" => {
-                if let Ok(tab) = number(&p["tab"])
-                    && let Some(tab) = lock(&self.state).tabs.get(&tab)
-                {
+                let Ok(resized) = number(&p["tab"]) else {
+                    return;
+                };
+                let state = lock(&self.state);
+                if let Some(tab) = state.tabs.get(&resized) {
                     tab.link.resized(&p);
+                }
+                for tab in state.tabs.values() {
+                    if *lock(&tab.link.output) == Some(resized) {
+                        tab.link.result_resized(&p);
+                    }
                 }
             }
             "winc/pageClosed" => {

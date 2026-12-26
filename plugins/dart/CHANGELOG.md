@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+
+- Use the language server of the Dart SDK for completion, navigation, problems and Format Document.
+
 ## 1.1.2
 
 - Adopt the versioned plugin manifest and repository layout.

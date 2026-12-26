@@ -2,8 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Compile and run single Kotlin files and run Kotlin scripts with `kotlinc`. Winc already chooses a
-language server and a formatter for Kotlin, so this plugin declares neither. Kotlin projects that
+Compile and run single Kotlin files and run Kotlin scripts with `kotlinc`. Kotlin projects that
 build with Gradle are covered by the Gradle plugin.
 
 ## Requirements

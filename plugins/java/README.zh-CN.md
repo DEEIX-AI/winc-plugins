@@ -3,8 +3,7 @@
 [English](README.md) · 简体中文
 
 以 `java` 启动器运行 Java 源文件，以 `javac` 检查源文件，在 JShell 中试运行代码，不需要构建工具，并提供常用的
-Java 代码片段。Winc 已经为 Java 自动选择语言
-服务器与格式化工具，因此本插件不声明这两项。Maven 与 Gradle 项目请同时安装 Maven 或 Gradle 插件。
+Java 代码片段。Maven 与 Gradle 项目请同时安装 Maven 或 Gradle 插件。
 
 ## 所需程序
 

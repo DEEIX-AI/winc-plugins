@@ -8,6 +8,7 @@
   "version": "1.0.0",
   "winc": ">=0.4.0",
   "description": "%plugin.description%",
+  "categories": ["source-control"],
   "permissions": [
     { "kind": "file", "scope": "all" },
     { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-pull-requests" },
@@ -37,6 +38,10 @@
         "icon": "winc:git-branch",
         "opens": ["*.winc-github", "*.winc-gitlab"]
       }
+    ],
+    "fileIcons": [
+      { "icon": "icons/github.svg", "extensions": ["winc-github"] },
+      { "icon": "icons/gitlab.svg", "extensions": ["winc-gitlab"] }
     ],
     "settings": [
       {

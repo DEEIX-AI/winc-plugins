@@ -2,8 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Run single Swift files, and build, run and test Swift packages with the `swift` command. Winc
-already chooses a language server and a formatter for Swift, so this plugin declares neither.
+Run single Swift files, and build, run and test Swift packages with the `swift` command.
 
 ## Requirements
 

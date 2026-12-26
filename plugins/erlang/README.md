@@ -3,8 +3,7 @@
 English · [简体中文](README.zh-CN.md)
 
 Run Erlang scripts with `escript`, and compile, test and open a shell in rebar3 projects, with
-compiler errors and warnings in the editor. Winc already chooses a language server and a formatter
-for Erlang, so this plugin declares neither.
+compiler errors and warnings in the editor.
 
 ## Requirements
 

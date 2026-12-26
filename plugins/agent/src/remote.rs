@@ -335,6 +335,46 @@ fn probe(ctx: &Ctx, host: &str) -> Result<Platform, String> {
     })
 }
 
+/// The end of the script that checks a path, after `root` and `p` are set. It resolves the links of
+/// the part of the path that exists and fails when the path leaves the folder.
+const INSIDE: &str = r#"root=$(cd -P -- "$root" && pwd -P) || exit 1
+n=0
+while [ -L "$p" ]; do
+  n=$((n + 1))
+  [ "$n" -le 40 ] || exit 1
+  to=$(readlink "$p") || exit 1
+  case $to in /*) p=$to ;; *) p=${p%/*}/$to ;; esac
+done
+rest=/${p##*/}
+p=${p%/*}
+while [ -n "$p" ] && [ ! -d "$p" ]; do
+  [ ! -L "$p" ] || exit 1
+  rest=/${p##*/}$rest
+  p=${p%/*}
+done
+p=$(cd -P -- "${p:-/}" && pwd -P) || exit 1
+p=${p%/}$rest/
+case $p in */../*) exit 1 ;; esac
+case $p in "${root%/}"/*) p=/${p#"${root%/}"/} ;; *) exit 1 ;; esac
+"#;
+
+/// Whether the absolute path `path` lies in the folder `root` of the host when links are resolved.
+/// A path to `write` must also lie outside `.git`.
+pub fn inside(host: &str, root: &str, path: &str, write: bool) -> Result<bool, String> {
+    let git = "case $p in */.[gG][iI][tT]/*) exit 1 ;; esac";
+    let script = format!(
+        "root={}; p={}\n{INSIDE}{}",
+        sq(root),
+        sq(path),
+        if write { git } else { "" }
+    );
+    let ended = exec(host, &script)?;
+    match ended.code {
+        SSH_FAILED => Err(ended.err),
+        code => Ok(code == 0),
+    }
+}
+
 /// Whether nothing exists at `path` on the host. It is `false` when the check fails.
 pub fn absent(host: &str, path: &str) -> bool {
     let path = sq(path);

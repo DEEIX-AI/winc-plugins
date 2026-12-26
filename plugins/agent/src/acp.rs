@@ -369,6 +369,12 @@ pub struct ListedSession {
     pub updated: Option<i64>,
 }
 
+/// The title of a session, `None` when it is missing or blank.
+fn session_title(info: &Value) -> Option<String> {
+    let title = info["title"].as_str()?.trim();
+    (!title.is_empty()).then(|| title.to_owned())
+}
+
 /// The sessions of a `session/list` result and the cursor of the next page.
 pub fn listed_sessions(result: &Value) -> (Vec<ListedSession>, Option<String>) {
     let list = result["sessions"].as_array().map(Vec::as_slice);
@@ -379,11 +385,7 @@ pub fn listed_sessions(result: &Value) -> (Vec<ListedSession>, Option<String>) {
             Some(ListedSession {
                 id: item["sessionId"].as_str()?.to_owned(),
                 cwd: item["cwd"].as_str().unwrap_or_default().to_owned(),
-                title: item["title"]
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|title| !title.is_empty())
-                    .map(str::to_owned),
+                title: session_title(item),
                 updated: item["updatedAt"].as_str().and_then(unix_time),
             })
         })
@@ -677,6 +679,8 @@ pub enum Update {
     Options(Vec<Choice>),
     Mode(String),
     Commands(Vec<AgentCommand>),
+    /// The title that the agent gives the session.
+    Title(String),
     /// What a session reports about a child session in which a subagent works.
     Subagent(SubagentReport),
     /// A message from one session to another. `more` is set when `text` continues the message.
@@ -860,6 +864,7 @@ pub fn update(update: &Value) -> Update {
         Some("available_commands_update") => {
             Update::Commands(commands(&update["availableCommands"]))
         }
+        Some("session_info_update") => session_title(update).map_or(Update::Ignored, Update::Title),
         Some("current_mode_update") => update["currentModeId"]
             .as_str()
             .map_or(Update::Ignored, |id| Update::Mode(id.to_owned())),

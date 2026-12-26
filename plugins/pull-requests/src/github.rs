@@ -1,8 +1,9 @@
 //! GitHub through `gh api`.
 
 use crate::forge::{
-    Action, Check, Checks, Comment, File, Filter, Issue, List, MAX_FILES, MAX_PATCH, Merge, Method,
-    Output, Place, Pull, Repo, Spot, State, Summary, Thread, Verdict, encode, items, run, text,
+    Action, Check, Checks, Comment, File, Filter, Issue, List, MAX_FILES, MAX_PATCH, MERGEABLE,
+    Merge, Method, Output, Place, Pull, Repo, Spot, State, Summary, Thread, Verdict, encode, items,
+    run, text,
 };
 use jiff::Timestamp;
 use serde_json::{Value, json};
@@ -16,19 +17,23 @@ const SUMMARY: &str = "number title state isDraft updatedAt headRefName baseRefN
 const ISSUE: &str = "number title state stateReason updatedAt author{login}
     notes:comments{totalCount} labels(first:10){nodes{name}}";
 const DETAILS: &str = "id url body viewerDidAuthor baseRefOid headRefOid isCrossRepository
-    mergeable mergeStateStatus autoMergeRequest{mergeMethod} viewerCanMergeAsAdmin
+    mergeable mergeStateStatus isMergeQueueEnabled isInMergeQueue autoMergeRequest{mergeMethod} viewerCanMergeAsAdmin
     viewerCanEnableAutoMerge viewerCanDisableAutoMerge viewerCanClose viewerCanReopen
     viewerCanUpdate viewerCanUpdateBranch
-    comments(last:100){totalCount nodes{author{login} body createdAt}}
-    reviews(last:100){totalCount nodes{author{login} body state submittedAt}}
-    reviewThreads(first:100){totalCount nodes{id path line diffSide subjectType isResolved
+    comments(last:100){totalCount nodes{author{login} body createdAt isMinimized}}
+    reviews(last:100){totalCount nodes{author{login} body state submittedAt isMinimized}}
+    reviewThreads(last:100){totalCount nodes{id path line diffSide subjectType isResolved
       isOutdated viewerCanReply viewerCanResolve viewerCanUnresolve
-      comments(first:50){totalCount nodes{databaseId author{login} body createdAt}}}}
-    rollup:statusCheckRollup{contexts(first:100){totalCount nodes{
+      comments(first:50){totalCount nodes{databaseId author{login} body createdAt isMinimized}}}}
+";
+const CHECKS: &str = "statusCheckRollup{contexts(first:100,after:$after){
+    pageInfo{hasNextPage endCursor} nodes{
       ... on CheckRun{name status conclusion detailsUrl startedAt completedAt
         isRequired(pullRequestNumber:$number)
         checkSuite{workflowRun{databaseId event workflow{name}}}}
       ... on StatusContext{context state targetUrl isRequired(pullRequestNumber:$number)}}}}";
+/// Pages of checks read of a pull request.
+const MAX_PAGES: usize = 10;
 /// Files of a request, small enough for the output limit with the longest patches.
 const FILES: usize = 50;
 
@@ -39,9 +44,10 @@ pub struct Client {
 
 fn summary(v: &Value) -> Summary {
     Summary {
+        sign: '#',
         number: v["number"].as_u64().unwrap_or_default(),
         title: text(&v["title"]),
-        author: text(&v["author"]["login"]),
+        author: author(v),
         state: match v["state"].as_str() {
             Some("MERGED") => State::Merged,
             Some("CLOSED") => State::Closed,
@@ -133,7 +139,7 @@ fn check(v: &Value) -> Check {
 }
 
 /// The checks in `contexts` without those that a later run repeated.
-fn latest(contexts: &Value) -> Vec<Check> {
+fn latest(contexts: &[Value]) -> Vec<Check> {
     let key = |v: &Value| {
         let run = &v["checkSuite"]["workflowRun"];
         [
@@ -145,13 +151,13 @@ fn latest(contexts: &Value) -> Vec<Check> {
         .map(text)
     };
     let mut newest: HashMap<[String; 4], &Value> = HashMap::new();
-    for v in items(contexts) {
+    for v in contexts {
         let known = newest.entry(key(v)).or_insert(v);
         if text(&v["startedAt"]) > text(&known["startedAt"]) {
             *known = v;
         }
     }
-    items(contexts)
+    (contexts.iter())
         .filter(|v| newest[&key(v)] == *v)
         .map(check)
         .collect()
@@ -162,10 +168,12 @@ fn merge(repository: &Value, v: &Value, writes: bool) -> Merge {
     let open = v["state"] == "OPEN" && v["isDraft"] != true;
     let state = v["mergeStateStatus"].as_str().unwrap_or_default();
     let conflicts = v["mergeable"] == "CONFLICTING";
+    let queue = v["isMergeQueueEnabled"] == true;
+    let queued = v["isInMergeQueue"] == true;
     let status = match state {
         _ if v["isDraft"] == true => "merge.draft",
         _ if conflicts => "merge.conflicts",
-        _ if v["autoMergeRequest"].is_object() => "merge.scheduled",
+        _ if queued || v["autoMergeRequest"].is_object() => "merge.scheduled",
         "CLEAN" | "HAS_HOOKS" => "merge.ready",
         "UNSTABLE" => "merge.unstable",
         "BEHIND" => "merge.behind",
@@ -183,12 +191,17 @@ fn merge(repository: &Value, v: &Value, writes: bool) -> Merge {
     .map(|(_, method)| method)
     .collect();
     methods.sort_by_key(|method| Some(name(*method)) != usual);
-    let free = matches!(state, "CLEAN" | "HAS_HOOKS" | "UNSTABLE");
+    let free = !queue && matches!(state, "CLEAN" | "HAS_HOOKS" | "UNSTABLE");
+    let queues = queue && writes && !conflicts;
     Merge {
         status,
         ready: status == "merge.ready",
-        now: open && writes && !conflicts && (free || v["viewerCanMergeAsAdmin"] == true),
-        later: open && v["viewerCanEnableAutoMerge"] == true,
+        now: open
+            && writes
+            && !conflicts
+            && !queued
+            && (free || v["viewerCanMergeAsAdmin"] == true),
+        later: open && !queued && (v["viewerCanEnableAutoMerge"] == true || queues),
         methods,
     }
 }
@@ -210,9 +223,19 @@ fn verdict(state: &Value) -> Option<Verdict> {
     }
 }
 
+/// The author of `v`. GitHub has none when the account was deleted.
+fn author(v: &Value) -> String {
+    v["author"]["login"].as_str().unwrap_or("ghost").to_owned()
+}
+
+/// The comments of `list` that nobody has hidden.
+fn shown(list: &Value) -> impl Iterator<Item = &Value> {
+    items(&list["nodes"]).filter(|c| c["isMinimized"] != true)
+}
+
 fn comment(v: &Value, at: &str) -> Comment {
     Comment {
-        author: text(&v["author"]["login"]),
+        author: author(v),
         at: text(&v[at]),
         body: text(&v["body"]),
         verdict: verdict(&v["state"]),
@@ -220,11 +243,14 @@ fn comment(v: &Value, at: &str) -> Comment {
 }
 
 impl Client {
-    pub fn new(host: &Host, repo: Repo) -> Self {
-        Self {
-            host: host.clone(),
-            repo,
-        }
+    pub fn new(host: &Host, repo: Repo) -> Result<Self, String> {
+        let host = host.clone();
+        let mut client = Self { host, repo };
+        // A renamed repository takes changes only under its new name.
+        let path = format!("repos/{}", client.repo.path);
+        let name = client.api(&["--jq=.full_name"], &path, None)?;
+        client.repo.path = name.check(&client.host)?.trim().to_owned();
+        Ok(client)
     }
 
     /// Asks for `path`, or sends the body of `change` to it with the method it names.
@@ -352,7 +378,7 @@ impl Client {
               repository(owner:$owner,name:$name){{issueOrPullRequest(number:$number){{__typename
                 ... on Issue{{{ISSUE} url body viewerCanClose viewerCanReopen milestone{{title}}
                 assignees(first:10){{nodes{{login}}}}
-                comments(last:100){{totalCount nodes{{author{{login}} body createdAt}}}}}}}}}}}}"
+                comments(last:100){{totalCount nodes{{author{{login}} body createdAt isMinimized}}}}}}}}}}}}"
         );
         let reply = self.graphql(&query, self.about(number))?;
         let v = &reply["repository"]["issueOrPullRequest"];
@@ -381,7 +407,7 @@ impl Client {
                 .filter(|(can, _)| *can)
                 .map(|(_, action)| action)
                 .collect(),
-            comments: items(&v["comments"]["nodes"])
+            comments: shown(&v["comments"])
                 .map(|c| comment(c, "createdAt"))
                 .collect(),
             partial: left_out(&v["comments"]),
@@ -400,24 +426,39 @@ impl Client {
 
     pub fn pull(&self, number: u64) -> Result<Pull, String> {
         let query = format!(
-            "query($owner:String!,$name:String!,$number:Int!){{
+            "query($owner:String!,$name:String!,$number:Int!,$after:String){{
               repository(owner:$owner,name:$name){{viewerPermission viewerDefaultMergeMethod
                 mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
-                pullRequest(number:$number){{{SUMMARY} {DETAILS}}}}}}}"
+                pullRequest(number:$number){{{SUMMARY} {DETAILS} rollup:{CHECKS}}}}}}}"
         );
         let mut reply = self.graphql(&query, self.about(number))?;
+        let writes = matches!(
+            reply["repository"]["viewerPermission"].as_str(),
+            Some("WRITE" | "MAINTAIN" | "ADMIN")
+        );
+        let v = &reply["repository"]["pullRequest"];
+        if writes && v["state"] == "OPEN" && v["mergeable"] == "UNKNOWN" {
+            thread::sleep(MERGEABLE);
+            reply = self.graphql(&query, self.about(number))?;
+        }
         let repository = &mut reply["repository"];
         let v = repository["pullRequest"].take();
         if v.is_null() {
             return Err(self.host.tr("failed").to_owned());
         }
-        let mut comments: Vec<Comment> = items(&v["comments"]["nodes"])
+        let mut comments: Vec<Comment> = shown(&v["comments"])
             .map(|c| comment(c, "createdAt"))
             .collect();
         comments.extend(
-            items(&v["reviews"]["nodes"])
+            (items(&v["reviews"]["nodes"]))
                 .filter(|r| r["state"] != "PENDING")
-                .map(|r| comment(r, "submittedAt"))
+                .map(|r| match r["isMinimized"] == true {
+                    true => Comment {
+                        body: String::new(),
+                        ..comment(r, "submittedAt")
+                    },
+                    false => comment(r, "submittedAt"),
+                })
                 .filter(|r| r.verdict.is_some() || !r.body.is_empty()),
         );
         comments.sort_by(|a, b| a.at.cmp(&b.at));
@@ -436,15 +477,11 @@ impl Client {
             resolved: t["isResolved"] == true,
             replies: t["viewerCanReply"] == true,
             resolves: t["viewerCanResolve"] == true || t["viewerCanUnresolve"] == true,
-            comments: items(&t["comments"]["nodes"])
+            comments: shown(&t["comments"])
                 .map(|c| comment(c, "createdAt"))
                 .collect(),
         });
-        let writes = matches!(
-            repository["viewerPermission"].as_str(),
-            Some("WRITE" | "MAINTAIN" | "ADMIN")
-        );
-        let checks = latest(&v["rollup"]["contexts"]["nodes"]);
+        let (checks, more) = self.checks(number, &v["rollup"]["contexts"])?;
         let summary = summary(&v);
         let open = matches!(summary.state, State::Open | State::Draft);
         let waiting = match open && writes && v["isCrossRepository"] == true {
@@ -455,7 +492,10 @@ impl Client {
         let failed = |c: &Check| c.state == Checks::Failed && c.run.is_some();
         let actions = [
             (!waiting.is_empty(), Action::Allow),
-            (can("viewerCanUpdateBranch") && open, Action::Update),
+            (
+                can("viewerCanUpdateBranch") && open && v["mergeable"] != "CONFLICTING",
+                Action::Update,
+            ),
             (can("viewerCanDisableAutoMerge"), Action::Unschedule),
             (
                 can("viewerCanUpdate") && summary.state == State::Draft,
@@ -484,7 +524,8 @@ impl Client {
             id: text(&v["id"]),
             url: text(&v["url"]),
             body: text(&v["body"]),
-            mine: v["viewerDidAuthor"] == true,
+            approves: v["viewerDidAuthor"] != true,
+            requests: v["viewerDidAuthor"] != true,
             base: String::new(),
             start: text(&v["baseRefOid"]),
             head: text(&v["headRefOid"]),
@@ -493,9 +534,30 @@ impl Client {
             partial: ["comments", "reviews", "reviewThreads"]
                 .iter()
                 .any(|list| left_out(&v[list]))
-                || left_out(&v["rollup"]["contexts"])
+                || more
                 || items(&v["reviewThreads"]["nodes"]).any(|t| left_out(&t["comments"])),
         })
+    }
+
+    /// The checks whose first page is `contexts`, and whether some were left out.
+    fn checks(&self, number: u64, contexts: &Value) -> Result<(Vec<Check>, bool), String> {
+        let query = format!(
+            "query($owner:String!,$name:String!,$number:Int!,$after:String){{
+              repository(owner:$owner,name:$name){{pullRequest(number:$number){{{CHECKS}}}}}}}"
+        );
+        let mut variables = self.about(number);
+        let mut found = contexts.clone();
+        let mut all: Vec<Value> = items(&found["nodes"]).cloned().collect();
+        for _ in 1..MAX_PAGES {
+            if found["pageInfo"]["hasNextPage"] != true {
+                break;
+            }
+            variables["after"] = found["pageInfo"]["endCursor"].take();
+            let mut reply = self.graphql(&query, variables.clone())?;
+            found = reply["repository"]["pullRequest"]["statusCheckRollup"]["contexts"].take();
+            all.extend(items(&found["nodes"]).cloned());
+        }
+        Ok((latest(&all), found["pageInfo"]["hasNextPage"] == true))
     }
 
     /// The runs of `commit` that a maintainer has to allow. Without the right to see them there are
@@ -564,7 +626,8 @@ impl Client {
     pub fn files(&self, number: u64) -> Result<(Vec<File>, bool), String> {
         let (viewed, files) = thread::scope(|scope| {
             let viewed = scope.spawn(|| self.viewed(number));
-            (viewed.join(), self.patches(number))
+            let files = self.patches(number);
+            (viewed.join(), files)
         });
         let (mut files, more) = files?;
         if let Ok(viewed) = viewed {

@@ -3,8 +3,7 @@
 English · [简体中文](README.zh-CN.md)
 
 Run R scripts, open the R console, restore renv dependencies and render R Markdown documents with
-the R toolchain. Winc already chooses a language server and a formatter for R, so this plugin
-declares neither.
+the R toolchain.
 
 ## Requirements
 

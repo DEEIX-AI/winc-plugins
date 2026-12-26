@@ -49,12 +49,12 @@ pub fn fault_key(fault: Fault) -> &'static str {
     }
 }
 
-/// The widest a page is shown without zoom.
-const SHOWN_WIDTH: f64 = 860.0;
+/// The image width up to which the tools have their base size.
+const BASE_WIDTH: f64 = 860.0;
 
-/// The tools for an image of `width` pixels, sized to look alike on screen for every image.
+/// The tools for an image of `width` pixels, larger on wider images.
 fn tools(width: f64) -> Value {
-    let factor = (width / SHOWN_WIDTH).max(0.5);
+    let factor = (width / BASE_WIDTH).max(1.0);
     let scaled = |size: f64, most: f64| (size * factor).round().min(most);
     let line = scaled(2.0, 200.0);
     json!([
@@ -299,7 +299,6 @@ struct Mount {
     image: Image,
     history: History,
     pending: Option<Pending>,
-    warned: bool,
 }
 
 impl Mount {
@@ -326,6 +325,8 @@ struct State {
     tiles: Tiles,
     tabs: std::collections::HashMap<u64, Location>,
     views: std::collections::HashMap<u64, Mount>,
+    /// Whether the user was told that a save merges the marks.
+    warned: bool,
 }
 
 #[derive(Default)]
@@ -338,11 +339,6 @@ fn dirty(host: &Host, m: &Mount) {
         "winc/setDirty",
         json!({"page":PAGE,"tab":m.tab,"version":m.history.version,"dirty":m.history.dirty()}),
     );
-}
-
-fn warn(host: &Host, m: &mut Mount) {
-    host.notify("winc/notify", json!({"message":host.tr("flatten")}));
-    m.warned = true;
 }
 
 impl State {
@@ -366,7 +362,7 @@ impl State {
             Some(caps) => match Location::parse(p) {
                 Ok(loc) => {
                     self.tabs.insert(tab, loc);
-                    view_nodes(caps, SHOWN_WIDTH)
+                    view_nodes(caps, BASE_WIDTH)
                 }
                 Err(_) => json!([{"type":"text","tone":"error","text":host.tr("location")}]),
             },
@@ -471,7 +467,6 @@ impl State {
             image,
             history: History::new(size, version),
             pending: None,
-            warned: false,
         };
         let layout = mount.layout();
         self.views.insert(view, mount);
@@ -571,8 +566,9 @@ impl State {
                 }
             }
         }
-        if m.history.dirty() && !m.warned {
-            warn(host, m);
+        if m.history.dirty() && !self.warned {
+            host.notify("winc/notify", json!({"message":host.tr("flatten")}));
+            self.warned = true;
         }
         let mut result = json!({"sequence": sequence, "dirty": m.history.dirty()});
         merge(&mut result, status(&m.history));

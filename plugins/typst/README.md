@@ -28,8 +28,7 @@ images to a temporary folder of Winc.
 Relative paths start at the file that contains them. Paths with a leading `/` start at the project
 folder that is open in Winc, or at the folder of the document. Unsaved text of open files is used.
 
-The preview also updates when a file it uses changes on disk, for example an included chapter or a
-figure written by a script. On an SSH host it updates when the file is saved in Winc.
+The preview also updates when an included file is saved in Winc or changes in the open folder.
 Packages must already be in Typst's local package folders, because the plugin does not download
 them.
 

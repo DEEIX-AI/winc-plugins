@@ -4,8 +4,8 @@ English · [简体中文](README.zh-CN.md)
 
 Run JavaScript and TypeScript files and tests, run package scripts with the package manager the
 project uses (npm, pnpm, Yarn or Bun, chosen from the lockfile), type check with `tsc`, lint with
-ESLint, format with Prettier, and insert common snippets. Winc already chooses a language server
-and a formatter for JavaScript and TypeScript, so this plugin declares neither.
+ESLint, format with Prettier, and insert common snippets. The plugin also provides the language
+servers for JavaScript, TypeScript and Vue, and the debugger for Node.js.
 
 ## Requirements
 
@@ -200,6 +200,21 @@ has 38 snippets, TypeScript 40, and TSX documents get the TypeScript and React s
 | React, in JavaScript and TSX | `us`, `ue`, `uref`, `umemo`, `ucb` |
 
 `desc`, `it` and `exp` use the `describe`, `it` and `expect` names that Vitest and Jest share.
+
+## Language server and debugger
+
+Language servers and debugging are off by default. When they are on, Winc uses this plugin for them
+even while the plugin itself is off, and installs the plugin when it is needed.
+
+**Language server.** Winc starts `typescript-language-server`, or `tsc --lsp` with TypeScript 7, for
+JavaScript and TypeScript files, and `vue-language-server` for Vue files. Vue script features also
+need `typescript-language-server`. Oxlint can be added as a second server.
+
+**Debugger.** Winc starts js-debug and debugs the current JavaScript or TypeScript file or the
+configurations of type `node` in `.winc/run.json`.
+
+Winc shows the install command when a program is missing. A command of your own in the Winc settings
+comes first.
 
 ## Known limits
 

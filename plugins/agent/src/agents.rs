@@ -730,7 +730,7 @@ fn install(
     let result = (|| {
         fs::create_dir_all(&partial).map_err(|error| fail(error.to_string()))?;
         report(ctx.format(STEP_DOWNLOAD, &[("name", name)]));
-        curl(ctx, url, &archive, DOWNLOAD_SECONDS, "2000000000").map_err(&fail)?;
+        curl(ctx, url, &archive, DOWNLOAD_SECONDS, "2000000000").map_err(fail)?;
         report(ctx.format(STEP_VERIFY, &[("name", name)]));
         if sha256(ctx, &archive)? != expected.to_ascii_lowercase() {
             return Err(ctx.format(ERROR_CHECKSUM, &[("name", name)]));

@@ -64,20 +64,33 @@ fn guard_images(page: &Page) -> Res<()> {
     scan(page, None, 0, &mut 0)
 }
 
+/// The pixels drawn to the left of a tile and cut off. PDFium misplaces glyphs that start left
+/// of the bitmap by up to a pixel. Glyph bitmaps have an em size of at most 50 pixels, larger
+/// text is drawn as paths.
+const MARGIN: u32 = 128;
+
 /// The pixels `[x, y, w, h]` of the page drawn at `size`, as RGBA.
 fn raster(page: &Page, form: Option<&Form>, size: [u32; 2], rect: [u32; 4]) -> Res<Vec<u8>> {
     let [x, y, w, h] = rect;
     bound(0 < w && w <= 512 && 0 < h && h <= 512)?;
-    let mut bitmap = Bitmap::new(w, h)?;
-    bitmap.fill(w, h, 0xffff_ffff);
+    let margin = x.min(MARGIN);
+    let mut bitmap = Bitmap::new(margin + w, h)?;
+    bitmap.fill(margin + w, h, 0xffff_ffff);
     bitmap.render(
         page,
         form,
-        [-(x as i32), -(y as i32)],
+        [margin as i32 - x as i32, -(y as i32)],
         [size[0] as i32, size[1] as i32],
         RENDER_ANNOT | RENDER_REVERSE_BYTE_ORDER | RENDER_LIMITED_IMAGE_CACHE,
     );
-    Ok(std::mem::take(&mut bitmap.pixels))
+    let mut pixels = std::mem::take(&mut bitmap.pixels);
+    let (cut, row) = (margin as usize * 4, w as usize * 4);
+    for y in 0..h as usize {
+        let start = y * (cut + row) + cut;
+        pixels.copy_within(start..start + row, y * row);
+    }
+    pixels.truncate(h as usize * row);
+    Ok(pixels)
 }
 
 type Inspected = (Vec<Mark>, Vec<i32>, Vec<i32>);

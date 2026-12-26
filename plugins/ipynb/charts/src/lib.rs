@@ -22,6 +22,8 @@ mod svg;
 mod vegalite;
 mod width;
 
+pub use svg::{ellipsize, esc, text_width};
+
 use serde_json::Value;
 
 /// 取界面文字。参数为键和占位符的名称与取值，返回替换占位符后的文字。

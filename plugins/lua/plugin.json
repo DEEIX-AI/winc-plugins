@@ -5,17 +5,33 @@
   "license": "MIT",
   "id": "winc.lua",
   "name": "%plugin.name%",
-  "version": "1.1.2",
-  "winc": ">=0.2.713",
+  "version": "1.2.0",
+  "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "permissions": [
     { "kind": "process", "command": "sh" },
     { "kind": "process", "command": "powershell" },
     { "kind": "process", "command": "lua" },
     { "kind": "process", "command": "luajit" },
-    { "kind": "process", "command": "luarocks" }
+    { "kind": "process", "command": "luarocks" },
+    { "kind": "process", "command": "lua-language-server" },
+    { "kind": "process", "command": "brew" },
+    { "kind": "process", "command": "winget" }
   ],
   "contributes": {
+    "languageServers": [
+      {
+        "language": "lua",
+        "command": "lua-language-server",
+        "versionArgs": ["--version"],
+        "settingsSection": "Lua",
+        "rootMarkers": [{ "files": [".luarc.json", ".luarc.jsonc"] }],
+        "install": [
+          { "via": "brew", "command": "brew install lua-language-server" },
+          { "via": "winget", "command": "winget install LuaLS.lua-language-server" }
+        ]
+      }
+    ],
     "settings": [
       {
         "key": "interpreter",

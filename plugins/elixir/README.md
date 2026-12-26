@@ -2,8 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-Run Elixir scripts, and compile, test and run Mix projects, including the Phoenix server. Winc
-already chooses a language server and a formatter for Elixir, so this plugin declares neither.
+Run Elixir scripts, and compile, test and run Mix projects, including the Phoenix server.
 
 ## Requirements
 

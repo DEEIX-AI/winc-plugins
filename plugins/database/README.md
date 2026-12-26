@@ -54,8 +54,8 @@ Pick a table or view at the top. Its tabs are:
 
 - **Data** shows the rows a page at a time, with their number at the bottom. **Filter** keeps the
   rows where any column but a binary one contains the typed text. Press Enter to apply it. `%` and
-  `_` match themselves. SQLite ignores case for ASCII letters only. **Sort** orders the rows by one
-  column.
+  `_` match themselves. SQLite ignores case for ASCII letters only. To sort the rows by a
+  column, pick it in the menu at the top right, which shows **No sorting** until then.
 - **Structure** lists the columns with their type, not null flag, default value and primary key on
   the left. The parts of a longer key are numbered. On the right it lists the indexes and shows the
   `CREATE` statements of the table, its indexes and triggers. For PostgreSQL it shows the constraints
@@ -98,8 +98,8 @@ its `-wal` file.
 
 - The list holds the first 1,000 tables and views by name.
 - Data pages show up to 100 rows and the first 256 columns, and at most 10,000 cells.
-  A wider table shows fewer rows per page. **Sort** lists the shown columns. The filter
-  searches every column that is not binary, shown or not.
+  A wider table shows fewer rows per page. Rows can be sorted by the shown columns only.
+  The filter searches every column that is not binary, shown or not.
 - A value shows at most 120 characters on a data page, with line breaks as spaces, and 2,000 in a
   query result. When a page holds a lot of text, long values are shortened further so the page stays
   under Winc's text limit. Shortened values end with `…`.

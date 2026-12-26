@@ -3,8 +3,8 @@
 English · [简体中文](README.zh-CN.md)
 
 Run, test, build, vet and format Go code with the `go` command, show problems in the editor, and
-insert common Go snippets. Winc already chooses a language server and a formatter for Go, so this
-plugin declares neither.
+insert common Go snippets. The plugin also provides the language server and the debugger for
+Go.
 
 ## Requirements
 
@@ -65,6 +65,19 @@ in the command palette.
 | Web and files | `hf`, `server`, `readfile` |
 | Output | `pf`, `pd` |
 | Tests | `test`, `tdt`, `bench`, `example` |
+
+## Language server and debugger
+
+Language servers and debugging are off by default. When they are on, Winc uses this plugin for them
+even while the plugin itself is off, and installs the plugin when it is needed.
+
+**Language server.** Winc starts `gopls` for Go files.
+
+**Debugger.** Winc starts Delve (`dlv`) and debugs the package of the current Go file or the
+configurations of type `go` in `.winc/run.json`.
+
+Winc shows the install command when a program is missing. A command of your own in the Winc settings
+comes first.
 
 ## Known limits
 
