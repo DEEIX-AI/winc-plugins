@@ -2,6 +2,9 @@
   "plugin.name": "Scala",
   "plugin.description": "Run Scala files with Scala CLI, format them with Scalafmt, and compile, run and test sbt projects.",
 
+  "setting.windowsScalafmt.title": "Scalafmt on Windows",
+  "setting.windowsScalafmt.description": "The program that formats Scala files on Windows. Coursier installs scalafmt.bat, which starts a JVM for every run. The native download is scalafmt.exe.",
+
   "command.runFile": "Scala: Run File",
   "command.sbtCompile": "Scala: sbt Compile",
   "command.sbtRun": "Scala: sbt Run",

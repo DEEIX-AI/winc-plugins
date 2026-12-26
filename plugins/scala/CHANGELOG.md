@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0
+
+- A setting that formats with the `scalafmt.bat` that Coursier installs on Windows.
+
 ## 1.2.1
 
 - Explain that Winc uses only `scalafmt.exe` on Windows.
