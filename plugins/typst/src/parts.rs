@@ -80,10 +80,17 @@ fn resolve(file: &Path, root: Option<&Path>, path: &str) -> Option<PathBuf> {
     Some(out)
 }
 
-/// Other sources in the folder of the document and in those above it, up to the open folder.
+/// The folder of the document and those above it that are searched, up to the open folder.
+pub fn folders<'a>(document: &'a Path, root: Option<&Path>) -> impl Iterator<Item = &'a Path> {
+    let above = document.ancestors().skip(1).take(FOLDERS);
+    let levels = above.clone().position(|folder| root == Some(folder));
+    above.take(levels.map_or(FOLDERS, |level| level + 1))
+}
+
+/// Other sources in the searched folders.
 fn sources(document: &Path, root: Option<&Path>) -> Vec<(PathBuf, Links)> {
     let mut out = vec![];
-    for folder in document.ancestors().skip(1).take(FOLDERS) {
+    for folder in folders(document, root) {
         let entries = folder.read_dir().into_iter().flatten().flatten();
         let mut files: Vec<_> = entries
             .map(|entry| entry.path())
@@ -94,9 +101,6 @@ fn sources(document: &Path, root: Option<&Path>) -> Vec<(PathBuf, Links)> {
             let links = links(&file)?;
             Some((file, links))
         }));
-        if root == Some(folder) {
-            break;
-        }
     }
     out
 }
