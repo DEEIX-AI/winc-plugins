@@ -16,6 +16,8 @@
   "setting.buildType.release": "发布",
   "setting.buildType.relWithDebInfo": "发布（含调试信息）",
   "setting.buildType.minSizeRel": "发布（最小体积）",
+  "setting.usePresets.title": "使用预设",
+  "setting.usePresets.description": "「配置」与「构建」使用项目中的预设，而不使用上述设置。开启后，这两个命令只在含有 CMakePresets.json 或 CMakeUserPresets.json 的项目中可用。",
 
   "input.target.title": "目标",
   "input.target.description": "CMake 目标的名称，例如在 CMakeLists.txt 中添加的可执行文件或库。",
@@ -23,8 +25,6 @@
   "input.target.patternMessage": "请输入一个不含空格的目标名称，且不能以连字符开头。",
   "input.preset.title": "配置预设",
   "input.preset.description": "CMakePresets.json 或 CMakeUserPresets.json 中配置预设的名称。",
-  "input.preset.placeholder": "default",
-  "input.preset.patternMessage": "请输入预设名称，不能以空格或连字符开头。",
   "input.buildPreset.title": "构建预设",
   "input.buildPreset.description": "CMakePresets.json 或 CMakeUserPresets.json 中构建预设的名称。",
   "input.executable.title": "可执行文件",
