@@ -1,6 +1,8 @@
 use super::*;
+use crate::parts;
 use std::collections::VecDeque;
 use std::io::{BufReader, Read};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, SyncSender};
 use std::thread;
@@ -105,15 +107,17 @@ struct Tab {
     refresh: Option<(Instant, Instant)>,
 }
 
+/// The path of a file for comparisons. Upper and lower case count as equal, some disks do not
+/// tell them apart.
+fn folded(file: &Value) -> Option<PathBuf> {
+    let path = file["remote"]["path"].as_str().or(file["path"].as_str())?;
+    Some(path.to_lowercase().into())
+}
+
 /// Whether a change of `changed` affects the file `included`: the same path or a folder above it.
-/// Upper and lower case count as equal, some disks do not tell them apart.
 fn affects(changed: &Value, included: &Value) -> bool {
-    let path = |file: &Value| {
-        let path = file["remote"]["path"].as_str().or(file["path"].as_str());
-        path.map(|p| std::path::PathBuf::from(p.to_lowercase()))
-    };
     changed["remote"]["host"] == included["remote"]["host"]
-        && path(changed).is_some_and(|p| path(included).is_some_and(|i| i.starts_with(p)))
+        && folded(changed).is_some_and(|p| folded(included).is_some_and(|i| i.starts_with(p)))
 }
 
 struct Server {
@@ -236,9 +240,9 @@ impl Server {
         }
     }
 
-    /// Asks for changes of files only while a view includes any.
+    /// Asks for changes of files only while there is a preview.
     fn watch(&mut self) {
-        let wanted = self.config.refresh && self.files.values().any(|files| !files.is_empty());
+        let wanted = self.config.refresh && !self.files.is_empty();
         if self.watching != wanted {
             self.watching = wanted;
             let patterns = wanted.then_some(["*"]);
@@ -247,17 +251,44 @@ impl Server {
         }
     }
 
-    /// Plans a new layout of the pages that include the file, or any file without one.
-    fn changed(&mut self, file: Option<&Value>) {
+    /// Whether the file on this machine is one of those searched for the main file of the view.
+    fn searched(&self, view: u64, file: &Value) -> bool {
+        let tab = self.mounts.get(&view).and_then(|tab| self.tabs.get(tab));
+        let Some(buffer) = tab.and_then(|tab| self.docs.0.get(&tab.document)) else {
+            return false;
+        };
+        let (Some(document), Some(file)) = (buffer.path.as_str(), folded(file)) else {
+            return false;
+        };
+        let root = self.root(buffer).map(|root| root.to_lowercase());
+        let document = document.to_lowercase();
+        file != Path::new(&document)
+            && file.extension().is_some_and(|e| e == "typ")
+            && parts::folders(Path::new(&document), root.as_deref().map(Path::new))
+                .any(|folder| file.parent() == Some(folder))
+    }
+
+    /// Plans a new layout of the pages the file on disk can change, or of all without a file.
+    fn stored(&mut self, file: Option<&Value>) {
+        self.plan(|server, view, files| {
+            file.is_none_or(|p| {
+                files.iter().any(|f| affects(p, f))
+                    || p["remote"].is_null() && server.searched(view, p)
+            })
+        });
+    }
+
+    /// Plans a new layout of the pages for which `hit` is true.
+    fn plan(&mut self, hit: impl Fn(&Self, u64, &[Value]) -> bool) {
         if !self.config.refresh {
             return;
         }
-        for (view, files) in &self.files {
-            let hit = match file {
-                Some(p) => files.iter().any(|f| affects(p, f)),
-                None => !files.is_empty(),
-            };
-            if hit && let Some(tab) = self.mounts.get(view).and_then(|t| self.tabs.get_mut(t)) {
+        let views = self
+            .files
+            .iter()
+            .filter(|(view, files)| hit(self, **view, files));
+        for view in views.map(|(view, _)| *view).collect::<Vec<_>>() {
+            if let Some(tab) = self.mounts.get(&view).and_then(|t| self.tabs.get_mut(t)) {
                 let now = Instant::now();
                 let end = tab.refresh.map_or(now + LONGEST, |(_, end)| end);
                 tab.refresh = Some(((now + SETTLE).min(end), end));
@@ -337,7 +368,7 @@ impl Server {
                     && let Some(b) = self.docs.0.get(&id)
                 {
                     let file = json!({"path":b.path,"remote":b.remote});
-                    self.changed(Some(&file));
+                    self.plan(|_, _, files| files.iter().any(|f| affects(&file, f)));
                 }
                 if name == "winc/documentClosed" {
                     self.docs.0.remove(&id);
@@ -345,11 +376,11 @@ impl Server {
                     self.docs.update(p, name == "winc/documentOpened")?;
                 }
             }
-            "winc/documentSaved" => self.changed(Some(&p)),
-            "winc/filesChanged" if p["rescan"] == true => self.changed(None),
+            "winc/documentSaved" => self.stored(Some(&p)),
+            "winc/filesChanged" if p["rescan"] == true => self.stored(None),
             "winc/filesChanged" => {
                 for file in p["files"].as_array().into_iter().flatten() {
-                    self.changed(Some(file));
+                    self.stored(Some(file));
                 }
             }
             "winc/releaseView" => {
