@@ -5,15 +5,38 @@
   "license": "MIT",
   "id": "winc.rust",
   "name": "%plugin.name%",
-  "version": "1.1.3",
-  "winc": ">=0.2.713",
+  "version": "1.2.0",
+  "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "permissions": [
+    "process",
     { "kind": "process", "command": "cargo" },
     { "kind": "process", "command": "sh" },
-    { "kind": "process", "command": "powershell" }
+    { "kind": "process", "command": "powershell" },
+    { "kind": "process", "command": "rust-analyzer" },
+    { "kind": "process", "command": "rustup" },
+    { "kind": "process", "command": "rust-glancer" }
   ],
   "contributes": {
+    "languageServers": [
+      {
+        "language": "rust",
+        "command": "rust-analyzer",
+        "versionArgs": ["--version"],
+        "settingsSection": "rust-analyzer",
+        "rootMarkers": [{ "files": ["Cargo.toml", "rust-project.json"], "pick": "cargoWorkspace" }],
+        "install": [{ "via": "rustup", "command": "rustup component add rust-analyzer" }]
+      },
+      {
+        "language": "rust",
+        "command": "rust-glancer",
+        "args": ["lsp"],
+        "auto": false,
+        "versionArgs": ["--version"],
+        "settingsSection": "rust-glancer",
+        "install": [{ "via": "cargo", "command": "cargo install rust-glancer" }]
+      }
+    ],
     "settings": [
       {
         "key": "edition",
@@ -386,6 +409,27 @@
       }
     ],
     "keybindings": [{ "key": "ctrl+alt+n", "command": "winc.rust.run", "language": "rust" }],
+    "debuggers": [
+      {
+        "type": "lldb",
+        "language": "rust",
+        "commands": [
+          "lldb-dap",
+          "lldb-vscode",
+          "xcrun lldb-dap",
+          "lldb-dap-21",
+          "lldb-dap-20",
+          "lldb-dap-19",
+          "lldb-dap-18",
+          "lldb-vscode-17",
+          "lldb-vscode-16",
+          "lldb-vscode-15",
+          "lldb-vscode-14"
+        ],
+        "envFormat": "list",
+        "nativePrograms": true
+      }
+    ],
     "snippets": [{ "language": "rust", "path": "snippets/rust.json" }]
   }
 }

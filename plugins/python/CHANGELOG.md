@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+- Provide the Python language servers.
+- Provide the Python debugger.
+- Requires Winc 0.4.0 or later.
+
 ## 1.3.0
 
 - Run File and Run File with Arguments can import modules from the project root when the file is in a
