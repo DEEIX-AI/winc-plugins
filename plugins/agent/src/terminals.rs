@@ -45,6 +45,16 @@ fn quote(word: &str, posix: bool) -> String {
     )
 }
 
+/// `word` as it stands in a command line, in quotes when a shell would change it.
+pub fn shell_word(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "-_./:=@%+,".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_owned()
+    } else {
+        quote(word, false)
+    }
+}
+
 /// The command line of the request as one text.
 fn command_text(command: &str, args: &[String], posix: bool) -> String {
     let mut text = command.to_owned();

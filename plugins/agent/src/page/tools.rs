@@ -73,6 +73,11 @@ fn commands<'a>(state: &'a State, tool: &'a Tool, title: &str) -> Vec<&'a str> {
     lines
 }
 
+/// The command line that a tool call runs.
+pub fn command_of<'a>(state: &'a State, tool: &'a Tool) -> Option<&'a str> {
+    commands(state, tool, "").into_iter().next()
+}
+
 /// Whether the title of a tool call is a command line.
 fn says_command(state: &State, tool: &Tool) -> bool {
     tool.kind == "execute" && commands(state, tool, &tool.title).is_empty()
@@ -154,6 +159,12 @@ fn tool_details(
         {
             children.push(output_node(state, &term.tail));
         }
+    }
+    if let Some(command) = command_of(state, tool) {
+        let label = ctx.tr(UI_PASTE_COMMAND);
+        children.push(json!({"type": "box", "direction": "row", "children": [
+            compact(format!("tpaste:{at}"), label, "winc:terminal", command),
+        ]}));
     }
     if names_the_file(state, tool, title) {
         let mut open = button(format!("tdiff:{at}:0"), ctx.tr(UI_DIFF), false);

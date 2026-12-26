@@ -364,6 +364,60 @@ pub fn release_terminal(host: &Host, cancel: &Cancel, id: u64) -> Result<(), Fai
     .map(|_| ())
 }
 
+/// A running terminal of the window that the plugin did not open.
+pub struct OpenTerminal {
+    pub tab: u64,
+    title: String,
+    active: bool,
+    process: Option<String>,
+}
+
+/// `winc/listTerminals` without the terminals of the agent.
+pub fn list_terminals(host: &Host, cancel: &Cancel) -> Result<Vec<OpenTerminal>, Failure> {
+    let reply = call(host, "winc/listTerminals", json!({}), TIMEOUT, cancel)?;
+    let list = reply["terminals"].as_array().map(Vec::as_slice);
+    Ok(list
+        .unwrap_or_default()
+        .iter()
+        .filter(|item| item["id"].is_null())
+        .filter_map(|item| {
+            Some(OpenTerminal {
+                tab: item["tab"].as_u64()?,
+                title: item["title"].as_str()?.to_owned(),
+                active: item["active"].as_bool().unwrap_or_default(),
+                process: item["process"].as_str().map(str::to_owned),
+            })
+        })
+        .collect())
+}
+
+/// `winc/showPick` of a terminal. The result is its index, `None` when the user cancels.
+pub fn pick_terminal(
+    host: &Host,
+    cancel: &Cancel,
+    title: &str,
+    list: &[OpenTerminal],
+) -> Result<Option<usize>, Failure> {
+    let items: Vec<Value> = list
+        .iter()
+        .map(|terminal| {
+            let process = terminal.process.as_ref();
+            let detail = process.filter(|process| **process != terminal.title);
+            json!({"label": terminal.title, "detail": detail})
+        })
+        .collect();
+    let selected = list.iter().position(|terminal| terminal.active);
+    let params = json!({"title": title, "items": items, "selected": selected});
+    let reply = call(host, "winc/showPick", params, WAIT, cancel)?;
+    Ok(reply["index"].as_u64().map(|at| at as usize))
+}
+
+/// `winc/pasteTerminalText`: the text appears in the terminal `tab`, which comes to the front.
+pub fn paste_text(host: &Host, cancel: &Cancel, tab: u64, text: &str) -> Result<(), Failure> {
+    let params = json!({"tab": tab, "text": text, "show": true});
+    call(host, "winc/pasteTerminalText", params, TIMEOUT, cancel).map(|_| ())
+}
+
 /// `winc/showDiff` between two texts of a file. Winc names the left side, and takes the language
 /// from the file name on the right.
 pub fn show_diff(

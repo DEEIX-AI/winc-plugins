@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::terminals::shell_word;
+
 pub const AUTH_REQUIRED: i64 = -32000;
 pub const NOT_FOUND: i64 = -32002;
 pub const METHOD_NOT_FOUND: i64 = -32601;
@@ -735,6 +737,7 @@ fn tool_report(update: &Value) -> Option<ToolReport> {
             words
                 .iter()
                 .filter_map(Value::as_str)
+                .map(shell_word)
                 .collect::<Vec<_>>()
                 .join(" "),
         ),

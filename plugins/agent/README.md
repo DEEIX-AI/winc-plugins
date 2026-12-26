@@ -327,6 +327,10 @@ error too.
 For a folder on an SSH host, Winc can only open a terminal on this machine. The terminal then runs
 `ssh` with the command, so the command runs in the folder on the host and the tab shows its output.
 
+**Paste into terminal** in the details of a command puts its command line into a terminal that you
+opened. When several are open, you choose one. The plugin does not press Enter, so nothing runs until
+you do. It never pastes on a request of the agent.
+
 ## Settings
 
 | Setting | Meaning |
@@ -349,7 +353,8 @@ For a folder on an SSH host, Winc can only open a terminal on this machine. The 
 The plugin starts the agent programs and `npm` itself, so it asks for the permission to start
 programs. It also asks for the permission to change files and for access to all files, because the
 `ssh` terminals for a host start in the plugin folder, which is outside the workspace. The plugin
-reads and writes files for an agent only inside the workspace folder. The agents run commands and
+reads and writes files for an agent only inside the workspace folder. To paste a command
+it asks for the permission to see the open terminals and paste into them. The agents run commands and
 change files on your behalf under your account, so connect only agents you trust. What you type, and
 the files the agent reads, go to the service of the agent.
 

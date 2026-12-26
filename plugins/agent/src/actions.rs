@@ -1,9 +1,12 @@
 //! The buttons of a tool call: the diff it reports and the options of a permission request.
 
+use winc_plugin::Cancel;
+
 use crate::acp::Content;
 use crate::page;
 use crate::review;
 use crate::state::{Ctx, Dirty};
+use crate::text::{ERROR_NO_TERMINAL, ERROR_PASTE, UI_CHOOSE_TERMINAL};
 use crate::winc;
 
 /// The last part of a path.
@@ -82,6 +85,40 @@ pub fn tool_diff(ctx: &Ctx, tool: usize, at: usize) {
     };
     if let Some((path, old, new)) = found {
         review::tool_diff(ctx, &path, old.as_deref().unwrap_or_default(), &new);
+    }
+}
+
+/// Pastes the command of a tool call into an open terminal without running it. The user chooses
+/// the terminal when several are open.
+pub fn paste_command(ctx: &Ctx, tool: usize) {
+    let command = {
+        let state = ctx.lock();
+        (state.tools.get(tool))
+            .and_then(|tool| page::command_of(&state, tool))
+            .map(str::to_owned)
+    };
+    let Some(command) = command else {
+        return;
+    };
+    let cancel = Cancel::default();
+    let paste = || {
+        let open = winc::list_terminals(&ctx.host, &cancel)?;
+        let chosen = match open.len() {
+            0 => {
+                winc::notify(&ctx.host, &ctx.tr(ERROR_NO_TERMINAL), false);
+                return Ok(());
+            }
+            1 => Some(0),
+            _ => winc::pick_terminal(&ctx.host, &cancel, &ctx.tr(UI_CHOOSE_TERMINAL), &open)?,
+        };
+        match chosen.and_then(|at| open.get(at)) {
+            Some(terminal) => winc::paste_text(&ctx.host, &cancel, terminal.tab, &command),
+            None => Ok(()),
+        }
+    };
+    if let Err(error) = paste() {
+        let text = ctx.format(ERROR_PASTE, &[("message", &error.message)]);
+        winc::notify(&ctx.host, &text, true);
     }
 }
 

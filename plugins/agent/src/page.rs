@@ -39,6 +39,7 @@ use self::head::{center_node, head_node, save_node};
 pub use self::images::release as release_images;
 use self::images::{attachments_node, message_image, queued_images, tool_images};
 use self::subagents::{subagent_bar, subagent_name, subagent_row};
+pub use self::tools::command_of;
 use self::tools::tool_node;
 pub use self::views::picker_parts;
 use self::views::{history_nodes, picker_nodes, subagent_nodes};

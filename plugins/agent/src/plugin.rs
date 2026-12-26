@@ -393,6 +393,9 @@ impl Agent {
         } else if let Some([tool, at]) = numbers(id, "tdiff:").as_deref() {
             let (tool, at) = (*tool, *at);
             run(ctx, move |ctx| actions::tool_diff(ctx, tool, at));
+        } else if let Some([tool]) = numbers(id, "tpaste:").as_deref() {
+            let tool = *tool;
+            run(ctx, move |ctx| actions::paste_command(ctx, tool));
         } else if let Some([at]) = numbers(id, "auth:").as_deref() {
             let at = *at;
             run(ctx, move |ctx| session::authenticate(ctx, at));
