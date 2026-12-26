@@ -168,7 +168,8 @@ Automatic uses pytest when the interpreter can import it, and unittest otherwise
 unittest style tests.
 
 The Conda environment setting applies to every project, but only where no `uv.lock`, `poetry.lock`
-or `.venv` decides the interpreter first. Leave it empty to use `python3` (`py` on Windows).
+or `.venv` decides the interpreter first. Leave it empty to use `python3` (`py` on Windows). It is
+hidden while the Python interpreter setting is filled in, because it has no effect then.
 
 ## Snippets
 

@@ -129,7 +129,8 @@
         "default": "",
         "placeholder": "%setting.condaEnv.placeholder%",
         "pattern": "([A-Za-z0-9_][A-Za-z0-9._-]*)?",
-        "patternMessage": "%setting.condaEnv.patternMessage%"
+        "patternMessage": "%setting.condaEnv.patternMessage%",
+        "when": { "settings": { "interpreter": "" } }
       }
     ],
     "inputs": [

@@ -144,7 +144,7 @@ pytest 时运行形如 `tests/test_app.py::TestLogin::test_password` 的节点�
 选择「自动」时，解释器能导入 pytest 则使用 pytest，否则使用 unittest。pytest 同样可以运行 unittest 风格的测试。
 
 「Conda 环境」设置对所有项目生效，但只在 `uv.lock`、`poetry.lock` 与 `.venv` 均未决定解释器时使用。留空时使用
-`python3`（Windows 上为 `py`）。
+`python3`（Windows 上为 `py`）。填写了「Python 解释器」时它不起作用，因此会隐藏。
 
 ## 代码片段
 
