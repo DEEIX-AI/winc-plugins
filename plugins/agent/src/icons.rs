@@ -91,12 +91,11 @@ fn calm(body: &str) -> String {
 /// A small icon node. A hotspot over the whole icon gives it a tooltip and, with `click`, a
 /// click id.
 fn small(body: &str, tip: &str, click: Option<&str>) -> Value {
-    icon(wrap(body), SMALL.0, tip, click)
+    icon(wrap(body), SMALL, tip, click)
 }
 
-/// A drawing `w` pixels wide and as high as a line of text, with the hotspot of a small icon.
-fn icon(source: String, w: u32, tip: &str, click: Option<&str>) -> Value {
-    let h = SMALL.1;
+/// A drawing with a hotspot covering its full area.
+fn icon(source: String, (w, h): (u32, u32), tip: &str, click: Option<&str>) -> Value {
     let mut spot = json!({"x": 0, "y": 0, "w": w, "h": h, "tooltip": tip});
     if let Some(id) = click {
         spot["id"] = json!(id);
@@ -109,6 +108,19 @@ fn icon(source: String, w: u32, tip: &str, click: Option<&str>) -> Value {
         "alt": tip,
         "hotspots": [spot],
     })
+}
+
+pub const ATTACH: &str = include_str!("../icons/attach.svg");
+pub const STOP: &str = r#"<rect x="3.4" y="3.4" width="9.2" height="9.2"/>"#;
+pub const SEND: &str = r##"<path stroke="#4285f4" d="M14 2 2 7 7 9 9 14Z M7 9 14 2"/>"##;
+
+/// A 16 px icon centred in the composer row. A disabled hotspot only shows its tooltip.
+pub fn composer(body: &str, tip: &str, click: Option<&str>) -> Value {
+    let opacity = if click.is_some() { "1" } else { "0.4" };
+    let source = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 -6 28 28" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><g opacity="{opacity}">{body}</g></svg>"#
+    );
+    icon(source, (28, 28), tip, click)
 }
 
 pub fn kind(kind: &str, tip: &str, click: Option<&str>) -> Value {
