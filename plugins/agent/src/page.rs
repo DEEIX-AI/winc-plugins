@@ -74,8 +74,8 @@ const BACK_ICON: &str = "icons/back.svg";
 const LATEST: &str = "latest";
 /// The gap between the parts of the chat view. The dock and the list of commands bring it
 /// themselves, so an empty one takes no room.
-pub const VIEW_GAP: u32 = 12;
-const DOCK_GAP: u32 = 6;
+pub const VIEW_GAP: u32 = 8;
+const DOCK_GAP: u32 = 4;
 
 /// Limits of the rendered conversation, below the limits Winc puts on a page.
 const MAX_BYTES: usize = 150_000;

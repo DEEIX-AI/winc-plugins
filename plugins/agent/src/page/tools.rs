@@ -365,12 +365,9 @@ fn permission_card(
     json!({
         "type": "box",
         "id": format!("tool{at}"),
-        "gap": 0,
-        "children": [
-            icons::spacer(1, 4),
-            {"type": "box", "style": "card", "gap": 8, "children": children},
-            icons::spacer(1, 4),
-        ],
+        "style": "card",
+        "gap": 8,
+        "children": children,
     })
 }
 
