@@ -1,0 +1,24 @@
+{
+  "plugin.name": "Blood",
+  "plugin.description": "Syntax highlighting and the language server for Blood, and commands to run, build, check, test and lint Blood code.",
+
+  "command.runFile": "Blood: Run File",
+  "command.testFile": "Blood: Test File",
+  "command.run": "Blood: Run Project",
+  "command.build": "Blood: Build",
+  "command.check": "Blood: Check",
+  "command.test": "Blood: Run Tests",
+  "command.lint": "Blood: Lint",
+
+  "button.runFile": "Run File",
+  "button.check": "Check with Blood",
+  "button.test": "Run Blood Tests",
+
+  "menu.runFile": "Run File",
+  "menu.testFile": "Test File",
+  "menu.run": "Run Project",
+  "menu.build": "Build",
+  "menu.check": "Check",
+  "menu.test": "Run Tests",
+  "menu.lint": "Lint"
+}

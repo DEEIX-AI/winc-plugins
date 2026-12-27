@@ -1,0 +1,98 @@
+# Blood
+language blood
+name Blood
+extensions blood
+comment line "//"
+indent-after "{(["
+indent-unit "    "
+string-prefixes b c r
+
+keywords keyword
+  struct enum trait impl type service layer bundle test prop fn const let
+  pub priv mut move view linear shareable extern default dyn
+  if else match loop while for in continue return break try catch defer errdefer provide
+  requires ensures needs fails where from is assert fail quote
+keywords type
+  bool str u8 u16 u32 u64 i8 i16 i32 i64 f16 f32 f64 Self
+keywords builtin
+  true false self
+
+role word capitalized -> type
+role word after fn -> function
+role word after let const -> variable
+role word before ( -> function
+role word before : -> property
+
+mode code
+  /[ \t]+/   skip
+  /#!.*/   comment
+  /\/\/.*/   comment
+  @strings
+  @holes
+  @numbers
+  /@#?[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*/   decorator
+  /(?:fork|all|race|race_ok|scope)/   keyword ahead /[ \t]*\{/
+  /scope/   keyword ahead /[ \t]*\([ \t]*max_concurrency/
+  /with_timeout/   keyword ahead /[ \t]*\(/
+  /(?:simd|buf)/   type ahead /</
+  /(?:type|test|view|from|default|layer|service|bundle|prop|linear|quote|where)/   property ahead /[ \t]*:/
+  /(?:type|test|view|from|default|layer|service|bundle|prop|linear|quote|where)/   function ahead /\(/
+  /(?:type|test|view|from|default|layer|service|bundle|prop|linear|quote|where)/   text ahead /[ \t]*[-+*\/<>=,.;?)\]]/
+  /[A-Z][0-9]?/   type
+  /namespace/   keyword push namespace
+  /std(?:\.[a-z_][A-Za-z0-9_]*)*/   text ahead /\./
+  /[a-z_][A-Za-z0-9_]*(?:\.[a-z_][A-Za-z0-9_]*)+/   text ahead /\.[A-Z]/
+  /r#[A-Za-z_][A-Za-z0-9_]*/   word
+  /[A-Za-z_][A-Za-z0-9_]*/   word
+  /\.\.[.=]?/   text
+  /\.[a-z_][A-Za-z0-9_]*/   function lead 1 ahead /(?:<[^<>()]*>)?\(/
+  /\.[a-z_][A-Za-z0-9_]*/   property lead 1
+
+mode namespace eol-pop
+  /[ \t]+/   skip
+  /[A-Za-z0-9_.#]+/   text pop
+
+mode string kind string
+  @escapes
+  @holes
+  /"/   string pop
+  /[^"\\$]+/   string
+
+mode block-string kind string
+  @escapes
+  @holes
+  /^[ \t]*"""/   string pop
+  /[^"\\$]+/   string
+
+mode byte-string kind string
+  @escapes
+  /"/   string pop
+  /[^"\\]+/   string
+
+mode raw-string kind string until-delim
+
+mode hole base code
+  /\{/   text open
+  /\}/   interpolation close
+
+fragment strings
+  /"/   string push string
+  /"""[ \t]*$/   string push block-string
+  /[bc]"/   string push byte-string
+  /r#*"/   string push raw-string delim "r\"" "\"$"
+  /'(?:\\(?:["'\\nrt0]|x[0-9a-fA-F]{2}|u\{\+?[0-9a-fA-F]+\})|[^\\'\x80-\xff]|[\xc0-\xff][\x80-\xbf]+)'/   string
+
+fragment escapes
+  /\\(?:["'\\nrt0]|x[0-9a-fA-F]{2}|u\{\+?[0-9a-fA-F]+\})/   escape
+
+fragment holes
+  /\$\$/   escape
+  /\$\{/   interpolation push hole
+  /\$\([A-Za-z_][A-Za-z0-9_]*\)/   interpolation
+  /\$[A-Za-z_][A-Za-z0-9_]*/   interpolation
+
+fragment numbers
+  /0[xX][0-9a-fA-F_]+(?:[ui](?:8|16|32|64))?/   number
+  /0[oO][0-7_]+(?:[ui](?:8|16|32|64))?/   number
+  /0[bB][01_]+(?:[ui](?:8|16|32|64))?/   number
+  /[0-9][0-9_]*(?:\.[0-9][0-9_]*)?(?:[eE][+-]?[0-9][0-9_]*)?(?:[ui](?:8|16|32|64)|f(?:32|64))?/   number
