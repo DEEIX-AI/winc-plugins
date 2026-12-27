@@ -51,6 +51,7 @@ uv, Poetry, conda and Jupyter are optional. Install them only if you use them:
 | ------- | ------------ |
 | Python: Run File | Saves the current file and runs it in the terminal with the interpreter described below, from the file's folder. |
 | Python: Run File with Arguments | Like Run File, and passes the program arguments you enter. |
+| Python: Run Code Block | Runs the Python code block at the cursor of a Markdown file and shows its output in a notification. |
 | Python: Run Project | Saves all files and runs the entry file from the project folder. |
 | Python: Run Module | Asks for a module and its arguments and runs `python -m <module>` from the project folder. |
 | Python: Run Tests | Saves all files and runs the project's tests with pytest or unittest. |
@@ -117,6 +118,11 @@ with uv asks for one or more requirements separated by spaces, for example
 `--dev` can be included. The field is empty each time. Install with Poetry installs the dependencies
 from `poetry.lock` and the project itself.
 
+**Code blocks.** Run Code Block is in the context menu and the command palette of saved Markdown
+files. It runs a fenced block marked `python` or `py` from the file's folder, with the text in the
+editor. Each run starts fresh, so a block does not see the variables of another one, and `input()`
+is not available. Error messages name the line in the Markdown file. Blocks never run on their own.
+
 **Notebooks.** Run Notebook executes every cell with the kernel named in the notebook and writes
 the outputs back into the same file, replacing the previous outputs. It asks for confirmation first.
 The cells run with the notebook's folder as the working folder. When a cell fails, the error is
@@ -162,7 +168,8 @@ Automatic uses pytest when the interpreter can import it, and unittest otherwise
 unittest style tests.
 
 The Conda environment setting applies to every project, but only where no `uv.lock`, `poetry.lock`
-or `.venv` decides the interpreter first. Leave it empty to use `python3` (`py` on Windows).
+or `.venv` decides the interpreter first. Leave it empty to use `python3` (`py` on Windows). It is
+hidden while the Python interpreter setting is filled in, because it has no effect then.
 
 ## Snippets
 

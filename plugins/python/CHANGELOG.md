@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.5.0
+
+- Run Code Block runs the Python code block at the cursor of a Markdown file.
+- The Conda environment setting is hidden while the Python interpreter setting is filled in, because
+  it has no effect then.
+
 ## 1.4.0
 
 - Provide the Python language servers.

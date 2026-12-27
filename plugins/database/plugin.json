@@ -1,0 +1,76 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "code",
+  "license": "MIT",
+  "id": "winc.database",
+  "name": "%plugin.name%",
+  "version": "1.0.0",
+  "winc": ">=0.4.0",
+  "description": "%plugin.description%",
+  "categories": ["databases", "viewers"],
+  "permissions": [
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-database" },
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-database.exe" },
+    { "kind": "file", "scope": "all" },
+    "commands"
+  ],
+  "main": {
+    "command": {
+      "macos": "${plugin:dir}/.winc-bin/winc-database",
+      "linux": "${plugin:dir}/.winc-bin/winc-database",
+      "windows": "${plugin:dir}/.winc-bin/winc-database.exe"
+    },
+    "platforms": ["macos", "linux", "windows"]
+  },
+  "contributes": {
+    "pages": [
+      {
+        "id": "database",
+        "title": "%page.database%",
+        "opens": ["*.db", "*.db3", "*.sqlite", "*.sqlite3", "*.s3db", "*.sl3"]
+      },
+      {
+        "id": "server",
+        "title": "%page.server%",
+        "icon": "winc:database"
+      },
+      {
+        "id": "result",
+        "title": "%page.result%",
+        "opens": ["*.winc-result"]
+      }
+    ],
+    "fileIcons": [
+      { "icon": "icons/database.svg", "extensions": ["db", "winc-result"] },
+      { "icon": "icons/sqlite.svg", "extensions": ["db3", "sqlite", "sqlite3", "s3db", "sl3"] },
+      {
+        "icon": "icons/journal.svg",
+        "extensions": [
+          "db-wal", "db-shm", "db-journal",
+          "db3-wal", "db3-shm", "db3-journal",
+          "sqlite-wal", "sqlite-shm", "sqlite-journal",
+          "sqlite3-wal", "sqlite3-shm", "sqlite3-journal",
+          "s3db-wal", "s3db-shm", "s3db-journal",
+          "sl3-wal", "sl3-shm", "sl3-journal"
+        ]
+      }
+    ],
+    "buttons": [
+      {
+        "command": "page:winc.database.server",
+        "where": "toolbar",
+        "title": "%page.server%",
+        "icon": "winc:database",
+        "when": { "extensions": ["sql"] }
+      },
+      {
+        "command": "page:winc.database.server",
+        "where": "toolbar",
+        "title": "%page.server%",
+        "icon": "winc:database",
+        "when": { "fileNames": [".env", ".env.local"] }
+      }
+    ]
+  }
+}

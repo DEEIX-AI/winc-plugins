@@ -1,0 +1,21 @@
+[package]
+name = "winc-data-files"
+version = "1.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "winc-data-files"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.23"
+jiff = "0.2"
+jsonpath-rust = "1"
+regex = "1"
+roxmltree = "0.21"
+saphyr-parser = "0.4"
+serde_json = "1"
+toml = { version = "1", features = ["preserve_order"] }
+url = "2"
+winc-plugin = { path = "../../crates/winc-plugin" }
