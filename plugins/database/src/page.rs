@@ -37,7 +37,7 @@ pub fn fault_key(_: Fault) -> &'static str {
 
 /// What a tab shows.
 enum Screen {
-    Connect(Form),
+    Connect(Box<Form>),
     Browse(Box<Session>),
 }
 
@@ -67,7 +67,7 @@ pub struct Plugin {
 fn connect(link: &Link, folder: Option<&Path>, url: String) -> Screen {
     let form = Form::new(folder, url);
     form.render(link);
-    Screen::Connect(form)
+    Screen::Connect(Box::new(form))
 }
 
 /// Whether an event runs the query.

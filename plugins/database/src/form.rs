@@ -12,13 +12,17 @@ const MAX_FOUND: usize = 20;
 /// Characters shown of an address.
 const MAX_ADDRESS: usize = 120;
 
-const MODE_PG: usize = 0;
-const MODE_MYSQL: usize = 1;
-const MODE_URL: usize = 2;
+const MODE_PARAMS: usize = 0;
+const MODE_URL: usize = 1;
+
+const ENGINES: [&str; 2] = ["PostgreSQL", "MySQL · MariaDB"];
+const ENGINE_PG: usize = 0;
+const ENGINE_MYSQL: usize = 1;
 
 pub struct Form {
     found: Vec<Found>,
     mode: usize,
+    engine: usize,
     host: String,
     port: String,
     user: String,
@@ -34,7 +38,8 @@ impl Default for Form {
     fn default() -> Self {
         Self {
             found: Vec::new(),
-            mode: MODE_PG,
+            mode: MODE_PARAMS,
+            engine: ENGINE_PG,
             host: "127.0.0.1".to_owned(),
             port: "5432".to_owned(),
             user: "postgres".to_owned(),
@@ -65,7 +70,8 @@ impl Form {
 
     fn apply_server(&mut self, server: &Server) {
         let (is_mysql, host, port, user, database) = server.parts();
-        self.mode = if is_mysql { MODE_MYSQL } else { MODE_PG };
+        self.mode = MODE_PARAMS;
+        self.engine = if is_mysql { ENGINE_MYSQL } else { ENGINE_PG };
         self.host = host;
         self.port = port;
         self.user = user;
@@ -78,27 +84,34 @@ impl Form {
         if next == self.mode || next > MODE_URL {
             return;
         }
-        let was_mysql = self.mode == MODE_MYSQL;
-        let is_mysql = next == MODE_MYSQL;
-        if next != MODE_URL && self.mode != MODE_URL {
-            if (was_mysql && self.port == "3306") || (!was_mysql && self.port == "5432") {
-                self.port = if is_mysql { "3306" } else { "5432" }.to_owned();
-            }
-            if (was_mysql && self.user == "root") || (!was_mysql && self.user == "postgres") {
-                self.user = if is_mysql { "root" } else { "postgres" }.to_owned();
-            }
-            if !was_mysql && is_mysql && self.database == "postgres" {
-                self.database.clear();
-            } else if was_mysql && !is_mysql && self.database.is_empty() {
-                self.database = "postgres".to_owned();
-            }
-        }
         self.mode = next;
         self.error = None;
         self.revision += 1;
     }
 
-    /// Renders a clean Navicat/TablePlus-style connection form with optional discovered servers.
+    fn switch_engine(&mut self, next: usize) {
+        if next == self.engine || next >= ENGINES.len() {
+            return;
+        }
+        let was_mysql = self.engine == ENGINE_MYSQL;
+        let is_mysql = next == ENGINE_MYSQL;
+        if (was_mysql && self.port == "3306") || (!was_mysql && self.port == "5432") {
+            self.port = if is_mysql { "3306" } else { "5432" }.to_owned();
+        }
+        if (was_mysql && self.user == "root") || (!was_mysql && self.user == "postgres") {
+            self.user = if is_mysql { "root" } else { "postgres" }.to_owned();
+        }
+        if !was_mysql && is_mysql && self.database == "postgres" {
+            self.database.clear();
+        } else if was_mysql && !is_mysql && self.database.is_empty() {
+            self.database = "postgres".to_owned();
+        }
+        self.engine = next;
+        self.error = None;
+        self.revision += 1;
+    }
+
+    /// Renders a clean Navicat/TablePlus-style connection form with scalable engine dropdown.
     pub fn render(&self, link: &Link) {
         let tr = |key| link.host.tr(key);
         let id = |name: &str| format!("{name}-{}", self.revision);
@@ -108,9 +121,21 @@ impl Form {
             "type": "select",
             "kind": "buttons",
             "id": "mode",
-            "options": ["PostgreSQL", "MySQL · MariaDB", tr("mode.url")],
+            "options": [tr("mode.params"), tr("mode.url")],
             "value": self.mode
         });
+        let mut head = vec![switcher];
+        if self.mode == MODE_PARAMS {
+            head.push(json!({
+                "type": "select",
+                "id": "engine",
+                "compact": true,
+                "icon": "winc:database",
+                "tooltip": tr("engine"),
+                "options": ENGINES,
+                "value": self.engine
+            }));
+        }
 
         let form_body = if self.mode == MODE_URL {
             vec![
@@ -135,16 +160,9 @@ impl Form {
                 ),
             ]
         } else {
-            let port_ph = if self.mode == MODE_MYSQL {
-                "3306"
-            } else {
-                "5432"
-            };
-            let db_ph = if self.mode == MODE_MYSQL {
-                tr("optional")
-            } else {
-                "postgres"
-            };
+            let is_mysql = self.engine == ENGINE_MYSQL;
+            let port_ph = if is_mysql { "3306" } else { "5432" };
+            let db_ph = if is_mysql { tr("optional") } else { "postgres" };
             vec![
                 row(
                     12,
@@ -178,7 +196,7 @@ impl Form {
                                 "type": "input",
                                 "id": id("user"),
                                 "value": self.user,
-                                "placeholder": if self.mode == MODE_MYSQL { "root" } else { "postgres" }
+                                "placeholder": if is_mysql { "root" } else { "postgres" }
                             }),
                         ),
                         field(
@@ -239,7 +257,7 @@ impl Form {
             });
 
             let mut nodes = vec![
-                column(8, json!([row(8, json!([switcher])), shown.divider()])),
+                column(8, json!([row(8, json!(head)), shown.divider()])),
                 card,
             ];
             if let Some(err) = self.error.as_deref() {
@@ -274,7 +292,7 @@ impl Form {
             },
         };
         let server = Server::from_parts(
-            self.mode == MODE_MYSQL,
+            self.engine == ENGINE_MYSQL,
             &self.host,
             port,
             &self.user,
@@ -312,6 +330,12 @@ impl Form {
             ("winc/change", "mode") => {
                 if let Some(next) = p["value"].as_u64() {
                     self.switch_mode(next as usize);
+                }
+                None
+            }
+            ("winc/change", "engine") => {
+                if let Some(next) = p["value"].as_u64() {
+                    self.switch_engine(next as usize);
                 }
                 None
             }
