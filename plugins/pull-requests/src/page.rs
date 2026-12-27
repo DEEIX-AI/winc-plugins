@@ -2065,22 +2065,12 @@ impl View {
             nodes.push(muted(host.tr("morefiles")));
         }
         let mut rows = Vec::new();
-        let mut last: Option<&str> = None;
         for (i, file) in open.files.iter().enumerate() {
             let shown = open.file == Some(i);
-            let (folder, name) = match file.path.rfind('/') {
-                Some(at) => file.path.split_at(at + 1),
+            let (folder, name) = match file.path.rsplit_once('/') {
+                Some((dir, name)) => (dir, name),
                 None => ("", file.path.as_str()),
             };
-            if last != Some(folder) {
-                if last.is_some() {
-                    rows.push(json!({"type":"separator"}));
-                }
-                if !folder.is_empty() {
-                    rows.push(json!({"type":"text","mono":true,"muted":true,"text":folder}));
-                }
-            }
-            last = Some(folder);
             let color = match file.status {
                 'A' => "ansi:green",
                 'D' => "ansi:red",
@@ -2088,8 +2078,7 @@ impl View {
                 _ => "ansi:yellow",
             };
             let mut spans = vec![
-                json!({"text":if shown { "▾ " } else { "▸ " },"dim":true}),
-                json!({"text":format!("{} ", file.status),"fg":color,"bold":true}),
+                json!({"text":format!("{}  ", file.status),"fg":color,"bold":true}),
                 json!({"text":name,"bold":true}),
             ];
             if file.added > 0 {
@@ -2097,6 +2086,9 @@ impl View {
             }
             if file.removed > 0 {
                 spans.push(json!({"text":format!("  −{}", file.removed),"fg":"ansi:red"}));
+            }
+            if !folder.is_empty() {
+                spans.push(dim(format!("  {folder}")));
             }
             if file.old_path != file.path {
                 spans.push(dim(format!("  ← {}", file.old_path)));
@@ -2127,12 +2119,26 @@ impl View {
                     json!({"text": format!("✓ {}", host.tr("view.tip")), "fg": "ansi:green"}),
                 );
             }
+            let chevron = if shown {
+                "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 20' fill='none' \
+                 stroke='currentColor' stroke-opacity='.65' stroke-width='1.5' \
+                 stroke-linecap='round' stroke-linejoin='round'><path d='M3.5 8.25L7 11.75L10.5 8.25'/></svg>"
+            } else {
+                "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 20' fill='none' \
+                 stroke='currentColor' stroke-opacity='.45' stroke-width='1.5' \
+                 stroke-linecap='round' stroke-linejoin='round'><path d='M5 6.5L8.5 10L5 13.5'/></svg>"
+            };
             rows.push(json!({
                 "type": "box",
+                "direction": "row",
+                "gap": 6,
                 "id": format!("f{i}"),
                 "click": true,
                 "selected": shown,
-                "children": [{"type":"text","muted":file.viewed,"spans":spans}]
+                "children": [
+                    {"type": "svg", "source": chevron, "width": 14, "height": 20},
+                    {"type": "text", "muted": file.viewed, "spans": spans}
+                ]
             }));
             if shown {
                 let diff = self.patch(open, i, file, left);
@@ -2141,7 +2147,7 @@ impl View {
                 );
             }
         }
-        nodes.push(json!({"type":"box","gap":4,"children":rows}));
+        nodes.push(json!({"type":"box","gap":2,"children":rows}));
         nodes
     }
 
