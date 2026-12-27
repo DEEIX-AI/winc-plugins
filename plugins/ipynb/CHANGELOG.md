@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- Open an empty `.ipynb` file as a new notebook with one code cell instead of reporting invalid JSON.
+
 ## 1.0.0
 
 - Open, edit, run and save Jupyter notebooks in a Winc page, with Python kernels started on first run.

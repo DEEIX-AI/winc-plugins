@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use crate::cell::{Cell, NotebookError, split};
 use crate::model::Notebook;
 use crate::pyjson;
+use crate::util;
 
 /// 文件不是 notebook 的原因。
 #[derive(Debug)]
@@ -249,7 +250,12 @@ pub struct Document {
 }
 
 impl Document {
-    pub fn new(raw: Vec<u8>) -> Result<Self, OpenError> {
+    /// 解析文件内容。空文件得到带一个空代码单元格的新 notebook。
+    pub fn new(mut raw: Vec<u8>) -> Result<Self, OpenError> {
+        let is_empty = |text: &str| text.trim_start_matches('\u{feff}').trim().is_empty();
+        if std::str::from_utf8(&raw).is_ok_and(is_empty) {
+            raw = blank_notebook().into_bytes();
+        }
         let text = std::str::from_utf8(&raw).map_err(|_| OpenError::Encoding)?;
         let mut reader = Reader::new(&raw);
         let (data, cells, root) = reader.object(true)?;
@@ -383,6 +389,29 @@ impl Document {
             revision,
         })
     }
+}
+
+/// 带一个空代码单元格的 nbformat 4.5 文件，排版与 nbformat 写出的相同。
+fn blank_notebook() -> String {
+    let id = util::random_hex(8);
+    format!(
+        r#"{{
+ "cells": [
+  {{
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "{id}",
+   "metadata": {{}},
+   "outputs": [],
+   "source": []
+  }}
+ ],
+ "metadata": {{}},
+ "nbformat": 4,
+ "nbformat_minor": 5
+}}
+"#
+    )
 }
 
 fn encode(book: &Notebook, value: &Value, depth: usize) -> Vec<u8> {
