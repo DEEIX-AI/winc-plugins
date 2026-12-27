@@ -130,6 +130,8 @@ pub struct HistoryEntry {
 pub enum Phase {
     /// No agent process.
     Idle,
+    /// The chosen agent is not installed locally yet and waits for user confirmation.
+    NeedsInstall,
     /// Installing or starting the agent. The text says what is going on.
     Working(String),
     /// The agent wants the user to sign in.

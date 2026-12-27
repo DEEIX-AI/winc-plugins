@@ -115,7 +115,7 @@ pub fn composer_open(state: &State) -> bool {
     match state.phase {
         Phase::Ready => true,
         Phase::Idle | Phase::Failed(_) | Phase::Working(_) => !custom_setup_shown(state),
-        Phase::NeedAuth => false,
+        Phase::NeedAuth | Phase::NeedsInstall => false,
     }
 }
 
@@ -135,6 +135,11 @@ fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
         (false, ctx.format(key, &[("agent", &agent.name)]))
     } else if state.workspace.is_none() {
         (true, ctx.tr(ERROR_NO_WORKSPACE))
+    } else if state.phase == Phase::NeedsInstall {
+        (
+            true,
+            ctx.format(UI_PLACEHOLDER_INSTALL, &[("agent", &agent.name)]),
+        )
     } else if state.phase == Phase::NeedAuth {
         (true, ctx.tr(STATUS_AUTH))
     } else {

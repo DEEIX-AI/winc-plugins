@@ -15,6 +15,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
     let agent = agents::find(&state.agents, &state.provider);
     let status_note = match &state.phase {
         Phase::Idle => None,
+        Phase::NeedsInstall => Some(ctx.tr(STATUS_NOT_INSTALLED)),
         Phase::Failed(_) if state.workspace.is_none() => None,
         Phase::Failed(_) => Some(ctx.tr(STATUS_IDLE)),
         Phase::Working(_) => None,
@@ -24,6 +25,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
     };
     let status_tip = match &state.phase {
         Phase::Idle => ctx.tr(STATUS_IDLE),
+        Phase::NeedsInstall => ctx.tr(STATUS_NOT_INSTALLED),
         Phase::Failed(message) => message.clone(),
         Phase::Working(step) => step.clone(),
         Phase::NeedAuth => ctx.tr(STATUS_AUTH),
@@ -357,6 +359,40 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
                 edit["icon"] = json!("winc:configure");
                 children.push(edit);
             }
+        }
+        Phase::NeedsInstall => {
+            let needs_node = agent.readiness() == Some(Readiness::NeedsNode);
+            let is_npm = matches!(agent.source, agents::Source::Npm { .. });
+            let title = if needs_node {
+                ctx.format(UI_INSTALL_NEEDS_NODE, &[("agent", &agent.name)])
+            } else {
+                ctx.format(UI_NOT_INSTALLED, &[("agent", &agent.name)])
+            };
+            let note = if needs_node {
+                ctx.tr(REQUIRES_NODE)
+            } else if is_npm {
+                ctx.tr(UI_INSTALL_NPM_NOTE)
+            } else {
+                ctx.tr(UI_INSTALL_DOWNLOAD_NOTE)
+            };
+            let action = if needs_node {
+                ctx.tr(UI_INSTALL_RETRY)
+            } else if is_npm {
+                ctx.tr(UI_INSTALL)
+            } else {
+                ctx.tr(UI_DOWNLOAD_INSTALL)
+            };
+            children.push(json!({"type": "text", "text": title}));
+            children.push(muted(note));
+            children.push(json!({
+                "type": "box",
+                "direction": "row",
+                "gap": 8,
+                "children": [
+                    button("install".to_owned(), action, true),
+                    subtle_button("agentbtn".to_owned(), ctx.tr(UI_CHOOSE_OTHER)),
+                ],
+            }));
         }
         Phase::Working(step) => {
             children.push(muted(step.clone()));

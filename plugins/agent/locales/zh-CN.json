@@ -178,5 +178,16 @@
   "context.failed": "无法读取所选内容：{message}",
   "context.added": "所选内容已添加到智能体对话。",
   "ui.current": "当前",
-  "ui.needsNode": "需要 Node.js"
+  "ui.installed": "已安装",
+  "ui.needsNode": "需要 Node.js",
+  "ui.notInstalled": "尚未安装 {agent}",
+  "ui.installNeedsNode": "安装 {agent} 需要 Node.js",
+  "ui.installDownloadNote": "首次使用需下载并安装到本地缓存目录",
+  "ui.installNpmNote": "首次使用需通过 npm 安装到本地缓存目录",
+  "ui.downloadInstall": "下载并安装",
+  "ui.install": "安装",
+  "ui.installRetry": "重试安装",
+  "ui.chooseOther": "更换智能体",
+  "ui.placeholderInstall": "请先安装 {agent}",
+  "status.notInstalled": "未安装"
 }

@@ -108,7 +108,10 @@ impl Handler for Agent {
                         state.resume = None;
                         state.auto_resume = false;
                     }
-                    (moved, state.phase != Phase::Idle)
+                    (
+                        moved,
+                        !matches!(state.phase, Phase::Idle | Phase::NeedsInstall),
+                    )
                 };
                 if moved {
                     chats::close_others(&ctx);
@@ -367,7 +370,7 @@ impl Agent {
             "historyback" => run(ctx, history::back),
             "confirmyes" => run(ctx, confirm::accept),
             "confirmno" => run(ctx, confirm::dismiss),
-            "retry" => run(ctx, session::connect),
+            "retry" | "install" => run(ctx, session::install_and_connect),
             "cancel" => run(ctx, session::cancel_connect),
             "agentbtn" => run(ctx, session::toggle_picker),
             "history" => run(ctx, history::toggle),

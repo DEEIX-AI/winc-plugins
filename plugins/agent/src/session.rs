@@ -48,21 +48,33 @@ fn current(ctx: &Ctx, generation: u64) -> bool {
     ctx.lock().generation == generation
 }
 
-/// Starts the agent of the chosen provider and opens a session.
+/// Starts the agent of the chosen provider and opens a session, asking for confirmation first
+/// when the agent is not cached locally yet.
 pub fn connect(ctx: &Ctx) {
+    connect_with(ctx, false);
+}
+
+/// Downloads/installs the chosen agent if needed, persists it as the active provider, and starts
+/// a session.
+pub fn install_and_connect(ctx: &Ctx) {
+    connect_with(ctx, true);
+}
+
+fn connect_with(ctx: &Ctx, allow_install: bool) {
     let (generation, agent, settings, workspace) = {
         let mut state = ctx.lock();
-        if !matches!(state.phase, Phase::Idle | Phase::Failed(_)) {
+        let allowed = match state.phase {
+            Phase::Idle | Phase::Failed(_) => true,
+            Phase::NeedsInstall => allow_install,
+            _ => false,
+        };
+        if !allowed {
             return;
         }
         if state.provider == agents::CUSTOM && state.memory.custom_command.trim().is_empty() {
             drop(state);
             page::touch(ctx, &Dirty::ALL);
             return;
-        }
-        if state.memory.provider.is_none() {
-            let id = state.provider.clone();
-            state.memory.update(|memory| memory.provider = Some(id));
         }
         let waiting = state.end_turn(false);
         let lost = state
@@ -84,29 +96,47 @@ pub fn connect(ctx: &Ctx) {
             page::touch(ctx, &Dirty::ALL);
             return;
         }
+        let agent = agents::find(&state.agents, &state.provider);
+        if !allow_install && agents::needs_install(&agent, &workspace) {
+            state.phase = Phase::NeedsInstall;
+            drop(state);
+            answer_cancelled(waiting);
+            page::touch(ctx, &Dirty::ALL);
+            return;
+        }
         state.generation += 1;
-        let name = agents::find(&state.agents, &state.provider).name;
         state.phase = Phase::Working(match &workspace.host {
             Some(host) => ctx.format(STEP_REMOTE, &[("host", host)]),
-            None => ctx.format(STEP_STARTING, &[("agent", &name)]),
+            None => ctx.format(STEP_STARTING, &[("agent", &agent.name)]),
         });
         state.launch = None;
         state.auth.clear();
         state.choices.clear();
         state.commands.clear();
         answer_cancelled(waiting);
-        (
-            state.generation,
-            agents::find(&state.agents, &state.provider),
-            state.settings.clone(),
-            workspace,
-        )
+        (state.generation, agent, state.settings.clone(), workspace)
     };
     page::touch(ctx, &Dirty::ALL);
     let ctx = ctx.clone();
     thread::spawn(move || {
-        if let Err(message) = establish(&ctx, generation, &agent, &settings, &workspace) {
-            fail(&ctx, generation, message);
+        match establish(
+            &ctx,
+            generation,
+            &agent,
+            &settings,
+            &workspace,
+            allow_install,
+        ) {
+            Ok(()) | Err(agents::PrepareError::Cancelled) => {}
+            Err(agents::PrepareError::NeedsInstall) => {
+                let mut state = ctx.lock();
+                if state.generation == generation {
+                    state.phase = Phase::NeedsInstall;
+                    drop(state);
+                    page::touch(&ctx, &Dirty::ALL);
+                }
+            }
+            Err(agents::PrepareError::Failed(message)) => fail(&ctx, generation, message),
         }
     });
 }
@@ -145,11 +175,20 @@ fn establish(
     agent: &AgentInfo,
     settings: &crate::state::Settings,
     workspace: &Workspace,
-) -> Result<(), String> {
+    allow_install: bool,
+) -> Result<(), agents::PrepareError> {
     let report = |text: String| set_working(ctx, generation, text);
-    let launch = agents::prepare(ctx, agent, settings, &report)?;
-    if !current(ctx, generation) {
-        return Ok(());
+    let cancelled = || !current(ctx, generation);
+    let launch = agents::prepare(ctx, agent, settings, allow_install, &report, &cancelled)?;
+    {
+        let mut state = ctx.lock();
+        if state.generation != generation {
+            return Ok(());
+        }
+        if state.memory.provider.as_deref() != Some(state.provider.as_str()) {
+            let id = state.provider.clone();
+            state.memory.update(|memory| memory.provider = Some(id));
+        }
     }
     // An agent on an SSH host runs through a local `ssh` process that starts in the plugin folder.
     let (spawned, cwd) = match &workspace.host {
@@ -169,14 +208,14 @@ fn establish(
         move |conn: &Arc<Connection>, message| incoming(&ctx, generation, conn, message)
     };
     let conn = Connection::spawn(&spawned, &cwd, sink).map_err(|error| {
-        if error.kind() == ErrorKind::NotFound {
+        agents::PrepareError::Failed(if error.kind() == ErrorKind::NotFound {
             ctx.format(ERROR_NOT_FOUND, &[("program", &launch.program)])
         } else {
             ctx.format(
                 ERROR_SPAWN,
                 &[("program", &launch.program), ("error", &error.to_string())],
             )
-        }
+        })
     })?;
     {
         let mut state = ctx.lock();
@@ -206,10 +245,12 @@ fn establish(
                 },
             }),
         )
-        .map_err(|error| describe(ctx, &conn, &error))?;
+        .map_err(|error| agents::PrepareError::Failed(describe(ctx, &conn, &error)))?;
     if init["protocolVersion"].as_u64() != Some(1) {
         let version = init["protocolVersion"].to_string();
-        return Err(ctx.format(ERROR_PROTOCOL, &[("version", &version)]));
+        return Err(agents::PrepareError::Failed(
+            ctx.format(ERROR_PROTOCOL, &[("version", &version)]),
+        ));
     }
     {
         let mut state = ctx.lock();
@@ -228,7 +269,7 @@ fn establish(
                 .retain(|queued| !queued.text.is_empty() || !queued.context.is_empty());
         }
     }
-    open_session(ctx, generation, &conn)
+    open_session(ctx, generation, &conn).map_err(agents::PrepareError::Failed)
 }
 
 /// The message of a failed request. When the process has ended, the end of its error output
@@ -473,7 +514,8 @@ pub fn pick_agent(ctx: &Ctx, id: &str) {
     }
 }
 
-/// Switches to the agent `id`.
+/// Switches to the agent `id`. Remembered preference is updated once the agent actually connects
+/// (after any install confirmation), so browsing an uncached agent never overwrites the default.
 fn select_provider(ctx: &Ctx, id: &str) {
     if ctx.lock().provider == id {
         return;
@@ -482,9 +524,6 @@ fn select_provider(ctx: &Ctx, id: &str) {
     let mut state = ctx.lock();
     state.provider = id.to_owned();
     state.editing_custom = false;
-    state
-        .memory
-        .update(|memory| memory.provider = Some(id.to_owned()));
     let waiting = state.reset_chat();
     answer_cancelled(waiting);
 }
@@ -538,6 +577,15 @@ pub fn restart(ctx: &Ctx) {
 /// Gives up on the connection in progress.
 pub fn cancel_connect(ctx: &Ctx) {
     dispose(ctx);
+    {
+        let mut state = ctx.lock();
+        if let Some(workspace) = &state.workspace {
+            let agent = agents::find(&state.agents, &state.provider);
+            if agents::needs_install(&agent, workspace) {
+                state.phase = Phase::NeedsInstall;
+            }
+        }
+    }
     page::touch(ctx, &Dirty::ALL);
 }
 
@@ -980,7 +1028,7 @@ pub fn link_changed(ctx: &Ctx, host: &str, link: &str) {
             return;
         }
         state.link_lost = lost;
-        lost && state.phase != Phase::Idle
+        lost && !matches!(state.phase, Phase::Idle | Phase::NeedsInstall)
     };
     if running {
         dispose(ctx);

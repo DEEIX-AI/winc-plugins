@@ -339,8 +339,6 @@ fn open(ctx: &Ctx, provider: Option<&str>, entry: Option<HistoryEntry>) {
     }
     if let Some(id) = provider {
         id.clone_into(&mut state.provider);
-        let id = Some(id.to_owned());
-        state.memory.update(|memory| memory.provider = id);
     }
     state.resume = entry;
     let state = {

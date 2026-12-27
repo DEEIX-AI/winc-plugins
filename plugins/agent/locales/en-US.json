@@ -178,5 +178,16 @@
   "context.failed": "Couldn't read the selection: {message}",
   "context.added": "Added the selection to the Agent chat.",
   "ui.current": "Current",
-  "ui.needsNode": "Needs Node.js"
+  "ui.installed": "Installed",
+  "ui.needsNode": "Needs Node.js",
+  "ui.notInstalled": "{agent} is not installed",
+  "ui.installNeedsNode": "{agent} requires Node.js",
+  "ui.installDownloadNote": "Download and install locally before first use",
+  "ui.installNpmNote": "Install locally with npm before first use",
+  "ui.downloadInstall": "Download and install",
+  "ui.install": "Install",
+  "ui.installRetry": "Try installing",
+  "ui.chooseOther": "Choose another",
+  "ui.placeholderInstall": "Install {agent} first",
+  "status.notInstalled": "Not installed"
 }

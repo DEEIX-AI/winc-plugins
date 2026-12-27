@@ -4,9 +4,10 @@
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::thread;
 use std::time::Duration;
 
 use serde_json::Value;
@@ -15,7 +16,7 @@ use crate::acp::Launch;
 use crate::chats;
 use crate::page;
 use crate::remote;
-use crate::state::{Ctx, Dirty, Settings};
+use crate::state::{Ctx, Dirty, Settings, Workspace};
 use crate::store::{data_dir, icon_dir, temp_suffix};
 use crate::text::*;
 
@@ -296,28 +297,59 @@ pub fn find(agents: &[AgentInfo], id: &str) -> AgentInfo {
         })
 }
 
-/// Makes the launch description of `agent`, installing it first when it is a download or an
-/// npm package that is not there yet. `report` receives the step in progress.
+/// Why preparing an agent launch did not produce a command to start.
+pub enum PrepareError {
+    /// The agent is not cached locally yet and requires explicit user confirmation before downloading.
+    NeedsInstall,
+    /// The user cancelled while downloading or installing.
+    Cancelled,
+    /// Preparation failed with a user-facing message.
+    Failed(String),
+}
+
+/// Whether `agent` is not installed locally yet and should ask before downloading.
+pub fn needs_install(agent: &AgentInfo, workspace: &Workspace) -> bool {
+    workspace.host.is_none()
+        && matches!(
+            agent.readiness(),
+            Some(Readiness::Downloads | Readiness::NeedsNode)
+        )
+}
+
+/// Makes the launch description of `agent`, installing it first when `allow_install` is true and
+/// it is not cached yet. `report` receives the step in progress; `cancelled` stops in-flight
+/// downloads and cleans up partial files.
 pub fn prepare(
     ctx: &Ctx,
     agent: &AgentInfo,
     settings: &Settings,
+    allow_install: bool,
     report: &dyn Fn(String),
-) -> Result<Launch, String> {
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Launch, PrepareError> {
     let host = ctx
         .lock()
         .workspace
         .as_ref()
         .and_then(|workspace| workspace.host.clone());
     if let Some(host) = host {
-        return remote::prepare(ctx, &host, agent, settings, report);
+        return remote::prepare(ctx, &host, agent, settings, report).map_err(PrepareError::Failed);
     }
     let mut launch = if agent.id == CUSTOM {
-        custom(ctx)?
+        custom(ctx).map_err(PrepareError::Failed)?
     } else {
-        from_registry(ctx, &agent.id, &agent.name, report)?
+        from_registry(
+            ctx,
+            &agent.id,
+            &agent.name,
+            allow_install,
+            report,
+            cancelled,
+        )?
     };
-    launch.env.extend(key_env(ctx, agent.family, settings)?);
+    launch
+        .env
+        .extend(key_env(ctx, agent.family, settings).map_err(PrepareError::Failed)?);
     Ok(launch)
 }
 
@@ -406,17 +438,26 @@ fn from_registry(
     ctx: &Ctx,
     id: &str,
     name: &str,
+    allow_install: bool,
     report: &dyn Fn(String),
-) -> Result<Launch, String> {
-    let registry = registry(ctx, report)?;
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Launch, PrepareError> {
+    let registry = registry(ctx, report).map_err(PrepareError::Failed)?;
     let entry = registry["agents"]
         .as_array()
         .and_then(|agents| agents.iter().find(|agent| agent["id"] == id))
-        .ok_or_else(|| ctx.format(ERROR_NO_AGENT, &[("name", name)]))?;
+        .ok_or_else(|| PrepareError::Failed(ctx.format(ERROR_NO_AGENT, &[("name", name)])))?;
     let version = entry["version"].as_str().unwrap_or_default();
     let distribution = &entry["distribution"];
     if let Some(binary) = binary_for_system(&distribution["binary"]) {
-        return install(ctx, (id, version, name), binary, report);
+        return install(
+            ctx,
+            (id, version, name),
+            binary,
+            allow_install,
+            report,
+            cancelled,
+        );
     }
     if let Some(package) = distribution["npx"]["package"].as_str() {
         return install_npm(
@@ -424,10 +465,14 @@ fn from_registry(
             (id, version, name),
             &pinned(package, version),
             &distribution["npx"],
+            allow_install,
             report,
+            cancelled,
         );
     }
-    Err(ctx.format(ERROR_NO_DOWNLOAD, &[("name", name)]))
+    Err(PrepareError::Failed(
+        ctx.format(ERROR_NO_DOWNLOAD, &[("name", name)]),
+    ))
 }
 
 /// The package with its version. A package without a version gets the version of the agent.
@@ -507,6 +552,99 @@ fn spawn_failure(ctx: &Ctx, program: &str, error: &std::io::Error) -> String {
     }
 }
 
+#[cfg(unix)]
+fn kill_process_group(pid: u32) {
+    unsafe extern "C" {
+        fn killpg(pgrp: i32, sig: i32) -> i32;
+    }
+    if let Ok(pgrp) = i32::try_from(pid)
+        && pgrp > 0
+    {
+        unsafe {
+            killpg(pgrp, 9);
+        }
+    }
+}
+
+fn kill_child(child: &mut Child) {
+    #[cfg(unix)]
+    kill_process_group(child.id());
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+enum CancellableError {
+    Cancelled,
+    Io(std::io::Error),
+}
+
+/// Runs `command` while polling `cancelled`, killing the child process group immediately when
+/// cancelled so downloads and npm installs do not linger in the background.
+fn run_cancellable(
+    command: &mut Command,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<std::process::Output, CancellableError> {
+    if cancelled() {
+        return Err(CancellableError::Cancelled);
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn().map_err(CancellableError::Io)?;
+    let out_reader = child.stdout.take().map(|mut pipe| {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let err_reader = child.stderr.take().map(|mut pipe| {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if cancelled() => {
+                kill_child(&mut child);
+                if let Some(t) = out_reader {
+                    let _ = t.join();
+                }
+                if let Some(t) = err_reader {
+                    let _ = t.join();
+                }
+                return Err(CancellableError::Cancelled);
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
+            Err(error) => {
+                kill_child(&mut child);
+                return Err(CancellableError::Io(error));
+            }
+        }
+    };
+    let stdout = out_reader.and_then(|t| t.join().ok()).unwrap_or_default();
+    let stderr = err_reader.and_then(|t| t.join().ok()).unwrap_or_default();
+    Ok(std::process::Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 fn run_raw(command: &mut Command) -> std::io::Result<std::process::Output> {
     #[cfg(windows)]
     {
@@ -521,22 +659,48 @@ fn run(ctx: &Ctx, command: &mut Command) -> Result<std::process::Output, String>
     run_raw(command).map_err(|error| spawn_failure(ctx, &program, &error))
 }
 
+fn curl_command(url: &str, to: &Path, seconds: &str, limit: &str) -> Command {
+    let mut command = Command::new(command_name("curl"));
+    command
+        .args(["--fail", "--silent", "--show-error", "--location"])
+        .args(["--proto", "=https", "--proto-redir", "=https"])
+        .args(["--connect-timeout", "20", "--max-time", seconds])
+        .args(["--max-filesize", limit])
+        .arg("--output")
+        .arg(to)
+        .arg(url);
+    command
+}
+
 fn curl(ctx: &Ctx, url: &str, to: &Path, seconds: &str, limit: &str) -> Result<(), String> {
-    let output = run(
-        ctx,
-        Command::new(command_name("curl"))
-            .args(["--fail", "--silent", "--show-error", "--location"])
-            .args(["--proto", "=https", "--proto-redir", "=https"])
-            .args(["--connect-timeout", "20", "--max-time", seconds])
-            .args(["--max-filesize", limit])
-            .arg("--output")
-            .arg(to)
-            .arg(url),
-    )?;
+    let output = run(ctx, &mut curl_command(url, to, seconds, limit))?;
     if output.status.success() {
         Ok(())
     } else {
         Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+    }
+}
+
+fn curl_cancellable(
+    ctx: &Ctx,
+    url: &str,
+    to: &Path,
+    seconds: &str,
+    limit: &str,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<(), PrepareError> {
+    let mut command = curl_command(url, to, seconds, limit);
+    let program = command.get_program().to_string_lossy().into_owned();
+    let output = run_cancellable(&mut command, cancelled).map_err(|err| match err {
+        CancellableError::Cancelled => PrepareError::Cancelled,
+        CancellableError::Io(error) => PrepareError::Failed(spawn_failure(ctx, &program, &error)),
+    })?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(PrepareError::Failed(
+            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        ))
     }
 }
 
@@ -716,16 +880,22 @@ fn install(
     ctx: &Ctx,
     (id, version, name): (&str, &str, &str),
     binary: &Value,
+    allow_install: bool,
     report: &dyn Fn(String),
-) -> Result<Launch, String> {
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Launch, PrepareError> {
     let (Some(url), Some(cmd)) = (binary["archive"].as_str(), binary["cmd"].as_str()) else {
-        return Err(ctx.format(ERROR_NO_DOWNLOAD, &[("name", name)]));
+        return Err(PrepareError::Failed(
+            ctx.format(ERROR_NO_DOWNLOAD, &[("name", name)]),
+        ));
     };
     let Some(expected) = binary["sha256"]
         .as_str()
         .filter(|hash| hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()))
     else {
-        return Err(ctx.format(ERROR_NO_CHECKSUM, &[("name", name)]));
+        return Err(PrepareError::Failed(
+            ctx.format(ERROR_NO_CHECKSUM, &[("name", name)]),
+        ));
     };
     let agents = data_dir().join("agents");
     let label = folder_label(id, version);
@@ -742,7 +912,13 @@ fn install(
     if let Some(launch) = launch(&folder) {
         return Ok(launch);
     }
+    if !allow_install {
+        return Err(PrepareError::NeedsInstall);
+    }
     let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
+    if cancelled() {
+        return Err(PrepareError::Cancelled);
+    }
     if let Some(launch) = launch(&folder) {
         return Ok(launch);
     }
@@ -751,30 +927,59 @@ fn install(
     let partial = agents.join(format!("{label}.{tag}.partial"));
     let archive = agents.join(format!("{label}.{tag}.download"));
     let _ = fs::remove_dir_all(&partial);
-    let result = (|| {
-        fs::create_dir_all(&partial).map_err(|error| fail(error.to_string()))?;
+    let result: Result<Launch, PrepareError> = (|| {
+        fs::create_dir_all(&partial)
+            .map_err(|error| PrepareError::Failed(fail(error.to_string())))?;
         report(ctx.format(STEP_DOWNLOAD, &[("name", name)]));
-        curl(ctx, url, &archive, DOWNLOAD_SECONDS, "2000000000").map_err(fail)?;
+        curl_cancellable(
+            ctx,
+            url,
+            &archive,
+            DOWNLOAD_SECONDS,
+            "2000000000",
+            cancelled,
+        )
+        .map_err(|err| match err {
+            PrepareError::Failed(error) => PrepareError::Failed(fail(error)),
+            other => other,
+        })?;
+        if cancelled() {
+            return Err(PrepareError::Cancelled);
+        }
         report(ctx.format(STEP_VERIFY, &[("name", name)]));
-        if sha256(ctx, &archive)? != expected.to_ascii_lowercase() {
-            return Err(ctx.format(ERROR_CHECKSUM, &[("name", name)]));
+        if sha256(ctx, &archive).map_err(PrepareError::Failed)? != expected.to_ascii_lowercase() {
+            return Err(PrepareError::Failed(
+                ctx.format(ERROR_CHECKSUM, &[("name", name)]),
+            ));
         }
         report(ctx.format(STEP_UNPACK, &[("name", name)]));
-        unpack(ctx, &archive, url, &partial, cmd)
-            .map_err(|error| ctx.format(ERROR_UNPACK, &[("name", name), ("error", &error)]))?;
+        unpack(ctx, &archive, url, &partial, cmd).map_err(|error| {
+            PrepareError::Failed(ctx.format(ERROR_UNPACK, &[("name", name), ("error", &error)]))
+        })?;
         make_executable(&partial.join(cmd.trim_start_matches("./")));
         if fs::rename(&partial, &folder).is_err() {
             if let Some(existing) = launch(&folder) {
                 return Ok(existing);
             }
             let _ = fs::remove_dir_all(&folder);
-            fs::rename(&partial, &folder).map_err(|error| fail(error.to_string()))?;
+            fs::rename(&partial, &folder)
+                .map_err(|error| PrepareError::Failed(fail(error.to_string())))?;
         }
-        launch(&folder).ok_or_else(|| ctx.format(ERROR_NO_BIN, &[("name", name)]))
+        launch(&folder)
+            .ok_or_else(|| PrepareError::Failed(ctx.format(ERROR_NO_BIN, &[("name", name)])))
     })();
     let _ = fs::remove_file(&archive);
     let _ = fs::remove_dir_all(&partial);
-    settle(ctx, &agents, (id, &label), result, launch)
+    match result {
+        Err(PrepareError::Cancelled) => Err(PrepareError::Cancelled),
+        Err(PrepareError::NeedsInstall) => Err(PrepareError::NeedsInstall),
+        Ok(done) => {
+            settle(ctx, &agents, (id, &label), Ok(done), launch).map_err(PrepareError::Failed)
+        }
+        Err(PrepareError::Failed(error)) => {
+            settle(ctx, &agents, (id, &label), Err(error), launch).map_err(PrepareError::Failed)
+        }
+    }
 }
 
 /// The package name without its version, such as `@scope/name` for `@scope/name@1.2.3`.
@@ -835,8 +1040,10 @@ fn install_npm(
     (id, version, name): (&str, &str, &str),
     spec: &str,
     entry: &Value,
+    allow_install: bool,
     report: &dyn Fn(String),
-) -> Result<Launch, String> {
+    cancelled: &dyn Fn() -> bool,
+) -> Result<Launch, PrepareError> {
     let package = package_name(spec);
     let agents = data_dir().join("agents");
     let label = folder_label(id, version);
@@ -852,50 +1059,71 @@ fn install_npm(
     if let Some(launch) = launch(&folder) {
         return Ok(launch);
     }
+    if !allow_install {
+        return Err(PrepareError::NeedsInstall);
+    }
     let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
+    if cancelled() {
+        return Err(PrepareError::Cancelled);
+    }
     if let Some(launch) = launch(&folder) {
         return Ok(launch);
     }
     let fail = |error: String| ctx.format(ERROR_DOWNLOAD, &[("name", name), ("error", &error)]);
     let partial = agents.join(format!("{label}.{}.partial", temp_suffix()));
     let _ = fs::remove_dir_all(&partial);
-    let result = (|| {
-        fs::create_dir_all(&partial).map_err(|error| fail(error.to_string()))?;
+    let result: Result<Launch, PrepareError> = (|| {
+        fs::create_dir_all(&partial)
+            .map_err(|error| PrepareError::Failed(fail(error.to_string())))?;
         report(ctx.format(STEP_NPM, &[("name", name)]));
-        let output = run_raw(
-            Command::new(command_file("npm"))
-                .args(["install", "--prefix"])
-                .arg(&partial)
-                .args(["--no-audit", "--no-fund", "--no-save"])
-                .arg(spec),
-        )
-        .map_err(|error| {
-            if error.kind() == ErrorKind::NotFound {
-                ctx.tr(ERROR_NO_NPM)
-            } else {
-                ctx.format(
-                    ERROR_SPAWN,
-                    &[("program", "npm"), ("error", &error.to_string())],
-                )
+        let mut command = Command::new(command_file("npm"));
+        command
+            .args(["install", "--prefix"])
+            .arg(&partial)
+            .args(["--no-audit", "--no-fund", "--no-save"])
+            .arg(spec);
+        let output = run_cancellable(&mut command, cancelled).map_err(|err| match err {
+            CancellableError::Cancelled => PrepareError::Cancelled,
+            CancellableError::Io(error) => {
+                PrepareError::Failed(if error.kind() == ErrorKind::NotFound {
+                    ctx.tr(ERROR_NO_NPM)
+                } else {
+                    ctx.format(
+                        ERROR_SPAWN,
+                        &[("program", "npm"), ("error", &error.to_string())],
+                    )
+                })
             }
         })?;
         if !output.status.success() {
             let errors = String::from_utf8_lossy(&output.stderr);
-            return Err(fail(tail(&errors, 600).trim().to_owned()));
+            return Err(PrepareError::Failed(fail(
+                tail(&errors, 600).trim().to_owned(),
+            )));
         }
-        let no_bin = || ctx.format(ERROR_NO_BIN, &[("name", name)]);
+        let no_bin = || PrepareError::Failed(ctx.format(ERROR_NO_BIN, &[("name", name)]));
         launch(&partial).ok_or_else(no_bin)?;
         if fs::rename(&partial, &folder).is_err() {
             if let Some(existing) = launch(&folder) {
                 return Ok(existing);
             }
             let _ = fs::remove_dir_all(&folder);
-            fs::rename(&partial, &folder).map_err(|error| fail(error.to_string()))?;
+            fs::rename(&partial, &folder)
+                .map_err(|error| PrepareError::Failed(fail(error.to_string())))?;
         }
         launch(&folder).ok_or_else(no_bin)
     })();
     let _ = fs::remove_dir_all(&partial);
-    settle(ctx, &agents, (id, &label), result, launch)
+    match result {
+        Err(PrepareError::Cancelled) => Err(PrepareError::Cancelled),
+        Err(PrepareError::NeedsInstall) => Err(PrepareError::NeedsInstall),
+        Ok(done) => {
+            settle(ctx, &agents, (id, &label), Ok(done), launch).map_err(PrepareError::Failed)
+        }
+        Err(PrepareError::Failed(error)) => {
+            settle(ctx, &agents, (id, &label), Err(error), launch).map_err(PrepareError::Failed)
+        }
+    }
 }
 
 fn unpack(ctx: &Ctx, archive: &Path, url: &str, into: &Path, cmd: &str) -> Result<(), String> {
@@ -991,4 +1219,48 @@ pub fn command_line(launch: &Launch, extra: &[String]) -> String {
         .map(|word| quote(word))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn needs_install_asks_only_for_uncached_local_agents() {
+        let local = Workspace::local("/tmp/project");
+        let remote = Workspace {
+            path: "/tmp/project".to_owned(),
+            host: Some("devbox".to_owned()),
+        };
+        let uncached = AgentInfo {
+            id: "demo-agent".to_owned(),
+            name: "Demo".to_owned(),
+            icon: FALLBACK_ICON.to_owned(),
+            family: None,
+            source: Source::Download {
+                folder: "nonexistent-demo-agent-0.0.0".to_owned(),
+                cmd: "./demo".to_owned(),
+            },
+        };
+        assert!(needs_install(&uncached, &local));
+        assert!(!needs_install(&uncached, &remote));
+
+        let custom = AgentInfo {
+            id: CUSTOM.to_owned(),
+            name: "Custom".to_owned(),
+            icon: FALLBACK_ICON.to_owned(),
+            family: None,
+            source: Source::Unknown,
+        };
+        assert!(!needs_install(&custom, &local));
+    }
+
+    #[test]
+    fn run_cancellable_stops_before_spawning_when_already_cancelled() {
+        let mut cmd = Command::new("nonexistent-command-should-not-spawn");
+        assert!(matches!(
+            run_cancellable(&mut cmd, &|| true),
+            Err(CancellableError::Cancelled)
+        ));
+    }
 }
