@@ -37,6 +37,7 @@ fn nonce() -> u64 {
 fn create_dir() -> std::io::Result<MarkerDir> {
     let base = std::env::temp_dir();
     let pid = std::process::id();
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = DirBuilder::new();
     #[cfg(unix)]
     {

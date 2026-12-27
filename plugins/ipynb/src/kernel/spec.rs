@@ -491,11 +491,10 @@ pub fn list_for(notebook_dir: Option<&Path>) -> BTreeMap<String, Info> {
         .collect()
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn venv_symlink_stays_distinct_from_base_python() {
         let root = std::env::temp_dir().join(format!(

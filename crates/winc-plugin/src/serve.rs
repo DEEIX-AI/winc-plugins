@@ -193,8 +193,32 @@ mod tests {
     use super::*;
     use crate::wire;
     use serde_json::json;
-    use std::io::Write;
+    use std::io::{Read, Write};
     use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    struct ChannelReader {
+        rx: Receiver<Vec<u8>>,
+        buf: Vec<u8>,
+        pos: usize,
+    }
+
+    impl Read for ChannelReader {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            while self.pos >= self.buf.len() {
+                match self.rx.recv() {
+                    Ok(chunk) => {
+                        self.buf = chunk;
+                        self.pos = 0;
+                    }
+                    Err(_) => return Ok(0),
+                }
+            }
+            let n = (self.buf.len() - self.pos).min(out.len());
+            out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+            self.pos += n;
+            Ok(n)
+        }
+    }
 
     #[derive(Clone, Default)]
     struct Sink(Arc<Mutex<Vec<u8>>>);
@@ -210,6 +234,7 @@ mod tests {
 
     struct TestHandler {
         closed: Arc<AtomicBool>,
+        done: Sender<()>,
     }
 
     impl Handler for TestHandler {
@@ -229,6 +254,10 @@ mod tests {
                     call.then_notify("after/panic", json!({}));
                     panic!("boom");
                 }
+                "sync" => {
+                    let _ = self.done.send(());
+                    Ok(json!({}))
+                }
                 _ => Err(Fault::Method.into()),
             }
         }
@@ -242,23 +271,42 @@ mod tests {
     fn does_not_send_after_notifications_on_error_or_panic() {
         let sink = Sink::default();
         let closed = Arc::new(AtomicBool::new(false));
-        let mut input = Vec::new();
+        let (in_tx, in_rx) = channel();
+        let (done_tx, done_rx) = channel();
+        let send_msg = |tx: &Sender<Vec<u8>>, msg: Value| {
+            let mut frame = Vec::new();
+            wire::write(&mut frame, &msg).unwrap();
+            tx.send(frame).unwrap();
+        };
         for msg in [
             json!({"jsonrpc":"2.0","id":1,"method":"ok","params":{}}),
             json!({"jsonrpc":"2.0","id":2,"method":"err","params":{}}),
             json!({"jsonrpc":"2.0","id":3,"method":"panic","params":{}}),
-            json!({"jsonrpc":"2.0","method":"winc/exit"}),
+            json!({"jsonrpc":"2.0","id":4,"method":"sync","params":{}}),
         ] {
-            wire::write(&mut input, &msg).unwrap();
+            send_msg(&in_tx, msg);
         }
+        // Wait for all prior main-lane requests (and their `after` notifications) to finish before
+        // sending `winc/exit`, so exit never races ahead and closes the host early.
+        let stopper = thread::spawn(move || {
+            let _ = done_rx.recv();
+            send_msg(&in_tx, json!({"jsonrpc":"2.0","method":"winc/exit"}));
+            drop(in_tx);
+        });
         let host = Host::new(sink.clone(), Messages::new(&[("en-US", "{}")], |_| "x"));
         serve_on(
             host,
-            io::Cursor::new(input),
+            io::BufReader::new(ChannelReader {
+                rx: in_rx,
+                buf: Vec::new(),
+                pos: 0,
+            }),
             TestHandler {
                 closed: closed.clone(),
+                done: done_tx,
             },
         );
+        stopper.join().unwrap();
         assert!(closed.load(Relaxed));
         let bytes = sink.0.lock().unwrap().clone();
         let mut cursor = io::Cursor::new(bytes);
