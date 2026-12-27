@@ -23,7 +23,39 @@
       "linux": "${plugin:dir}/.winc-bin/winc-pull-requests",
       "windows": "${plugin:dir}/.winc-bin/winc-pull-requests.exe"
     },
-    "platforms": ["macos", "linux", "windows"]
+    "platforms": ["macos", "linux", "windows"],
+    "binaries": {
+      "macos-arm64": {
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/pull-requests-macos-arm64.zip",
+        "sha256": "8fde14f899682a3b2481c3cda921990566958802e8efca7628bacb9f834d5e66",
+        "size": 692528
+      },
+      "macos-x64": {
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/pull-requests-macos-x64.zip",
+        "sha256": "1ba5e2f6e016413b55c99413828d3a4b80220f847d24384961447d80a1c5e9e2",
+        "size": 753511
+      },
+      "linux-arm64": {
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/pull-requests-linux-arm64.zip",
+        "sha256": "b5481f8388e47ac1d8c2bd16a48e5f5a39b62f49de55cc31a582c1b2e0514edb",
+        "size": 710531
+      },
+      "linux-x64": {
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/pull-requests-linux-x64.zip",
+        "sha256": "ab56f26f468d48dc610097b2bfb7c495c9d79e9dfe96bf8e21ee5489950ff446",
+        "size": 772726
+      },
+      "windows-arm64": {
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/pull-requests-windows-arm64.zip",
+        "sha256": "921a03a8930fd51f81565a134f8358042bb212df75ad6520b8d8eb25dff924a8",
+        "size": 800117
+      },
+      "windows-x64": {
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/pull-requests-windows-x64.zip",
+        "sha256": "7359a6d9a9c945f77eda054994d631a8c8ffc9e305048a399d89fa29c726adf5",
+        "size": 862449
+      }
+    }
   },
   "contributes": {
     "pages": [
