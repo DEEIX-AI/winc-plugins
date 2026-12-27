@@ -76,7 +76,9 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
             !history_on,
         ),
     ];
-    let working = matches!(state.phase, Phase::Working(_)) || (ready && state.working());
+    let working = matches!(state.phase, Phase::Working(_))
+        || (ready && state.working())
+        || (state.history_open && state.history_loading);
     let mut rows = vec![json!({"type": "box", "direction": "row", "gap": 4, "children": children})];
     if titles.len() > 1 {
         let empty = vec![json!({"type": "box", "gap": 0, "children": []}); titles.len()];

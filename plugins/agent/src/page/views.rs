@@ -70,16 +70,27 @@ fn entry_node(ctx: &Ctx, state: &State, at: usize) -> Value {
 
 fn history_node(ctx: &Ctx, state: &State) -> Value {
     let mut children = Vec::new();
+    let mut centered = false;
     if let Some(entry) = state.history_detail.and_then(|at| state.history.get(at)) {
         let mut back = subtle_button("historyback".to_owned(), ctx.tr(UI_BACK_TO_HISTORY));
         back["icon"] = json!(BACK_ICON);
         children.push(json!({"type": "box", "direction": "row", "children": [back]}));
         children.push(tone("warning", ctx.tr(NOTICE_NO_RESUME)));
         children.push(bold(entry_title(ctx, &entry.title)));
-    } else if state.history_loading {
-        children.push(inset(ROW_PAD, muted(ctx.tr(UI_LOADING))));
-    } else if state.history.is_empty() {
-        children.push(inset(ROW_PAD, muted(ctx.tr(UI_NO_HISTORY))));
+    } else if state.history_loading || state.history.is_empty() {
+        centered = true;
+        let agent = agents::find(&state.agents, &state.provider);
+        let label = if state.history_loading {
+            UI_LOADING
+        } else {
+            UI_NO_HISTORY
+        };
+        children.push(json!({
+            "type": "box",
+            "gap": 12,
+            "align": "center",
+            "children": [icons::background(&agent), muted(ctx.tr(label))],
+        }));
     } else {
         let now = history::now();
         let offset = history::local_offset();
@@ -103,7 +114,12 @@ fn history_node(ctx: &Ctx, state: &State) -> Value {
             children.extend(members.into_iter().map(|at| entry_node(ctx, state, at)));
         }
     }
-    json!({"type": "box", "id": HISTORY, "grow": true, "gap": 2, "children": children})
+    let mut node =
+        json!({"type": "box", "id": HISTORY, "grow": true, "gap": 2, "children": children});
+    if centered {
+        node["align"] = json!("center");
+    }
+    node
 }
 
 /// What an entry of the picker shows.
