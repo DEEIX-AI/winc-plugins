@@ -36,6 +36,9 @@ const MAX_DIFF: usize = 1_000_000;
 const MAX_NAME: usize = 200;
 /// Pages kept to go back to.
 const MAX_TRAIL: usize = 20;
+/// Cached list views and detail pages kept in memory for instant switching.
+const MAX_LIST_CACHE: usize = 24;
+const MAX_DETAIL_CACHE: usize = 16;
 /// Labels shown of an entry in the list.
 const MAX_LABELS: usize = 5;
 /// The error code for a request that needs a recent action of the user.
@@ -255,17 +258,6 @@ enum Shown {
 }
 
 impl Shown {
-    /// Exchanges the unsent texts of the comment field and of the field for a line or a reply.
-    fn swap(&mut self, [comment, draft]: &mut [String; 2]) {
-        match self {
-            Self::Pull(open) => {
-                std::mem::swap(&mut open.comment, comment);
-                std::mem::swap(&mut open.draft, draft);
-            }
-            Self::Issue(topic) => std::mem::swap(&mut topic.comment, comment),
-        }
-    }
-
     fn summary(&self) -> &Summary {
         match self {
             Self::Pull(open) => &open.pull.summary,
@@ -292,16 +284,20 @@ struct View {
     issues: bool,
     /// The index of the shown filter.
     filter: usize,
+    /// Last selected filter for pull requests (0) and issues (1).
+    filters_by_kind: [usize; 2],
     list: List,
+    /// Cached list results keyed by `(repo, issues, filter, query)` for 0ms tab/filter switching.
+    list_cache: HashMap<(usize, bool, usize, String), List>,
     /// The pull request or the issue on the page. At most one of them is there.
     open: Option<Open>,
     topic: Option<Topic>,
+    /// Cached detail pages keyed by `(repo, is_pull, number)` for instant re-entry.
+    detail_cache: HashMap<(usize, bool, u64), Shown>,
     /// The pages that led to this one through references.
     trail: Vec<Shown>,
     /// The viewed marks of merge requests, which GitLab does not store.
     viewed: HashSet<(u64, String)>,
-    /// The unsent texts of the pages that were left, by repository, kind and number.
-    kept: HashMap<(usize, bool, u64), [String; 2]>,
     /// Counts the texts that were sent from the comment field and from the field for a line or a
     /// reply. A field is empty under a new number.
     sent: [u64; 2],
@@ -494,12 +490,14 @@ impl View {
             query: String::new(),
             issues: false,
             filter: 0,
+            filters_by_kind: [0; 2],
             list: List::default(),
+            list_cache: HashMap::new(),
             open: None,
             topic: None,
+            detail_cache: HashMap::new(),
             trail: Vec::new(),
             viewed: HashSet::new(),
-            kept: HashMap::new(),
             sent: [0; 2],
             waited: false,
             waits: false,
@@ -593,14 +591,41 @@ impl View {
         *field = value.to_owned();
     }
 
-    /// Reads the list of the selected repository.
+    /// Reads the list of the selected repository, using cache when available.
     fn connect(&mut self) -> Result<(), String> {
         self.client = None;
-        self.list = List::default();
         let Some(repo) = self.repos.get(self.repo) else {
+            self.list = List::default();
             return Ok(());
         };
         self.client = Some(Client::new(&self.link.host, repo.clone())?);
+        self.show_list()
+    }
+
+    fn list_key(&self) -> (usize, bool, usize, String) {
+        (
+            self.repo,
+            self.issues,
+            self.filter,
+            self.search.trim().to_owned(),
+        )
+    }
+
+    /// Clears cached lists for the current repository after a mutation.
+    fn invalidate_lists(&mut self) {
+        let repo = self.repo;
+        self.list_cache.retain(|(r, ..), _| *r != repo);
+        self.list = List::default();
+    }
+
+    /// Displays the current list view from cache if present, otherwise fetches it.
+    fn show_list(&mut self) -> Result<(), String> {
+        let key = self.list_key();
+        if let Some(cached) = self.list_cache.get(&key) {
+            self.query = key.3;
+            self.list = cached.clone();
+            return Ok(());
+        }
         self.busy();
         self.load(None)
     }
@@ -623,6 +648,11 @@ impl View {
             entries.append(&mut found.entries);
             found.entries = entries;
         }
+        if self.list_cache.len() >= MAX_LIST_CACHE {
+            self.list_cache.clear();
+        }
+        let key = (self.repo, self.issues, self.filter, self.query.clone());
+        self.list_cache.insert(key, found.clone());
         self.list = found;
         Ok(())
     }
@@ -683,28 +713,47 @@ impl View {
     /// Takes what the page shows in place of the list.
     fn leave(&mut self) -> Option<Shown> {
         let pull = self.open.take().map(|open| Shown::Pull(Box::new(open)));
-        let mut shown = pull.or_else(|| Some(Shown::Issue(Box::new(self.topic.take()?))))?;
-        let mut texts = Default::default();
-        shown.swap(&mut texts);
-        self.kept.insert(self.place(&shown), texts);
-        Some(shown)
+        pull.or_else(|| Some(Shown::Issue(Box::new(self.topic.take()?))))
     }
 
-    /// Where the texts of `shown` are kept.
+    /// Stores `shown` in the detail cache for instant re-entry.
+    fn cache_detail(&mut self, shown: Shown) {
+        if self.detail_cache.len() >= MAX_DETAIL_CACHE {
+            self.detail_cache.clear();
+        }
+        self.detail_cache.insert(self.place(&shown), shown);
+    }
+
+    /// Pops a cached detail matching `goal`, if any.
+    fn take_cached_detail(&mut self, goal: Goal) -> Option<Shown> {
+        match goal {
+            Goal::Merge(number) => self.detail_cache.remove(&(self.repo, true, number)),
+            Goal::Issue(number) => self
+                .detail_cache
+                .remove(&(self.repo, false, number))
+                .or_else(|| {
+                    matches!(self.client, Some(Client::GitHub(_)))
+                        .then(|| self.detail_cache.remove(&(self.repo, true, number)))
+                        .flatten()
+                }),
+        }
+    }
+
+    /// Cache key for `shown`: repository index, whether it is a pull request, and number.
     fn place(&self, shown: &Shown) -> (usize, bool, u64) {
         let pull = matches!(shown, Shown::Pull(_));
         (self.repo, pull, shown.summary().number)
     }
 
     /// Shows `shown` in place of what the page has.
-    fn enter(&mut self, mut shown: Shown) {
+    fn enter(&mut self, shown: Shown) {
         let s = shown.summary();
         let title = format!("{} {}", s.name(), clip(&s.title, MAX_NAME));
         self.link.send("winc/setTitle", json!({"title":title}));
-        self.leave();
+        if let Some(prev) = self.leave() {
+            self.cache_detail(prev);
+        }
         self.path = None;
-        let place = self.place(&shown);
-        shown.swap(&mut self.kept.remove(&place).unwrap_or_default());
         match shown {
             Shown::Pull(open) => self.open = Some(*open),
             Shown::Issue(topic) => self.topic = Some(*topic),
@@ -735,13 +784,19 @@ impl View {
         Ok(())
     }
 
-    /// Shows the page of `goal`, from which the user can go back to this one.
+    /// Shows the page of `goal` from cache when available, otherwise fetches it.
     fn follow(&mut self, goal: Goal) -> Result<(), String> {
-        self.busy();
-        let found = self.find(goal)?;
+        let found = match self.take_cached_detail(goal) {
+            Some(cached) => cached,
+            None => {
+                self.busy();
+                self.find(goal)?
+            }
+        };
         if let Some(last) = self.leave() {
             if self.trail.len() == MAX_TRAIL {
-                self.trail.remove(0);
+                let dropped = self.trail.remove(0);
+                self.cache_detail(dropped);
             }
             self.trail.push(last);
         }
@@ -835,30 +890,24 @@ impl View {
                         goal => goal,
                     })?;
                     self.search.clear();
-                    self.list = List::default();
                     return Ok(());
                 }
-                self.list = List::default();
-                self.busy();
-                self.load(None)
+                self.show_list()
             }
             ("winc/change", "kind") => {
                 self.issues = p["value"] == 1;
-                self.filter = 0;
-                self.list = List::default();
-                self.busy();
-                self.load(None)
+                self.filter =
+                    self.filters_by_kind[usize::from(self.issues)].min(self.filters().len() - 1);
+                self.show_list()
             }
             ("winc/change", "filter") => {
                 let filter = p["value"].as_u64().unwrap_or_default() as usize;
                 self.filter = filter.min(self.filters().len() - 1);
-                self.list = List::default();
-                self.busy();
-                self.load(None)
+                self.filters_by_kind[usize::from(self.issues)] = self.filter;
+                self.show_list()
             }
             ("winc/change", "repo") => {
                 self.repo = p["value"].as_u64().unwrap_or_default() as usize;
-                self.busy();
                 self.connect()
             }
             ("winc/click", "refresh") => {
@@ -871,20 +920,31 @@ impl View {
                 self.load(next.as_deref())
             }
             ("winc/click", "back") => {
-                let left = self.leave();
-                let first = self.trail.drain(..).next().or(left);
+                let mut first_number = None;
+                let drained = std::mem::take(&mut self.trail);
+                for shown in drained {
+                    first_number.get_or_insert(shown.summary().number);
+                    self.cache_detail(shown);
+                }
+                if let Some(left) = self.leave() {
+                    first_number.get_or_insert(left.summary().number);
+                    self.cache_detail(left);
+                }
                 self.link.send(
                     "winc/setTitle",
                     json!({"title":self.link.host.tr("page.review")}),
                 );
                 if self.list.entries.is_empty() {
-                    self.busy();
-                    self.load(None)?;
+                    self.show_list()?;
                 }
-                let number = first.map(|shown| shown.summary().number);
-                if self.list.entries.iter().any(|s| Some(s.number) == number) {
+                if self
+                    .list
+                    .entries
+                    .iter()
+                    .any(|s| Some(s.number) == first_number)
+                {
                     self.show();
-                    let id = format!("n{}", number.unwrap_or_default());
+                    let id = format!("n{}", first_number.unwrap_or_default());
                     self.link.go("winc/reveal", &id);
                 }
                 Ok(())
@@ -954,7 +1014,7 @@ impl View {
         let done = match action {
             Some(action) => {
                 client.act_on_issue(number, &action)?;
-                self.list = List::default();
+                self.invalidate_lists();
                 match action {
                     Action::Reopen => "done.reopen",
                     _ => "done.issue",
@@ -1077,7 +1137,7 @@ impl View {
         };
         client.act(&open.pull, &action)?;
         if !matches!(action, Action::Resolve { .. }) {
-            self.list = List::default();
+            self.invalidate_lists();
         }
         let done = match action {
             Action::Merge { later: false, .. } => "done.merge",
@@ -1139,7 +1199,7 @@ impl View {
         open.file = following;
         self.show();
         let shown = following.unwrap_or(i);
-        self.link.go("winc/reveal", &format!("v{shown}"));
+        self.link.go("winc/reveal", &format!("f{shown}"));
         self.mark(i, true)
     }
 
@@ -1160,7 +1220,7 @@ impl View {
         open.comment.clear();
         self.sent[0] += 1;
         if verdict.is_some() {
-            self.list = List::default();
+            self.invalidate_lists();
         }
         let key = match verdict {
             Some(Verdict::Approved) => "done.approved",
@@ -1266,18 +1326,20 @@ impl View {
             })
     }
 
-    /// Shows the page: a fixed minimalist header above a full-height scrollable canvas.
+    /// Shows the page: a single minimalist top bar above a full-height scrollable canvas.
     fn show(&mut self) {
+        let divider = if self.waits {
+            json!({"type":"progress","value":null})
+        } else {
+            json!({"type":"separator"})
+        };
         let head = match (&self.open, &self.topic) {
-            (Some(open), _) => vec![
-                self.bar(&open.pull.url, &open.pull.summary.name()),
-                json!({"type":"separator"}),
-            ],
+            (Some(open), _) => vec![self.bar(&open.pull.url, &open.pull.summary.name()), divider],
             (_, Some(topic)) => vec![
                 self.bar(&topic.issue.url, &topic.issue.summary.name()),
-                json!({"type":"separator"}),
+                divider,
             ],
-            _ => self.head(),
+            _ => self.head(divider),
         };
         let (id, gap, nodes) = self.main();
         self.link.render(vec![
@@ -1303,17 +1365,11 @@ impl View {
         }
     }
 
-    /// Quiet inline status text (loading, success, or error), if any.
+    /// Quiet inline result note (success or error only; loading uses the 2px top progress bar).
     fn status_note(&self) -> Option<Value> {
-        let host = &self.link.host;
-        let colored =
-            |text: &str, color: &str| json!({"type":"text","spans":[{"text":text,"fg":color}]});
-        match &self.note {
-            _ if self.waits => Some(muted(host.tr("busy"))),
-            Some((text, true)) => Some(colored(text, "ansi:red")),
-            Some((text, false)) => Some(colored(text, "ansi:green")),
-            None => None,
-        }
+        let (text, error) = self.note.as_ref()?;
+        let color = if *error { "ansi:red" } else { "ansi:green" };
+        Some(json!({"type":"text","spans":[{"text":text,"fg":color}]}))
     }
 
     /// Comment composer placed naturally at the end of a discussion stream.
@@ -1372,7 +1428,15 @@ impl View {
         button
     }
 
-    fn head(&self) -> Vec<Value> {
+    fn refresh_button(&self) -> Value {
+        let mut button = self.small("refresh", "winc:refresh");
+        if self.waits {
+            button["disabled"] = true.into();
+        }
+        button
+    }
+
+    fn head(&self, divider: Value) -> Vec<Value> {
         let host = &self.link.host;
         if self.repos.is_empty() {
             return vec![
@@ -1393,6 +1457,24 @@ impl View {
             "options": [host.tr("kind.pulls"), host.tr("kind.issues")],
             "value": usize::from(self.issues),
         });
+        let filters: Vec<&str> = (self.filters().iter())
+            .map(|filter| match filter {
+                Filter::Open => host.tr("filter.open"),
+                Filter::Review => host.tr("filter.review"),
+                Filter::Assigned => host.tr("filter.assigned"),
+                Filter::Mine => host.tr("filter.mine"),
+                Filter::Merged => host.tr("filter.merged"),
+                Filter::Closed => host.tr("filter.closed"),
+            })
+            .collect();
+        let filter = json!({
+            "type": "select",
+            "id": "filter",
+            "kind": "dropdown",
+            "compact": true,
+            "options": filters,
+            "value": self.filter,
+        });
         let search = json!({
             "type": "input",
             "id": "search",
@@ -1400,7 +1482,7 @@ impl View {
             "placeholder": host.tr("search"),
             "tooltip": host.tr("search.tip"),
         });
-        let mut nav = vec![kind, json!({"type":"box"}), search];
+        let mut nav = vec![kind, filter, json!({"type":"box"}), search];
         if self.repos.len() > 1 {
             let names: Vec<&str> = self.repos.iter().map(|r| r.path.as_str()).collect();
             nav.push(json!({
@@ -1417,37 +1499,13 @@ impl View {
         if self.issues && self.client.is_some() {
             nav.push(self.small("new", "winc:add"));
         }
-        nav.push(self.small("refresh", "winc:refresh"));
+        nav.push(self.refresh_button());
         nav.extend(self.web());
-
-        let filters: Vec<&str> = (self.filters().iter())
-            .map(|filter| match filter {
-                Filter::Open => host.tr("filter.open"),
-                Filter::Review => host.tr("filter.review"),
-                Filter::Assigned => host.tr("filter.assigned"),
-                Filter::Mine => host.tr("filter.mine"),
-                Filter::Merged => host.tr("filter.merged"),
-                Filter::Closed => host.tr("filter.closed"),
-            })
-            .collect();
-        let filter = json!({
-            "type": "select",
-            "id": "filter",
-            "kind": "buttons",
-            "options": filters,
-            "value": self.filter,
-        });
-        let mut sub = vec![filter];
+        let mut nodes = vec![row(nav), divider];
         if let Some(note) = self.status_note().filter(|_| !self.list.entries.is_empty()) {
-            sub.push(json!({"type":"box"}));
-            sub.push(json!({"type":"box","gap":4,"children":[{"type":"box"}, note]}));
-        } else if self.repos.len() == 1
-            && let Some(repo) = self.repos.first()
-        {
-            sub.push(json!({"type":"box"}));
-            sub.push(json!({"type":"box","gap":4,"children":[{"type":"box"}, muted(clip(&repo.path, MAX_BRANCH))]}));
+            nodes.push(note);
         }
-        vec![row(nav), row(sub), json!({"type":"separator"})]
+        nodes
     }
 
     /// The button with the icon of the platform, which opens the web page.
@@ -1481,7 +1539,7 @@ impl View {
         if let Some(note) = self.status_note() {
             controls.push(json!({"type":"box","gap":4,"children":[{"type":"box"}, note]}));
         }
-        controls.push(self.small("refresh", "winc:refresh"));
+        controls.push(self.refresh_button());
         controls.push(self.small("apart", "winc:export"));
         if url.starts_with("https://") {
             controls.extend(self.web());
@@ -2063,14 +2121,21 @@ impl View {
                     _ => json!({"text":text,"fg":"ansi:yellow"}),
                 });
             }
-            rows.push(row(vec![
-                json!({"type":"checkbox","id":format!("v{i}"),"value":file.viewed,
-                    "tooltip":host.tr("view.tip")}),
-                json!({"type":"box","id":format!("f{i}"),"click":true,"selected":shown,
-                    "children":[{"type":"text","muted":file.viewed,"spans":spans}]}),
-            ]));
+            if file.viewed {
+                spans.push(dim(" · "));
+                spans.push(
+                    json!({"text": format!("✓ {}", host.tr("view.tip")), "fg": "ansi:green"}),
+                );
+            }
+            rows.push(json!({
+                "type": "box",
+                "id": format!("f{i}"),
+                "click": true,
+                "selected": shown,
+                "children": [{"type":"text","muted":file.viewed,"spans":spans}]
+            }));
             if shown {
-                let diff = self.patch(open, file, left);
+                let diff = self.patch(open, i, file, left);
                 rows.push(
                     json!({"type":"box","id":"patch","style":"card","gap":10,"children":diff}),
                 );
@@ -2132,7 +2197,7 @@ impl View {
     }
 
     /// The diff of `file` with its threads between the lines.
-    fn patch(&self, open: &Open, file: &File, left: &mut usize) -> Vec<Value> {
+    fn patch(&self, open: &Open, file_index: usize, file: &File, left: &mut usize) -> Vec<Value> {
         let host = &self.link.host;
         let mut nodes = Vec::new();
         let lines = patch::lines(file.patch.as_deref().unwrap_or_default());
@@ -2154,9 +2219,6 @@ impl View {
         let moved = file.status == 'R' && file.added + file.removed == 0;
         if file.patch.is_none() && !moved {
             nodes.push(muted(host.tr("nopatch")));
-        }
-        if !lines.is_empty() {
-            nodes.push(muted(host.tr("hint")));
         }
         let last = lines.iter().filter_map(|line| line.new.max(line.old)).max();
         let width = last.unwrap_or_default().to_string().len();
@@ -2182,7 +2244,7 @@ impl View {
                 let pad = " ".repeat(width - number.len());
                 spans.push(dim(format!("{break_}{before}{pad}")));
                 spans.push(json!({"text":number,"fg":"ansi:brightBlack","link":link}));
-                let text = format!("{after}{text}");
+                spans.push(dim(format!("{after} │")));
                 spans.push(match line.kind {
                     Kind::Added => json!({"text":text,"fg":"ansi:green"}),
                     Kind::Removed => json!({"text":text,"fg":"ansi:red"}),
@@ -2207,8 +2269,11 @@ impl View {
         }
         nodes.push(json!({"type":"separator"}));
         nodes.push(row(vec![
-            json!({"type":"button","id":"next","primary":true,"text":host.tr("next")}),
+            json!({"type":"checkbox","id":format!("v{file_index}"),"label":host.tr("view.tip"),
+                "value":file.viewed}),
+            json!({"type":"box"}),
             self.button("diff", "winc:diff"),
+            json!({"type":"button","id":"next","primary":true,"text":host.tr("next")}),
         ]));
         nodes
     }

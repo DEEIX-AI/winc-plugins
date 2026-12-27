@@ -228,6 +228,7 @@ impl Filter {
 }
 
 /// A pull request or an issue in the list.
+#[derive(Clone)]
 pub struct Summary {
     /// What the platform writes before the number.
     pub sign: char,
@@ -253,7 +254,7 @@ impl Summary {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct List {
     pub entries: Vec<Summary>,
     /// How to ask for the following entries.
