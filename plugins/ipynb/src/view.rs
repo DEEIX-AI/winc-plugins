@@ -22,18 +22,14 @@ const BATCH: usize = 64;
 const GROUP: usize = 50;
 /// 左侧一列的宽度和图标点击区域的边长（逻辑像素）。
 const GUTTER: i64 = 28;
-/// 右侧一列的宽度（逻辑像素），与菜单相同。
-const SIDE: i64 = 48;
+/// 右侧一列的宽度（逻辑像素），与纯图标动作菜单及输出展开按钮同宽。
+const SIDE: i64 = GUTTER;
 /// 没有数字时编号一栏的高度（逻辑像素）。
 const NUMBER: i64 = 16;
-/// 代码框左缘到其中文字的距离（逻辑像素），输出和 Markdown 正文按它缩进。
-const INSET: i64 = 10;
-/// 代码框下移的距离（逻辑像素），使第一行文字与图标居中对齐。
-const DROP: i64 = 2;
 /// 一行中相邻部分的间距（逻辑像素）。
 const GAP: i64 = 8;
-/// 输出两侧的两列、缩进与三列之间的空隙之和（逻辑像素）。
-const MARGINS: i64 = GUTTER + INSET + SIDE + 2 * GAP;
+/// 输出两侧的两列与三列之间的空隙之和（逻辑像素）。
+const MARGINS: i64 = GUTTER + SIDE + 2 * GAP;
 /// 页面内容一栏在第一次绘制之前和之后的最大宽度（逻辑像素）。
 const UNDRAWN: f64 = 720.0;
 const WIDE: f64 = 1200.0;
@@ -69,15 +65,6 @@ pub fn drawing(width: i64, height: i64, body: &str) -> Value {
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">{body}</svg>"#
     );
     json!({"type": "svg", "width": width, "height": height, "source": source})
-}
-
-/// 顶栏操作分组之间的 1px 竖向细分隔线。
-fn vsep() -> Value {
-    drawing(
-        1,
-        GUTTER,
-        r#"<line x1="0.5" y1="7" x2="0.5" y2="21" stroke="currentColor" stroke-opacity=".18" stroke-width="1"/>"#,
-    )
 }
 
 /// 不超过一般最大高度的区域高度。
@@ -227,20 +214,12 @@ impl Page {
         let mut params = json!({"version": self.version,
             "dirty": self.book().dirty() || !self.session.running.is_empty()});
         if controls {
-            let mut edits: Vec<String> = [
-                "add",
-                "addMarkdown",
-                "hdr.add",
-                "hdr.addMarkdown",
-                "hdr.clearAll",
-                "undo",
-                "clear-all",
-            ]
-            .iter()
-            .map(|s| (*s).to_owned())
-            .collect();
+            let mut edits: Vec<String> = ["add", "addMarkdown", "undo", "clear-all"]
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect();
             for (name, (action, _)) in &self.actions {
-                if ["src", "menu", "confirm"].contains(&action.as_str()) {
+                if ["src", "menu", "confirm", "after", "afterMarkdown"].contains(&action.as_str()) {
                     edits.push(name.clone());
                 }
             }
@@ -253,66 +232,20 @@ impl Page {
         self.start + self.visible.len()
     }
 
-    /// 顶部单行极简工具栏与零位移加载分隔线。
+    /// 顶部极简 Python 环境选择条：静止时无多余分隔线，运行/启动中呈现 2px 零位移加载条。
     pub fn header(&self) -> Value {
-        let busy = self.is_busy();
-        let run_group = boxed(vec![
-            button("hdr.runAll", tr("all"))
-                .with("icon", "winc:run")
-                .with("tooltip", tr("all")),
-            button("hdr.interrupt", tr("interrupt"))
-                .with("icon", "winc:stop")
-                .with("compact", true)
-                .with("subtle", true)
-                .with("disabled", !busy)
-                .with("tooltip", tr("interrupt")),
-            button("hdr.restart", tr("restart"))
-                .with("icon", "winc:restart")
-                .with("compact", true)
-                .with("subtle", true)
-                .with("tooltip", tr("restart")),
-            button("hdr.clearAll", tr("clearAll"))
-                .with("icon", "winc:clean")
-                .with("compact", true)
-                .with("subtle", true)
-                .with("disabled", busy)
-                .with("tooltip", tr("clearAll")),
-        ])
-        .with("direction", "row")
-        .with("gap", 4);
-        let insert_group = boxed(vec![
-            button("hdr.add", tr("add"))
-                .with("icon", "winc:add")
-                .with("subtle", true)
-                .with("tooltip", tr("insertCode")),
-            button("hdr.addMarkdown", tr("addMarkdown"))
-                .with("icon", "winc:add")
-                .with("subtle", true)
-                .with("tooltip", tr("insertMarkdown")),
-        ])
-        .with("direction", "row")
-        .with("gap", 4);
         let kernel = button("hdr.kernel", &self.status_text())
             .with("icon", "winc:cpu")
             .with("subtle", true)
             .with("tooltip", tr("choose"));
-        let bar = boxed(vec![
-            run_group,
-            vsep(),
-            insert_group,
-            boxed(Vec::new()),
-            kernel,
-        ])
-        .with("direction", "row")
-        .with("gap", 8);
-        let divider = if busy {
-            json!({"type": "progress", "value": null})
-        } else {
-            json!({"type": "separator"})
-        };
-        boxed(vec![bar, divider])
-            .with("id", "header")
-            .with("gap", 8)
+        let bar = boxed(vec![boxed(Vec::new()), kernel])
+            .with("direction", "row")
+            .with("gap", 8);
+        let mut children = vec![bar];
+        if self.is_busy() {
+            children.push(json!({"type": "progress", "value": null}));
+        }
+        boxed(children).with("id", "header").with("gap", 4)
     }
 
     fn navigation_node(&self) -> Value {
@@ -335,33 +268,48 @@ impl Page {
         .with("id", "nav")
     }
 
-    fn body_node(&self, nodes: Vec<Value>, remaining: Option<Value>) -> Value {
-        let mut children = Vec::new();
-        if self.start > 0 || self.end() < self.book().cells.len() {
-            children.push(self.navigation_node());
-        }
-        if nodes.is_empty() && remaining.is_none() {
-            children.push(
-                boxed(vec![text(tr("emptyNotebook")).with("muted", true)]).with("center", true),
-            );
+    /// 单元格之间的悬停插入条：静止时完全隐藏为自然留白，指针移入时显现「+ 代码 / + Markdown」。
+    fn insert_divider(&mut self, key: &str) -> Value {
+        let code_id = self.bind(key, "insCode", "after");
+        let md_id = self.bind(key, "insMd", "afterMarkdown");
+        let strip = boxed(vec![
+            boxed(Vec::new()),
+            button(&code_id, tr("add"))
+                .with("icon", "winc:add")
+                .with("subtle", true)
+                .with("tooltip", tr("after")),
+            button(&md_id, tr("addMarkdown"))
+                .with("icon", "winc:add")
+                .with("subtle", true)
+                .with("tooltip", tr("afterMarkdown")),
+            boxed(Vec::new()),
+        ])
+        .with("direction", "row")
+        .with("gap", 6)
+        .with("reveal", "hover");
+        row(vec![blank(GUTTER), strip, blank(SIDE)])
+    }
+
+    fn cells_box(&self, nodes: Vec<Value>) -> Value {
+        let body = if nodes.is_empty() {
+            vec![boxed(vec![text(tr("emptyNotebook")).with("muted", true)]).with("center", true)]
         } else {
-            children.extend(nodes);
-        }
-        if let Some(remaining) = remaining {
-            children.push(remaining);
-        }
-        children.push(self.footer());
-        boxed(children)
-            .with("id", "body")
-            .with("grow", true)
-            .with("gap", 14)
+            nodes
+        };
+        boxed(body).with("id", "cells").with("gap", 4)
     }
 
-    fn roots(&self, nodes: Vec<Value>, remaining: Option<Value>) -> Vec<Value> {
-        vec![self.header(), self.body_node(nodes, remaining)]
+    fn roots(&self, nodes: Vec<Value>) -> Vec<Value> {
+        let mut roots = vec![self.header()];
+        if self.start > 0 || self.end() < self.book().cells.len() {
+            roots.push(self.navigation_node());
+        }
+        roots.push(self.cells_box(nodes));
+        roots.push(self.footer());
+        roots
     }
 
-    /// 最后一个单元格下方的一行按钮。
+    /// 最后一个单元格下方的一行轻量操作按钮。
     pub fn footer(&self) -> Value {
         let mut nodes = vec![blank(GUTTER)];
         let mut add = |name: &str, title: &str| {
@@ -382,14 +330,7 @@ impl Page {
             Some(Removed::Outputs(_)) => add("undo", "undoClear"),
             None => {}
         }
-        let buttons = row(nodes);
-        if self.book().cells.is_empty() {
-            buttons.with("id", "footer")
-        } else {
-            boxed(vec![json!({"type": "separator"}), buttons])
-                .with("id", "footer")
-                .with("gap", 10)
-        }
+        row(nodes).with("id", "footer")
     }
 
     fn editor_limit(&self, env: &Env) -> usize {
@@ -441,7 +382,7 @@ impl Page {
     fn can_show_all(&self, env: &Env) -> bool {
         let cells = &self.book().cells;
         let limits = env.caps.limits;
-        if cells.len() * 3 > limits.controls {
+        if cells.len() * 5 > limits.controls {
             return false;
         }
         let separate = limits.code_inputs.is_some();
@@ -522,19 +463,24 @@ impl Page {
                 self.selected = Some(self.book().cells[self.start].key.clone());
             }
             let mut nodes = Vec::new();
-            for index in self.start..total.min(self.start + length) {
+            let end = total.min(self.start + length);
+            let hover_inserts = end.saturating_sub(self.start) <= BATCH;
+            for index in self.start..end {
                 let key = self.book().cells[index].key.clone();
                 nodes.push(self.cell(env, &key, index));
+                if hover_inserts && index + 1 < end {
+                    nodes.push(self.insert_divider(&key));
+                }
                 self.visible.push(key);
             }
-            let roots = self.roots(nodes.clone(), None);
+            let roots = self.roots(nodes.clone());
             if self.fits(env, &roots) {
                 break (roots, nodes.len(), nodes);
             }
-            if nodes.len() <= 1 {
+            if self.visible.len() <= 1 {
                 return Err(Limit);
             }
-            length = nodes.len() / 2;
+            length = self.visible.len() / 2;
             full = false;
         };
         self.rendered = true;
@@ -548,14 +494,13 @@ impl Page {
             && self.doc.raw.len() > 1 << 20
             && self.usage.0 < limits.nodes
         {
-            let first = self.roots(
-                nodes[..4].to_vec(),
-                Some(boxed(Vec::new()).with("id", "remaining")),
-            );
+            let mut first = self.roots(nodes[..4].to_vec());
+            let at = first.len() - 1;
+            first.insert(at, boxed(Vec::new()).with("id", "remaining"));
             self.send_render(env, first);
             let rest = boxed(nodes[4..].to_vec())
                 .with("id", "remaining")
-                .with("gap", 14);
+                .with("gap", 4);
             self.update(env, "remaining", rest);
         } else {
             self.send_render(env, roots);
@@ -610,7 +555,7 @@ impl Page {
         }
         // 按实际的树收回放不下的内容，不改动已有的编辑器。
         let roots = loop {
-            let roots = self.roots(nodes.clone(), None);
+            let roots = self.roots(nodes.clone());
             if self.fits(env, &roots) {
                 break roots;
             }
@@ -628,7 +573,12 @@ impl Page {
             return;
         }
         self.register_visible(env);
-        self.update(env, "body", roots[1].clone());
+        self.update(env, "cells", roots[roots.len() - 2].clone());
+        let nav = self.navigation_node();
+        self.update(env, "nav", nav);
+        if self.end() == total {
+            self.update(env, "footer", roots[roots.len() - 1].clone());
+        }
     }
 
     pub fn prompt(&self, cell: &crate::cell::Cell) -> String {
@@ -657,7 +607,7 @@ impl Page {
     fn marker(&self, key: &str, height: i64) -> Value {
         let id = self.name(key, "number");
         let Some(cell) = self.book().cell(key) else {
-            return blank(GUTTER + INSET).with("id", id);
+            return blank(GUTTER).with("id", id);
         };
         let label = self.prompt(cell);
         let live = self.session.collector_id(key);
@@ -696,7 +646,7 @@ impl Page {
         if stale {
             body.push_str(r##"<circle cx="14" cy="20" r="2.5" fill="#e2a336"/>"##);
         }
-        let mut node = drawing(GUTTER + INSET, height, &body).with("id", id);
+        let mut node = drawing(GUTTER, height, &body).with("id", id);
         if stale {
             node.set(
                 "hotspots",
@@ -860,14 +810,18 @@ impl Page {
     }
 
     fn control(&mut self, key: &str, action: &str) -> String {
-        let name = self.name(key, action);
+        self.bind(key, action, action)
+    }
+
+    fn bind(&mut self, key: &str, suffix: &str, action: &str) -> String {
+        let name = self.name(key, suffix);
         self.actions
             .insert(name.clone(), (action.to_owned(), key.to_owned()));
         name
     }
 
     fn options(&self, key: &str, index: usize) -> Vec<&'static str> {
-        let mut actions = vec!["menu"];
+        let mut actions = Vec::new();
         let Some(cell) = self.book().cell(key) else {
             return actions;
         };
@@ -940,11 +894,10 @@ impl Page {
         }
         self.actions
             .insert(name.clone(), ("menu".to_owned(), key.to_owned()));
-        let mut labels: Vec<&str> = options.iter().map(|a| tr(a)).collect();
-        labels[0] = " ";
-        let node = json!({"type": "select", "kind": "dropdown", "compact": true,
+        let labels: Vec<&str> = options.iter().map(|a| tr(a)).collect();
+        let node = json!({"type": "select", "kind": "menu", "compact": true,
             "icon": "icons/more.svg", "tooltip": tr("menu"), "id": name,
-            "options": labels, "value": 0});
+            "options": labels});
         self.menus.insert(key.to_owned(), (node.clone(), options));
         node
     }
@@ -1034,23 +987,12 @@ impl Page {
                     })
             }
         };
-        let mut line = vec![self.lead(key)];
-        let preview = card.get("activate").is_some();
-        if preview {
-            line.push(blank(INSET - GAP));
-        }
-        // 标题的行高不小于图标区域，不需要下移。
-        line.push(if preview && source.trim_start().starts_with('#') {
-            body
-        } else {
-            boxed(vec![drawing(1, DROP, ""), body]).with("gap", 0)
-        });
-        line.push(self.menu(key, index));
+        let line = vec![self.lead(key), body, self.menu(key, index)];
         let mut children = vec![row(line)];
         if let Some(output) = output {
             children.push(output);
         } else if let Some(confirm) = self.confirm(key) {
-            children.push(row(vec![blank(GUTTER), confirm]));
+            children.push(row(vec![blank(GUTTER), confirm, blank(SIDE)]));
         }
         card.set("children", children);
         card
@@ -1430,7 +1372,6 @@ impl Page {
                     .with("subtle", true)
                     .with("tooltip", tr(action)),
             );
-            nodes.push(blank(SIDE - GUTTER - GAP));
         } else {
             nodes.push(blank(SIDE));
         }

@@ -25,6 +25,7 @@ pub struct Spec {
 pub struct Info {
     pub display_name: String,
     pub language: String,
+    pub detail: String,
 }
 
 fn home() -> Option<PathBuf> {
@@ -219,9 +220,182 @@ fn native_spec() -> Option<Spec> {
     })
 }
 
-/// 按名称列出所有已安装的内核。
-pub fn find_all() -> BTreeMap<String, Spec> {
+/// 给定环境根目录，返回其中的 Python 解释器路径。
+fn env_python(root: &Path) -> Option<PathBuf> {
+    let candidates: &[&[&str]] = if cfg!(windows) {
+        &[&["Scripts", "python.exe"], &["python.exe"]]
+    } else {
+        &[&["bin", "python3"], &["bin", "python"]]
+    };
+    candidates
+        .iter()
+        .map(|parts| {
+            let mut p = root.to_path_buf();
+            for part in *parts {
+                p.push(part);
+            }
+            p
+        })
+        .find(|p| p.is_file())
+}
+
+fn python_spec(name: String, display_name: String, python: &Path) -> Spec {
+    Spec {
+        name,
+        dir: PathBuf::new(),
+        argv: vec![
+            python.to_string_lossy().into_owned(),
+            "-m".to_owned(),
+            "ipykernel_launcher".to_owned(),
+            "-f".to_owned(),
+            "{connection_file}".to_owned(),
+        ],
+        display_name,
+        language: "python".to_owned(),
+        env: Vec::new(),
+        interrupt_message: cfg!(windows),
+    }
+}
+
+/// 生成可用于内核标识的合法名称。
+fn slug(raw: &str) -> String {
+    let mut out = String::new();
+    for b in raw.bytes() {
+        let c = b.to_ascii_lowercase();
+        if c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'_' | b'-') {
+            out.push(c as char);
+        } else if !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_matches('-');
+    if trimmed.is_empty() {
+        "env".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// 发现项目目录、Conda、pyenv 等处的 Python 虚拟环境。
+fn discover_python_envs(notebook_dir: Option<&Path>) -> Vec<(String, String, PathBuf)> {
+    let mut envs: Vec<(String, String, PathBuf)> = Vec::new();
+    let mut seen: Vec<PathBuf> = Vec::new();
+    let mut push = |key_hint: &str, label: String, python: PathBuf| {
+        let key_path = python.canonicalize().unwrap_or_else(|_| python.clone());
+        if seen.contains(&key_path) {
+            return;
+        }
+        seen.push(key_path);
+        envs.push((slug(key_hint), label, python));
+    };
+
+    // 1. 笔记本所在目录及上层项目目录中的本地虚拟环境（优先显示）。
+    if let Some(start) = notebook_dir {
+        let mut dir = Some(start);
+        for depth in 0..4 {
+            let Some(current) = dir else { break };
+            for name in [".venv", "venv", ".env", "env"] {
+                let root = current.join(name);
+                if let Some(py) = env_python(&root) {
+                    let display = if depth == 0 {
+                        format!("Python ({name})")
+                    } else {
+                        let folder = current
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("project");
+                        format!("Python ({folder}/{name})")
+                    };
+                    push(&format!("venv-{depth}-{name}"), display, py);
+                }
+            }
+            dir = current.parent();
+        }
+    }
+
+    // 2. 当前进程激活的 VIRTUAL_ENV / CONDA_PREFIX。
+    for var in ["VIRTUAL_ENV", "CONDA_PREFIX"] {
+        if let Some(dir) = env::var_os(var).filter(|d| !d.is_empty()) {
+            let root = PathBuf::from(dir);
+            if let Some(py) = env_python(&root) {
+                let tag = root.file_name().and_then(|n| n.to_str()).unwrap_or(var);
+                push(&format!("active-{tag}"), format!("Python ({tag})"), py);
+            }
+        }
+    }
+
+    // 3. Conda / Mamba 与 pyenv 环境。
+    if let Some(home) = home() {
+        let mut conda_roots = vec![
+            home.join("miniconda3"),
+            home.join("anaconda3"),
+            home.join("miniforge3"),
+            home.join("mambaforge"),
+            home.join(".conda"),
+        ];
+        if cfg!(target_os = "macos") {
+            conda_roots.push(PathBuf::from("/opt/homebrew/Caskroom/miniconda/base"));
+            conda_roots.push(PathBuf::from("/opt/homebrew/Caskroom/miniforge/base"));
+            conda_roots.push(PathBuf::from("/opt/anaconda3"));
+        }
+        for root in conda_roots {
+            if let Some(py) = env_python(&root) {
+                let base_name = root.file_name().and_then(|n| n.to_str()).unwrap_or("conda");
+                push(
+                    &format!("conda-{base_name}"),
+                    format!("Python (conda: {base_name})"),
+                    py,
+                );
+            }
+            let envs_dir = root.join("envs");
+            if let Ok(entries) = std::fs::read_dir(&envs_dir) {
+                let mut entries: Vec<_> = entries.flatten().collect();
+                entries.sort_by_key(|e| e.file_name());
+                for entry in entries.into_iter().take(64) {
+                    let path = entry.path();
+                    if !path.is_dir() {
+                        continue;
+                    }
+                    if let Some(py) = env_python(&path) {
+                        let env_name = entry.file_name().to_string_lossy().into_owned();
+                        push(
+                            &format!("conda-{env_name}"),
+                            format!("Python (conda: {env_name})"),
+                            py,
+                        );
+                    }
+                }
+            }
+        }
+
+        let pyenv_versions = home.join(".pyenv").join("versions");
+        if let Ok(entries) = std::fs::read_dir(&pyenv_versions) {
+            let mut entries: Vec<_> = entries.flatten().collect();
+            entries.sort_by_key(|e| e.file_name());
+            for entry in entries.into_iter().take(64) {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let ver = entry.file_name().to_string_lossy().into_owned();
+                if let Some(py) = env_python(&path) {
+                    push(
+                        &format!("pyenv-{ver}"),
+                        format!("Python (pyenv: {ver})"),
+                        py,
+                    );
+                }
+            }
+        }
+    }
+
+    envs
+}
+
+/// 按名称列出所有已安装的内核以及与 `notebook_dir` 相关的 Python 环境。
+pub fn find_all_for(notebook_dir: Option<&Path>) -> BTreeMap<String, Spec> {
     let mut found = BTreeMap::new();
+    let mut seen_python: Vec<PathBuf> = Vec::new();
     for dir in kernel_dirs() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -238,6 +412,12 @@ pub fn find_all() -> BTreeMap<String, Spec> {
                 continue;
             }
             if let Some(spec) = read_spec(&name, &entry.path()) {
+                if let Some(bin) = spec.argv.first() {
+                    let p = PathBuf::from(program(bin));
+                    if p.is_file() {
+                        seen_python.push(p.canonicalize().unwrap_or(p));
+                    }
+                }
                 found.insert(name, spec);
             }
         }
@@ -245,19 +425,44 @@ pub fn find_all() -> BTreeMap<String, Spec> {
     if !found.contains_key(NATIVE_KERNEL)
         && let Some(spec) = native_spec()
     {
+        if let Some(bin) = spec.argv.first() {
+            let p = PathBuf::from(bin);
+            seen_python.push(p.canonicalize().unwrap_or(p));
+        }
         found.insert(NATIVE_KERNEL.to_owned(), spec);
+    }
+    for (hint, display_name, python) in discover_python_envs(notebook_dir) {
+        let canonical = python.canonicalize().unwrap_or_else(|_| python.clone());
+        if seen_python.contains(&canonical) {
+            continue;
+        }
+        seen_python.push(canonical);
+        let mut key = format!("py-{hint}");
+        let mut n = 2usize;
+        while found.contains_key(&key) {
+            key = format!("py-{hint}-{n}");
+            n += 1;
+        }
+        found.insert(key.clone(), python_spec(key, display_name, &python));
     }
     found
 }
 
-/// 已安装内核的名称、显示名称和语言。
-pub fn list() -> BTreeMap<String, Info> {
-    find_all()
+/// 列出内核及与 `notebook_dir` 相关的 Python 环境。
+pub fn list_for(notebook_dir: Option<&Path>) -> BTreeMap<String, Info> {
+    find_all_for(notebook_dir)
         .into_iter()
         .map(|(name, spec)| {
+            let detail = spec
+                .argv
+                .first()
+                .map(|p| program(p))
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| name.clone());
             let info = Info {
                 display_name: spec.display_name,
                 language: spec.language,
+                detail,
             };
             (name, info)
         })

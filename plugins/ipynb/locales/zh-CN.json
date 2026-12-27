@@ -132,9 +132,7 @@
   "undoDelete": "撤销删除",
   "undoClear": "撤销清除",
   "emptyMarkdown": "双击编辑 Markdown",
-  "emptyNotebook": "笔记本为空，点击上方添加代码或 Markdown 单元格",
+  "emptyNotebook": "笔记本为空，点击下方添加代码或 Markdown 单元格",
   "confirmLoseOutput": "转换单元格类型将清除当前输出。",
-  "confirmLoseFiles": "转换单元格类型将移除当前附件。",
-  "insertCode": "在下方插入代码单元格",
-  "insertMarkdown": "在下方插入 Markdown 单元格"
+  "confirmLoseFiles": "转换单元格类型将移除当前附件。"
 }

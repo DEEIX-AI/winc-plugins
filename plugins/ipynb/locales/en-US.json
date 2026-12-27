@@ -132,9 +132,7 @@
   "undoDelete": "Undo delete",
   "undoClear": "Undo clear",
   "emptyMarkdown": "Double-click to edit Markdown",
-  "emptyNotebook": "This notebook is empty. Add a code or Markdown cell above.",
+  "emptyNotebook": "This notebook is empty. Add a code or Markdown cell below.",
   "confirmLoseOutput": "Converting this cell will clear its outputs.",
-  "confirmLoseFiles": "Converting this cell will remove its attachments.",
-  "insertCode": "Insert code cell below",
-  "insertMarkdown": "Insert Markdown cell below"
+  "confirmLoseFiles": "Converting this cell will remove its attachments."
 }

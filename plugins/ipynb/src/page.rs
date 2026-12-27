@@ -842,13 +842,7 @@ impl Page {
             && let Some(action) = name.and_then(|n| match n {
                 "add" | "addMarkdown" | "prevPage" | "nextPage" | "nextPageEnd" | "jump"
                 | "undo" => Some(n),
-                "hdr.runAll" => Some("run-all"),
-                "hdr.interrupt" => Some("interrupt"),
-                "hdr.restart" => Some("restart"),
-                "hdr.clearAll" => Some("clear-all"),
                 "hdr.kernel" => Some("choose"),
-                "hdr.add" => Some("insert-code"),
-                "hdr.addMarkdown" => Some("insert-markdown"),
                 _ => None,
             })
         {
@@ -948,20 +942,9 @@ impl Page {
                 let last = self.removed.pop();
                 self.restore(env, last);
             }
-            "add" | "addMarkdown" | "insert-code" | "insert-markdown" => {
-                let kind = if matches!(action, "add" | "insert-code") {
-                    "code"
-                } else {
-                    "markdown"
-                };
-                let at = if matches!(action, "insert-code" | "insert-markdown") {
-                    self.selected
-                        .as_deref()
-                        .and_then(|k| self.book().index(k))
-                        .map_or(self.book().cells.len(), |i| i + 1)
-                } else {
-                    self.book().cells.len()
-                };
+            "add" | "addMarkdown" => {
+                let kind = if action == "add" { "code" } else { "markdown" };
+                let at = self.book().cells.len();
                 if let Ok(new) = self.book_mut().insert_cell(at, kind, "") {
                     if kind == "markdown" {
                         self.editing.insert(new.clone());
@@ -1192,13 +1175,12 @@ impl Page {
             return;
         };
         if action == "menu" && method == "winc/change" {
-            let Some((menu, actions)) = self.menus.get(key).cloned() else {
+            let Some((_, actions)) = self.menus.get(key).cloned() else {
                 return;
             };
-            self.update(env, menu["id"].as_str().unwrap_or_default(), menu.clone());
             if let Some(n) = value
                 .as_i64()
-                .filter(|n| *n > 0 && (*n as usize) < actions.len())
+                .filter(|n| *n >= 0 && (*n as usize) < actions.len())
             {
                 self.cell_event(env, actions[n as usize], key, "winc/click", &Value::Null);
             }
@@ -1553,7 +1535,7 @@ impl Page {
             let changed = self.session.shutdown();
             self.changed(changed);
         }
-        self.specs = spec::list();
+        self.specs = spec::list_for(self.session.path.as_deref());
         let name = self.kernel.clone();
         if !self.specs.contains_key(&name) {
             self.preparing = false;
@@ -1566,7 +1548,7 @@ impl Page {
             });
             return Some(false);
         }
-        let Some(spec) = spec::find_all().remove(&name) else {
+        let Some(spec) = spec::find_all_for(self.session.path.as_deref()).remove(&name) else {
             return Some(self.ensure_failed(env));
         };
         let cwd = self.session.path.clone();
@@ -2176,8 +2158,11 @@ impl Page {
     // 选择内核
 
     fn begin_choose(&mut self, env: &mut Env, id: u64) {
-        self.specs = spec::list();
-        let mut names: Vec<String> = self.specs.keys().take(1000).cloned().collect();
+        self.specs = spec::list_for(self.session.path.as_deref());
+        let mut names: Vec<String> = self.specs.keys().cloned().collect();
+        // 项目本地虚拟环境优先显示，其余按名称排序。
+        names.sort_by_key(|k| (!k.starts_with("py-venv-"), k.clone()));
+        names.truncate(1000);
         if names.is_empty() {
             env.notice("noKernels");
             self.finish_job(env, id);
@@ -2191,7 +2176,10 @@ impl Page {
             .iter()
             .map(|k| {
                 let info = &self.specs[k];
-                json!({"label": crate::util::clip(&info.display_name, 200), "detail": crate::util::clip(k, 200)})
+                json!({
+                    "label": crate::util::clip(&info.display_name, 200),
+                    "detail": crate::util::clip(&info.detail, 200)
+                })
             })
             .collect();
         let mut params = json!({"title": tr("choose"), "items": items});
