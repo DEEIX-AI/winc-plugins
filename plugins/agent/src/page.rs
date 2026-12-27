@@ -253,6 +253,9 @@ fn flush_nodes(ctx: &Ctx) {
                     if !covered(&state) && !chat && center_shown(&state) {
                         push(CENTER.to_owned(), center_node(ctx, &state));
                     }
+                    if !covered(&state) && state.plan_open {
+                        push(DOCK.to_owned(), dock_node(ctx, &state));
+                    }
                 }
                 Dirty::Picker if state.picking => {
                     for (id, node) in picker_parts(ctx, &state) {

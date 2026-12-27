@@ -24,14 +24,21 @@ fn plan_node(ctx: &Ctx, state: &State) -> Option<Value> {
     let title = format!("{base} · {pct}%");
     let mut children = Vec::new();
     if state.plan_open && slash::shown(state).is_empty() {
+        let active = state.working();
         let rows: Vec<Value> = entries
             .iter()
             .take(100)
             .map(|entry| {
                 let text = clip(&entry.text, 300);
                 let done = entry.status == "completed";
+                let label = status_name(ctx, &entry.status);
+                let icon = if entry.status == "in_progress" && !active {
+                    icons::mark("in_progress", &label)
+                } else {
+                    icons::status(&entry.status, &label, None)
+                };
                 json!({"type": "box", "direction": "row", "gap": 6, "children": [
-                    icons::status(&entry.status, &status_name(ctx, &entry.status), None),
+                    icon,
                     {"type": "text", "spans": [{"text": text, "dim": done, "strike": done}]},
                 ]})
             })
