@@ -108,12 +108,15 @@
             "shell": false,
             "command": { "default": "sh", "windows": "powershell" },
             "args": {
-              "default": ["-c", "cmake --list-presets=configure | sed -n 's/^  \"\\([^\"]*\\)\".*/\\1/p'"],
+              "default": [
+                "-c",
+                "t=$(printf '\\t'); cmake --list-presets=configure | sed -n -e 's/^  \"\\([^\"][^\"]*\\)\"  *- \\(.*\\)/\\1'\"$t\"'\\2/p' -e 't' -e 's/^  \"\\([^\"][^\"]*\\)\"[[:space:]]*$/\\1/p'"
+              ],
               "windows": [
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                "[Console]::OutputEncoding = [Text.Encoding]::UTF8; cmake --list-presets=configure | ForEach-Object { if ($_ -match '^  \\x22([^\\x22]+)\\x22') { $Matches[1] } }"
+                "[Console]::OutputEncoding = [Text.Encoding]::UTF8; cmake --list-presets=configure | ForEach-Object { if ($_ -match '^  \\x22([^\\x22]+)\\x22(?:\\s+-\\s+(.*)|\\s*)$') { $v = $Matches[1]; $l = ([string]$Matches[2]).Trim(); if ($l) { [Console]::Out.WriteLine($v + [char]9 + $l) } else { [Console]::Out.WriteLine($v) } } }"
               ]
             },
             "cwd": "${project:root}"
@@ -131,12 +134,15 @@
             "shell": false,
             "command": { "default": "sh", "windows": "powershell" },
             "args": {
-              "default": ["-c", "cmake --list-presets=build | sed -n 's/^  \"\\([^\"]*\\)\".*/\\1/p'"],
+              "default": [
+                "-c",
+                "t=$(printf '\\t'); cmake --list-presets=build | sed -n -e 's/^  \"\\([^\"][^\"]*\\)\"  *- \\(.*\\)/\\1'\"$t\"'\\2/p' -e 't' -e 's/^  \"\\([^\"][^\"]*\\)\"[[:space:]]*$/\\1/p'"
+              ],
               "windows": [
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
-                "[Console]::OutputEncoding = [Text.Encoding]::UTF8; cmake --list-presets=build | ForEach-Object { if ($_ -match '^  \\x22([^\\x22]+)\\x22') { $Matches[1] } }"
+                "[Console]::OutputEncoding = [Text.Encoding]::UTF8; cmake --list-presets=build | ForEach-Object { if ($_ -match '^  \\x22([^\\x22]+)\\x22(?:\\s+-\\s+(.*)|\\s*)$') { $v = $Matches[1]; $l = ([string]$Matches[2]).Trim(); if ($l) { [Console]::Out.WriteLine($v + [char]9 + $l) } else { [Console]::Out.WriteLine($v) } } }"
               ]
             },
             "cwd": "${project:root}"
