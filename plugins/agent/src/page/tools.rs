@@ -7,7 +7,7 @@ use crate::diffstat::line_stats;
 /// The changed files of a tool call that are listed.
 const MAX_DIFFS: usize = 5;
 /// The distance from the left edge of a tool row to its title, where the details start.
-pub(super) const DETAIL_INDENT: u32 = 28;
+pub(super) const DETAIL_INDENT: u32 = 22;
 
 /// The last `count` lines of `text`, without the blank lines at its end.
 fn last_lines(text: &str, count: usize) -> &str {
@@ -83,13 +83,21 @@ fn says_command(state: &State, tool: &Tool) -> bool {
     tool.kind == "execute" && commands(state, tool, &tool.title).is_empty()
 }
 
-/// A command line in a clean shell code block.
-fn command_node(line: &str) -> Value {
-    json!({
+/// A command line in a clean shell code block, optionally with a trailing paste-to-terminal button.
+fn command_node(line: &str, paste: Option<(String, String)>) -> Value {
+    let mut node = json!({
         "type": "code",
         "language": "sh",
         "text": cut(line, MAX_TEXT),
-    })
+    });
+    if let Some((id, tip)) = paste {
+        node["action"] = json!({
+            "id": id,
+            "icon": "winc:terminal",
+            "tooltip": tip,
+        });
+    }
+    node
 }
 
 /// Whether `title` names the only file that a tool call changes.
@@ -141,10 +149,21 @@ fn tool_details(
 ) -> Vec<Value> {
     let mut children = Vec::new();
     let mut shown_commands: Vec<String> = Vec::new();
+    let paste_id = format!("tpaste:{at}");
+    let paste_tip = ctx.tr(UI_PASTE_COMMAND);
+    let mut paste_attached = false;
+    let take_paste = |attached: &mut bool| {
+        if *attached {
+            None
+        } else {
+            *attached = true;
+            Some((paste_id.clone(), paste_tip.clone()))
+        }
+    };
     if short != title {
         if says_command(state, tool) {
             shown_commands.push(title.trim().to_owned());
-            children.push(command_node(title));
+            children.push(command_node(title, take_paste(&mut paste_attached)));
         } else {
             children.push(mono(title));
         }
@@ -153,7 +172,7 @@ fn tool_details(
         let rel = relative(state, command);
         if !shown_commands.iter().any(|seen| seen == rel.trim()) {
             shown_commands.push(rel.trim().to_owned());
-            children.push(command_node(&rel));
+            children.push(command_node(&rel, take_paste(&mut paste_attached)));
         }
     }
     let text = tool_text(tool, unfenced);
@@ -169,11 +188,9 @@ fn tool_details(
             children.push(output_node(state, &term.tail));
         }
     }
-    if let Some(command) = command_of(state, tool) {
-        let mut paste = subtle_button(format!("tpaste:{at}"), ctx.tr(UI_PASTE_COMMAND));
-        paste["icon"] = json!("winc:terminal");
-        paste["tooltip"] = json!(clip(command, 500));
-        children.push(json!({"type": "box", "direction": "row", "children": [paste]}));
+    if !paste_attached && let Some(command) = command_of(state, tool) {
+        let rel = relative(state, command);
+        children.push(command_node(&rel, take_paste(&mut paste_attached)));
     }
     if names_the_file(state, tool, title) {
         let mut open = button(format!("tdiff:{at}:0"), ctx.tr(UI_DIFF), false);
@@ -199,63 +216,88 @@ fn action_text(ctx: &Ctx, tool: &Tool) -> String {
     })
 }
 
-/// The answers to a permission request: first Allow once, then Deny, then the other options with
-/// the label of the agent. With `named` every option keeps that label. A label that is too long
-/// for a button gets a row of its own, on which it wraps, and named options are all rows then.
+/// Whether an option label looks like a numbered choice (e.g. `"1. ..."` or `"2、..."`).
+fn looks_numbered(label: &str) -> bool {
+    let trimmed = label.trim_start();
+    let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0
+        && trimmed[digits..]
+            .chars()
+            .next()
+            .is_some_and(|c| matches!(c, '.' | ')' | '、' | ':'))
+}
+
+/// The answers to a permission request: standard 2-3 short choices render as a single clean button
+/// row; longer, numbered, or multi-choice prompts render uniformly as ordered clickable list rows
+/// so buttons and rows never mix or scramble order.
 fn permission_buttons(ctx: &Ctx, at: usize, options: &[PermissionOption], named: bool) -> Value {
     let long = |label: &str| cut_columns(label, OPTION_WIDTH) != label;
     let clicks = winc::supports(&ctx.host, winc::REV_CLICK);
-    let listed = clicks && named && options.iter().any(|option| long(&option.name));
     let first = |kind: &str| options.iter().position(|option| option.kind == kind);
     let (once, deny) = (first("allow_once"), first("reject_once"));
+    let numbered = options.iter().any(|o| looks_numbered(&o.name));
+    let any_long = options.iter().any(|o| long(&o.name));
+    let listed = clicks && (any_long || numbered || options.len() > 3);
+    if listed {
+        let rows: Vec<Value> = options
+            .iter()
+            .enumerate()
+            .map(|(index, option)| {
+                let id = format!("perm:{at}:{index}");
+                let primary = once == Some(index);
+                let allows = option.kind.starts_with("allow");
+                let icon = if option.kind.starts_with("reject") {
+                    "failed"
+                } else if allows {
+                    "completed"
+                } else {
+                    "pending"
+                };
+                json!({
+                    "type": "box",
+                    "id": id,
+                    "style": "flush",
+                    "click": true,
+                    "activate": true,
+                    "selected": primary,
+                    "direction": "row",
+                    "gap": 6,
+                    "children": [
+                        icons::mark(icon, ""),
+                        {"type": "text", "text": cut(&option.name, MAX_TEXT)},
+                    ],
+                })
+            })
+            .collect();
+        return json!({"type": "box", "gap": 2, "children": rows});
+    }
     let main = once.into_iter().chain(deny);
     let others = (0..options.len()).filter(|index| ![once, deny].contains(&Some(*index)));
-    let (mut buttons, mut rows) = (Vec::new(), Vec::new());
-    for index in main.chain(others) {
-        let option = &options[index];
-        let id = format!("perm:{at}:{index}");
-        let primary = once == Some(index);
-        let label = if named {
-            option.name.clone()
-        } else if primary {
-            ctx.tr(PERM_ONCE)
-        } else if deny == Some(index) {
-            ctx.tr(PERM_DENY)
-        } else {
-            option.name.clone()
-        };
-        if listed || (clicks && long(&label)) {
-            let allows = option.kind.starts_with("allow");
-            rows.push(json!({
-                "type": "box",
-                "id": id,
-                "click": true,
-                "activate": true,
-                "selected": primary,
-                "direction": "row",
-                "gap": 8,
-                "children": [
-                    icons::mark(if allows { "completed" } else { "failed" }, ""),
-                    {"type": "text", "text": cut(&label, MAX_TEXT)},
-                ],
-            }));
-        } else {
+    let buttons: Vec<Value> = main
+        .chain(others)
+        .map(|index| {
+            let option = &options[index];
+            let id = format!("perm:{at}:{index}");
+            let primary = once == Some(index);
+            let label = if named {
+                option.name.clone()
+            } else if primary {
+                ctx.tr(PERM_ONCE)
+            } else if deny == Some(index) {
+                ctx.tr(PERM_DENY)
+            } else {
+                option.name.clone()
+            };
             let mut node = if !named && deny == Some(index) {
                 subtle_button(id, label)
             } else {
                 button(id, label, primary)
             };
             node["tooltip"] = json!(clip(&option.name, 500));
-            buttons.push(node);
-        }
-    }
-    if !buttons.is_empty() {
-        rows.insert(
-            0,
-            json!({"type": "box", "direction": "row", "gap": 8, "children": buttons}),
-        );
-    }
-    json!({"type": "box", "gap": 4, "children": rows})
+            node
+        })
+        .collect();
+    json!({"type": "box", "direction": "row", "gap": 8, "children": buttons})
 }
 
 /// The card that asks the user to allow what the agent wants to do. It shows the title and the
@@ -288,14 +330,14 @@ fn permission_card(
         && names_the_file(state, tool, &relative(state, title));
     if !named && !title.is_empty() && !only_names_file {
         children.push(if says_command(state, tool) {
-            command_node(title)
+            command_node(title, None)
         } else {
-            json!({"type": "text", "text": cut(title, MAX_TEXT)})
+            json!({"type": "markdown", "source": cut(title, MAX_TEXT)})
         });
     }
     let mut details: Vec<Value> = commands(state, tool, title)
         .into_iter()
-        .map(command_node)
+        .map(|cmd| command_node(cmd, None))
         .collect();
     let scrolling = |node: Value| {
         json!({
@@ -312,7 +354,20 @@ fn permission_card(
     }
     details.extend(diff_nodes(ctx, state, (at, tool), UI_PREVIEW));
     if let (true, None, Some(input)) = (details.is_empty(), &tool.command, &tool.input) {
-        details.push(scrolling(mono(input)));
+        if !title.is_empty() {
+            details.push(json!({
+                "type": "tabs",
+                "kind": "disclosure",
+                "id": format!("reqraw{at}"),
+                "titles": [ctx.tr(UI_SHOW_DETAILS)],
+                "selected": null,
+                "children": [scrolling(json!({"type": "code", "language": "json", "text": cut(input, MAX_TEXT)}))],
+            }));
+        } else {
+            details.push(scrolling(
+                json!({"type": "code", "language": "json", "text": cut(input, MAX_TEXT)}),
+            ));
+        }
     }
     children.extend(details);
     children.extend(tool_images(ctx, state, tool));
@@ -323,7 +378,7 @@ fn permission_card(
         "gap": 0,
         "children": [
             icons::spacer(1, 4),
-            {"type": "box", "style": "card", "gap": 6, "children": children},
+            {"type": "box", "style": "card", "gap": 8, "children": children},
             icons::spacer(1, 4),
         ],
     })
@@ -341,21 +396,21 @@ pub(super) fn status_name(ctx: &Ctx, status: &str) -> String {
     })
 }
 
-/// The row of a tool call. With details it is a click target, else it keeps the room that a
-/// click target has around its content.
+/// The row of a tool call, flush with the unified timeline icon/text axis (0 / 8 / 22).
 pub(super) fn tool_row(id: Option<&str>, children: Vec<Value>) -> Value {
-    let mut row = json!({"type": "box", "direction": "row", "gap": 6, "children": children});
+    let mut row = json!({
+        "type": "box",
+        "style": "flush",
+        "direction": "row",
+        "gap": 6,
+        "children": children,
+    });
     if let Some(id) = id {
         row["id"] = json!(id);
         row["click"] = json!(true);
         row["activate"] = json!(true);
-        return row;
     }
-    json!({"type": "box", "direction": "row", "gap": 0, "children": [
-        icons::spacer(6, 32),
-        {"type": "box", "gap": 0, "children": [icons::spacer(1, 6), row]},
-        icons::spacer(6, 1),
-    ]})
+    row
 }
 
 pub(super) fn tool_node(ctx: &Ctx, state: &State, at: usize, tool: &Tool) -> Value {
@@ -422,25 +477,19 @@ pub(super) fn tool_node(ctx: &Ctx, state: &State, at: usize, tool: &Tool) -> Val
     if !pics.is_empty() {
         children.push(json!({
             "type": "box",
-            "direction": "row",
-            "gap": 0,
-            "children": [
-                icons::spacer(9, 1),
-                {"type": "box", "style": "rail", "gap": 6, "children": pics},
-            ],
+            "style": "rail",
+            "gap": 6,
+            "children": pics,
         }));
     }
     if !details.is_empty() {
         children.push(json!({
             "type": "box",
             "id": format!("td:{at}"),
+            "style": "rail",
             "open": tool.open,
-            "direction": "row",
-            "gap": 0,
-            "children": [
-                icons::spacer(9, 1),
-                {"type": "box", "style": "rail", "gap": 6, "children": details},
-            ],
+            "gap": 6,
+            "children": details,
         }));
     }
     json!({

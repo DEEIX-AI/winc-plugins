@@ -907,6 +907,25 @@ fn extract_target(update: &Value, raw: &Value) -> Option<String> {
     if let Some(query) = str_field(&["pattern", "query", "search", "regex", "url"]) {
         return Some(query.to_owned());
     }
+    if let Some(subject) = str_field(&["title", "subject", "task", "content"]) {
+        return Some(match str_field(&["action"]) {
+            Some(action) => format!("{action} · {subject}"),
+            None => subject.to_owned(),
+        });
+    }
+    if let Some(action) = str_field(&["action"]) {
+        if let Some(id) = raw["id"]
+            .as_u64()
+            .map(|n| format!("#{n}"))
+            .or_else(|| raw["id"].as_str().map(str::to_owned))
+        {
+            return Some(match str_field(&["status"]) {
+                Some(status) => format!("{action} {id} → {status}"),
+                None => format!("{action} {id}"),
+            });
+        }
+        return Some(action.to_owned());
+    }
     None
 }
 

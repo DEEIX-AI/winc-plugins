@@ -277,10 +277,7 @@ pub(super) fn picker_nodes(ctx: &Ctx, state: &State) -> Value {
         state,
         vec![
             file_row(vec![
-                json!({"type": "box", "gap": 0, "children": [
-                    icons::spacer(1, 2),
-                    picker_search(ctx, state),
-                ]}),
+                json!({"type": "box", "gap": 0, "children": [picker_search(ctx, state)]}),
                 close_button(ctx),
             ]),
             list.1,

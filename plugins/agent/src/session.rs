@@ -1419,6 +1419,9 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
                         }
                     }
                 }
+                if owner.is_none() && sync_todo_plan(&mut state, at) {
+                    dirty.push(Dirty::Plan);
+                }
                 if owner.is_none() && !state.prompting {
                     dirty.extend([Dirty::Status, Dirty::Actions]);
                 }
@@ -1490,6 +1493,180 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
     }
 }
 
+/// Normalizes common todo/plan status labels to the ACP `PlanEntry` vocabulary.
+fn normalize_plan_status(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "completed" | "complete" | "done" | "finished" | "closed" => "completed",
+        "in_progress" | "in-progress" | "in progress" | "active" | "running" | "working"
+        | "started" => "in_progress",
+        "cancelled" | "canceled" => "cancelled",
+        _ => "pending",
+    }
+}
+
+/// Parses a JSON array of todo/plan objects into `PlanEntry` values.
+fn parse_plan_array(items: &[Value]) -> Vec<acp::PlanEntry> {
+    items
+        .iter()
+        .filter_map(|item| {
+            let text = ["content", "title", "text", "subject", "step", "task"]
+                .iter()
+                .find_map(|k| item[*k].as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())?;
+            let status = item["status"]
+                .as_str()
+                .map(normalize_plan_status)
+                .unwrap_or_else(|| {
+                    if item["completed"].as_bool() == Some(true)
+                        || item["done"].as_bool() == Some(true)
+                    {
+                        "completed"
+                    } else {
+                        "pending"
+                    }
+                });
+            Some(acp::PlanEntry {
+                text: text.to_owned(),
+                status: status.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Updates `Item::Plan` when a completed `todo` / `TodoWrite` / `update_plan` tool reports tasks,
+/// so agents that track plans via tools instead of ACP `sessionUpdate: "plan"` still populate
+/// the plan dock above the composer.
+fn sync_todo_plan(state: &mut State, at: usize) -> bool {
+    let tool = &state.tools[at];
+    if tool.status != "completed" {
+        return false;
+    }
+    let name = tool.title.trim().to_ascii_lowercase();
+    let base = name.split_whitespace().next().unwrap_or_default();
+    if !matches!(
+        base,
+        "todo" | "todos" | "todowrite" | "todo_write" | "update_plan" | "plan"
+    ) {
+        return false;
+    }
+    let Some(raw) = tool
+        .input
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+    else {
+        return false;
+    };
+    let set_plan = |state: &mut State, entries: Vec<acp::PlanEntry>| {
+        if let Some(shown) = state.items.iter_mut().find_map(|item| match item {
+            Item::Plan(shown) => Some(shown),
+            _ => None,
+        }) {
+            *shown = entries;
+        } else if !entries.is_empty() {
+            state.items.push(Item::Plan(entries));
+        }
+    };
+    for key in ["todos", "items", "entries", "tasks", "plan"] {
+        if let Some(arr) = raw[key].as_array() {
+            let entries = parse_plan_array(arr);
+            if !entries.is_empty() || arr.is_empty() {
+                set_plan(state, entries);
+                return true;
+            }
+        }
+    }
+    let action = raw["action"]
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    if action.is_empty() {
+        return false;
+    }
+    let mut entries = state
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Item::Plan(entries) => Some(entries.clone()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let title = ["title", "content", "text", "subject", "task"]
+        .iter()
+        .find_map(|k| raw[*k].as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let index = raw["id"]
+        .as_u64()
+        .and_then(|n| usize::try_from(n.checked_sub(1)?).ok())
+        .or_else(|| {
+            raw["id"]
+                .as_str()
+                .and_then(|s| s.trim_start_matches('#').parse::<usize>().ok())
+                .and_then(|n| n.checked_sub(1))
+        })
+        .or_else(|| title.and_then(|want| entries.iter().position(|entry| entry.text == want)));
+    let changed = match action.as_str() {
+        "create" | "add" | "new" => {
+            if let Some(text) = title {
+                let status = raw["status"]
+                    .as_str()
+                    .map(normalize_plan_status)
+                    .unwrap_or("pending")
+                    .to_owned();
+                if let Some(existing) = entries.iter_mut().find(|e| e.text == text) {
+                    existing.status = status;
+                } else {
+                    entries.push(acp::PlanEntry {
+                        text: text.to_owned(),
+                        status,
+                    });
+                }
+                true
+            } else {
+                false
+            }
+        }
+        "update" | "set" | "edit" | "start" | "begin" | "complete" | "done" | "finish" => {
+            let status = match action.as_str() {
+                "start" | "begin" => Some("in_progress"),
+                "complete" | "done" | "finish" => Some("completed"),
+                _ => raw["status"].as_str().map(normalize_plan_status),
+            };
+            if let Some(at) = index.filter(|&i| i < entries.len()) {
+                if let Some(status) = status {
+                    entries[at].status = status.to_owned();
+                }
+                if let Some(text) = title {
+                    entries[at].text = text.to_owned();
+                }
+                true
+            } else {
+                false
+            }
+        }
+        "delete" | "remove" => {
+            if let Some(at) = index.filter(|&i| i < entries.len()) {
+                entries.remove(at);
+                true
+            } else {
+                false
+            }
+        }
+        "clear" | "reset" => {
+            let had = !entries.is_empty();
+            entries.clear();
+            had
+        }
+        _ => false,
+    };
+    if changed {
+        set_plan(state, entries);
+    }
+    changed
+}
+
 /// Ends the agent when the plugin ends.
 pub fn shutdown(state: &Mutex<State>) {
     let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1499,5 +1676,86 @@ pub fn shutdown(state: &Mutex<State>) {
     drop(state);
     if let Some(connection) = connection {
         connection.end(turn);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::Tool;
+
+    fn completed_todo(id: &str, input: Value) -> Tool {
+        Tool {
+            id: id.to_owned(),
+            title: "todo".to_owned(),
+            target: None,
+            kind: "other".to_owned(),
+            status: "completed".to_owned(),
+            command: None,
+            input: Some(input.to_string()),
+            content: Vec::new(),
+            pics: Vec::new(),
+            open: false,
+            prompt: None,
+            recorded: false,
+            before: Default::default(),
+            owner: None,
+        }
+    }
+
+    #[test]
+    fn sync_todo_plan_tracks_incremental_and_bulk_todo_tools() {
+        let mut state = State::new();
+        state.tools.push(completed_todo(
+            "t1",
+            json!({"action": "create", "title": "Inspect NOTICE"}),
+        ));
+        assert!(sync_todo_plan(&mut state, 0));
+        state.tools.push(completed_todo(
+            "t2",
+            json!({"action": "create", "title": "Check CPUI"}),
+        ));
+        assert!(sync_todo_plan(&mut state, 1));
+        state.tools.push(completed_todo(
+            "t3",
+            json!({"action": "update", "id": 1, "status": "completed"}),
+        ));
+        assert!(sync_todo_plan(&mut state, 2));
+        state.tools.push(completed_todo(
+            "t4",
+            json!({"action": "update", "id": 2, "status": "in_progress"}),
+        ));
+        assert!(sync_todo_plan(&mut state, 3));
+
+        let plan = state
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Plan(entries) => Some(entries),
+                _ => None,
+            })
+            .expect("plan created");
+        assert_eq!(plan.len(), 2);
+        assert_eq!(plan[0].text, "Inspect NOTICE");
+        assert_eq!(plan[0].status, "completed");
+        assert_eq!(plan[1].text, "Check CPUI");
+        assert_eq!(plan[1].status, "in_progress");
+
+        state.tools.push(completed_todo(
+            "t5",
+            json!({"todos": [{"content": "Bulk step", "status": "done"}]}),
+        ));
+        assert!(sync_todo_plan(&mut state, 4));
+        let plan = state
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Plan(entries) => Some(entries),
+                _ => None,
+            })
+            .expect("plan updated");
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].text, "Bulk step");
+        assert_eq!(plan[0].status, "completed");
     }
 }

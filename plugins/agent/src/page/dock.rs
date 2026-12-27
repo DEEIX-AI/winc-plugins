@@ -11,26 +11,26 @@ fn plan_node(ctx: &Ctx, state: &State) -> Option<Value> {
         Item::Plan(entries) if !entries.is_empty() => Some(entries.as_slice()),
         _ => None,
     })?;
+    let total = entries.len();
     let done = entries
         .iter()
         .filter(|entry| entry.status == "completed")
         .count();
-    let title = ctx.format(
+    let pct = (done * 100) / total.max(1);
+    let base = ctx.format(
         UI_PLAN,
-        &[
-            ("done", &done.to_string()),
-            ("total", &entries.len().to_string()),
-        ],
+        &[("done", &done.to_string()), ("total", &total.to_string())],
     );
+    let title = format!("{base} · {pct}%");
     let rows: Vec<Value> = entries
         .iter()
         .take(100)
         .map(|entry| {
             let text = clip(&entry.text, 300);
-            let dim = entry.status == "completed";
-            json!({"type": "box", "direction": "row", "gap": 4, "children": [
+            let done = entry.status == "completed";
+            json!({"type": "box", "direction": "row", "gap": 6, "children": [
                 icons::status(&entry.status, &status_name(ctx, &entry.status), None),
-                {"type": "text", "spans": [{"text": text, "dim": dim}]},
+                {"type": "text", "spans": [{"text": text, "dim": done, "strike": done}]},
             ]})
         })
         .collect();
@@ -44,7 +44,8 @@ fn plan_node(ctx: &Ctx, state: &State) -> Option<Value> {
             "type": "box",
             "id": "planlist",
             "maxHeight": PLAN_HEIGHT,
-            "children": [inset(4, json!({"type": "box", "gap": 4, "children": rows}))],
+            "gap": 4,
+            "children": rows,
         }],
     }))
 }
@@ -156,6 +157,7 @@ fn change_row(ctx: &Ctx, change: &Change, name: &str) -> Value {
         json!({
             "type": "box",
             "id": format!("rn:{}", change.id),
+            "style": "flush",
             "click": true,
             "activate": true,
             "children": [{"type": "text", "spans": spans}],
@@ -165,7 +167,8 @@ fn change_row(ctx: &Ctx, change: &Change, name: &str) -> Value {
     ])
 }
 
-/// The changed files: one row for a single file, else an accordion that lists them.
+/// The changed files: one row for a single file, else a collapsible summary with inline keep/reject
+/// actions and total line counts.
 fn review_node(ctx: &Ctx, state: &State) -> Option<Value> {
     let count = state.changes.len();
     let listed = &state.changes[..count.min(MAX_CHANGES)];
@@ -182,6 +185,22 @@ fn review_node(ctx: &Ctx, state: &State) -> Option<Value> {
     if count == 1 {
         return rows.pop();
     }
+    let (mut total_add, mut total_del) = (0usize, 0usize);
+    for change in &state.changes {
+        if let Some((a, r)) = change.counts() {
+            total_add += a;
+            total_del += r;
+        }
+    }
+    let mut title = ctx.format(UI_CHANGES, &[("count", &count.to_string())]);
+    if total_add > 0 || total_del > 0 {
+        if total_add > 0 {
+            title.push_str(&format!("  +{total_add}"));
+        }
+        if total_del > 0 {
+            title.push_str(&format!("  -{total_del}"));
+        }
+    }
     let mut children = Vec::new();
     if state.changes_open {
         if count > MAX_CHANGES {
@@ -195,36 +214,43 @@ fn review_node(ctx: &Ctx, state: &State) -> Option<Value> {
             "gap": 2,
             "children": rows,
         }));
-        children.push(if state.confirm == Some(Confirm::RejectAll) {
-            let text = ctx.format(CONFIRM_REJECT_ALL, &[("count", &count.to_string())]);
-            question(
-                vec![json!({"type": "text", "text": text})],
-                (ctx.tr(UI_REJECT), false),
-                ctx.tr(UI_CANCEL),
-            )
-        } else {
-            let all = |id: &str, key: &str, icon: &str, subtle: bool| {
-                json!({"type": "button", "id": id, "text": ctx.tr(key), "icon": icon, "subtle": subtle})
-            };
-            file_row(vec![
-                all("keepall", UI_KEEP_ALL, "winc:check", false),
-                all("rejectall", UI_REJECT_ALL, CLOSE_ICON, true),
-            ])
-        });
     }
-    Some(json!({
-        "type": "tabs",
-        "kind": "disclosure",
-        "id": CHANGES,
-        "titles": [ctx.format(UI_CHANGES, &[("count", &count.to_string())])],
-        "selected": state.changes_open.then_some(0),
-        "children": [{"type": "box", "gap": 8, "children": children}],
-    }))
+    let header_actions = if state.confirm == Some(Confirm::RejectAll) {
+        let text = ctx.format(CONFIRM_REJECT_ALL, &[("count", &count.to_string())]);
+        vec![question(
+            vec![json!({"type": "text", "text": text})],
+            (ctx.tr(UI_REJECT), false),
+            ctx.tr(UI_CANCEL),
+        )]
+    } else {
+        vec![json!({
+            "type": "box",
+            "direction": "row",
+            "gap": 6,
+            "children": [
+                {
+                    "type": "box",
+                    "gap": 0,
+                    "children": [{
+                        "type": "tabs",
+                        "kind": "disclosure",
+                        "id": CHANGES,
+                        "titles": [title],
+                        "selected": state.changes_open.then_some(0),
+                        "children": [{"type": "box", "gap": 4, "children": children}],
+                    }],
+                },
+                button("keepall".to_owned(), ctx.tr(UI_KEEP_ALL), false),
+                subtle_button("rejectall".to_owned(), ctx.tr(UI_REJECT_ALL)),
+            ],
+        })]
+    };
+    Some(json!({"type": "box", "gap": 6, "children": header_actions}))
 }
 
 /// The plan, the confirmation and the changed files, above the composer.
 pub(super) fn dock_node(ctx: &Ctx, state: &State) -> Value {
-    let mut children: Vec<Value> = [
+    let sections: Vec<Value> = [
         plan_node(ctx, state),
         confirm_node(ctx, state),
         review_node(ctx, state),
@@ -232,8 +258,23 @@ pub(super) fn dock_node(ctx: &Ctx, state: &State) -> Value {
     .into_iter()
     .flatten()
     .collect();
-    if !children.is_empty() {
-        children.push(icons::spacer(1, VIEW_GAP - DOCK_GAP));
+    if sections.is_empty() {
+        return json!({"type": "box", "id": DOCK, "children": []});
     }
-    json!({"type": "box", "id": DOCK, "gap": DOCK_GAP, "children": children})
+    let mut inner = Vec::with_capacity(sections.len() * 2);
+    for (at, section) in sections.into_iter().enumerate() {
+        if at > 0 {
+            inner.push(json!({"type": "separator"}));
+        }
+        inner.push(section);
+    }
+    json!({
+        "type": "box",
+        "id": DOCK,
+        "gap": 0,
+        "children": [
+            {"type": "box", "style": "surface", "gap": 8, "children": inner},
+            icons::spacer(1, VIEW_GAP - DOCK_GAP),
+        ],
+    })
 }
