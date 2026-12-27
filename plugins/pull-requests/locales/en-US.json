@@ -39,7 +39,6 @@
   "done.changed": "You requested changes.",
   "viewed": "Viewed: {n} of {all}",
   "view.tip": "Viewed",
-  "hint": "Click a line number to comment on the line.",
   "morefiles": "Some files are not shown. Open the page in the browser to see all of them.",
   "threads": "Unresolved threads: {n} of {all}",
   "outdated": "Outdated, the code has changed since",

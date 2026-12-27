@@ -330,6 +330,11 @@ fn row(children: Vec<Value>) -> Value {
     json!({"type":"box","direction":"row","gap":8,"children":children})
 }
 
+/// Vertically centers a single-line text node alongside `28px` toolbar buttons.
+fn vcenter(node: Value) -> Value {
+    json!({"type":"box","gap":4,"children":[{"type":"box"}, node]})
+}
+
 fn dim(text: impl Into<String>) -> Value {
     json!({"text":text.into(),"dim":true})
 }
@@ -619,6 +624,8 @@ impl View {
     }
 
     /// Displays the current list view from cache if present, otherwise fetches it.
+    /// Keeps the previous list visible during fetch to avoid flicker, but clears it on error
+    /// so entries from another filter are never shown under the newly selected filter.
     fn show_list(&mut self) -> Result<(), String> {
         let key = self.list_key();
         if let Some(cached) = self.list_cache.get(&key) {
@@ -627,7 +634,11 @@ impl View {
             return Ok(());
         }
         self.busy();
-        self.load(None)
+        let result = self.load(None);
+        if result.is_err() {
+            self.list = List::default();
+        }
+        result
     }
 
     /// Reads the entries that the search finds, or those after `after`.
@@ -874,6 +885,8 @@ impl View {
                 let Some(repo) = Repo::parse(&self.address) else {
                     return Err(self.link.host.tr("badaddress").to_owned());
                 };
+                self.list_cache.clear();
+                self.detail_cache.clear();
                 self.busy();
                 self.repos = vec![repo];
                 let found = self.connect();
@@ -1543,9 +1556,9 @@ impl View {
             Some(repo) => format!("{}  ·  {number}", clip(&repo.path, MAX_BRANCH)),
             None => number.to_owned(),
         };
-        controls.push(json!({"type":"box","gap":4,"children":[{"type":"box"}, muted(crumb)]}));
+        controls.push(vcenter(muted(crumb)));
         if let Some(note) = self.status_note() {
-            controls.push(json!({"type":"box","gap":4,"children":[{"type":"box"}, note]}));
+            controls.push(vcenter(note));
         }
         controls.push(self.refresh_button());
         controls.push(self.small("apart", "winc:export"));

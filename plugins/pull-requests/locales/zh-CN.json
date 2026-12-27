@@ -39,7 +39,6 @@
   "done.changed": "已要求修改。",
   "viewed": "已看 {n} / {all}",
   "view.tip": "已看",
-  "hint": "点击行号可评论该行。",
   "morefiles": "部分文件没有显示，可在浏览器中查看全部。",
   "threads": "{n} / {all} 个讨论未解决",
   "outdated": "已过时，代码在此之后有改动",
