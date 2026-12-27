@@ -1038,11 +1038,10 @@ pub fn link_changed(ctx: &Ctx, host: &str, link: &str) {
 }
 
 /// Sends `text` as the next message of the conversation. While the agent works, the message
-/// waits in the queue. When the agent is not running, it is started and the message is sent as
-/// soon as it is ready. Messages that were paused before stay paused.
+/// waits in the queue. Messages that were paused before stay paused.
 pub fn send(ctx: &Ctx, text: &str) {
     let text = text.trim().to_owned();
-    let (turn, start) = {
+    let turn = {
         let mut state = ctx.lock();
         if !page::composer_open(&state) {
             return;
@@ -1053,8 +1052,7 @@ pub fn send(ctx: &Ctx, text: &str) {
         state.input.clear();
         let images = std::mem::take(&mut state.attachments);
         let context = std::mem::take(&mut state.context);
-        let idle = matches!(state.phase, Phase::Idle | Phase::Failed(_));
-        let turn = if state.phase == Phase::Ready && !state.prompting {
+        if state.phase == Phase::Ready && !state.prompting {
             match begin(&mut state, (text, images, context)) {
                 Ok(turn) => Some(turn),
                 Err((text, images, context)) => {
@@ -1068,18 +1066,12 @@ pub fn send(ctx: &Ctx, text: &str) {
                 state.send_now.get_or_insert(id);
             }
             None
-        };
-        (turn, idle)
+        }
     };
     winc::set_input(&ctx.host, page::INPUT, "");
     match turn {
         Some(turn) => run_turn(ctx, turn),
-        None => {
-            page::touch(ctx, &[Dirty::Chat, Dirty::Commands, Dirty::Attachments]);
-            if start {
-                connect(ctx);
-            }
-        }
+        None => page::touch(ctx, &[Dirty::Chat, Dirty::Commands, Dirty::Attachments]),
     }
     page::focus_input(ctx);
 }

@@ -240,8 +240,11 @@ pub fn back(ctx: &Ctx) {
 /// lists them, otherwise the sessions this plugin started are used.
 fn load_list(ctx: &Ctx) {
     let (conn, generation, agent, workspace, caps, stored) = {
-        let state = ctx.lock();
+        let mut state = ctx.lock();
         let Some(workspace) = state.workspace.clone() else {
+            state.history_loading = false;
+            drop(state);
+            page::render(ctx);
             return;
         };
         let stored: Vec<HistoryEntry> = state

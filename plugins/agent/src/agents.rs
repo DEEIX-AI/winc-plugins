@@ -4,7 +4,7 @@
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
@@ -552,27 +552,6 @@ fn spawn_failure(ctx: &Ctx, program: &str, error: &std::io::Error) -> String {
     }
 }
 
-#[cfg(unix)]
-fn kill_process_group(pid: u32) {
-    unsafe extern "C" {
-        fn killpg(pgrp: i32, sig: i32) -> i32;
-    }
-    if let Ok(pgrp) = i32::try_from(pid)
-        && pgrp > 0
-    {
-        unsafe {
-            killpg(pgrp, 9);
-        }
-    }
-}
-
-fn kill_child(child: &mut Child) {
-    #[cfg(unix)]
-    kill_process_group(child.id());
-    let _ = child.kill();
-    let _ = child.wait();
-}
-
 enum CancellableError {
     Cancelled,
     Io(std::io::Error),
@@ -620,7 +599,7 @@ fn run_cancellable(
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if cancelled() => {
-                kill_child(&mut child);
+                crate::acp::kill_child(&mut child);
                 if let Some(t) = out_reader {
                     let _ = t.join();
                 }
@@ -631,7 +610,7 @@ fn run_cancellable(
             }
             Ok(None) => thread::sleep(Duration::from_millis(50)),
             Err(error) => {
-                kill_child(&mut child);
+                crate::acp::kill_child(&mut child);
                 return Err(CancellableError::Io(error));
             }
         }
@@ -970,16 +949,7 @@ fn install(
     })();
     let _ = fs::remove_file(&archive);
     let _ = fs::remove_dir_all(&partial);
-    match result {
-        Err(PrepareError::Cancelled) => Err(PrepareError::Cancelled),
-        Err(PrepareError::NeedsInstall) => Err(PrepareError::NeedsInstall),
-        Ok(done) => {
-            settle(ctx, &agents, (id, &label), Ok(done), launch).map_err(PrepareError::Failed)
-        }
-        Err(PrepareError::Failed(error)) => {
-            settle(ctx, &agents, (id, &label), Err(error), launch).map_err(PrepareError::Failed)
-        }
-    }
+    settle(ctx, &agents, (id, &label), result, launch)
 }
 
 /// The package name without its version, such as `@scope/name` for `@scope/name@1.2.3`.
@@ -1114,16 +1084,7 @@ fn install_npm(
         launch(&folder).ok_or_else(no_bin)
     })();
     let _ = fs::remove_dir_all(&partial);
-    match result {
-        Err(PrepareError::Cancelled) => Err(PrepareError::Cancelled),
-        Err(PrepareError::NeedsInstall) => Err(PrepareError::NeedsInstall),
-        Ok(done) => {
-            settle(ctx, &agents, (id, &label), Ok(done), launch).map_err(PrepareError::Failed)
-        }
-        Err(PrepareError::Failed(error)) => {
-            settle(ctx, &agents, (id, &label), Err(error), launch).map_err(PrepareError::Failed)
-        }
-    }
+    settle(ctx, &agents, (id, &label), result, launch)
 }
 
 fn unpack(ctx: &Ctx, archive: &Path, url: &str, into: &Path, cmd: &str) -> Result<(), String> {
@@ -1157,15 +1118,20 @@ fn unpack(ctx: &Ctx, archive: &Path, url: &str, into: &Path, cmd: &str) -> Resul
 }
 
 /// Handles the end of an install of the agent `id` into the folder `label`. A new version
-/// replaces the other ones that no chat runs. After a failure an installed version that `launch` can start is
-/// used.
+/// replaces the other ones that no chat runs. After a failure an installed version that `launch`
+/// can start is used.
 fn settle(
     ctx: &Ctx,
     agents: &Path,
     (id, label): (&str, &str),
-    result: Result<Launch, String>,
+    result: Result<Launch, PrepareError>,
     launch: impl Fn(&Path) -> Option<Launch>,
-) -> Result<Launch, String> {
+) -> Result<Launch, PrepareError> {
+    let result = match result {
+        Ok(done) => Ok(done),
+        Err(PrepareError::Failed(error)) => Err(error),
+        Err(other) => return Err(other),
+    };
     let prefix = format!("{id}-");
     let mut others = fs::read_dir(agents)
         .into_iter()
@@ -1197,7 +1163,9 @@ fn settle(
             }
             Ok(done)
         }
-        Err(error) => others.find_map(|path| launch(&path)).ok_or(error),
+        Err(error) => others
+            .find_map(|path| launch(&path))
+            .ok_or(PrepareError::Failed(error)),
     }
 }
 

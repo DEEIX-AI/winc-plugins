@@ -102,7 +102,7 @@ fn kill_group(pid: u32) {
     }
 }
 
-fn kill_child(child: &mut Child) {
+pub(crate) fn kill_child(child: &mut Child) {
     #[cfg(unix)]
     kill_group(child.id());
     let _ = child.kill();
