@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.0
+
+- Start the program of an agent that is already on the `PATH` instead of asking for a download. **Download and install** stays below **Reconnect** when that program does not connect.
+- Find programs that npm installed as `.cmd` files on Windows, also for a custom command without an extension.
+- **Reconnect** after a failed download asks before it downloads again.
+
 ## 1.0.0
 
 - Add an Agent panel beside the editor that chats with coding agents over the Agent Client Protocol: the agents of the registry that start from a program or an npm package, and a custom command. A picker with a close button, a search box and one clickable row of equal height for each agent lists popular agents first and keeps **Custom** below a separator. Rows show the icon, the name, a check for the current agent and the muted remark **Needs Node.js** when it applies. **Up**, **Down**, **Enter** and **Escape** work in the search box. The plugin keeps the last registry for offline use. Custom asks for its command and arguments in the panel and stores them in the data folder of the plugin.
