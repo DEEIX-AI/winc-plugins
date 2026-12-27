@@ -1386,13 +1386,20 @@ impl View {
         vec![
             json!({"type":"separator"}),
             json!({
-                "type": "input",
-                "id": format!("comment{}", self.sent[0]),
-                "multiline": true,
-                "value": comment,
-                "placeholder": host.tr("write")
+                "type": "box",
+                "style": "card",
+                "gap": 8,
+                "children": [
+                    {
+                        "type": "input",
+                        "id": format!("comment{}", self.sent[0]),
+                        "multiline": true,
+                        "value": comment,
+                        "placeholder": host.tr("write")
+                    },
+                    row(buttons),
+                ]
             }),
-            row(buttons),
         ]
     }
 
@@ -1405,7 +1412,8 @@ impl View {
                 buttons.push(json!({"type":"button","id":"changes","text":text}));
             }
             if open.pull.approves {
-                buttons.push(self.button("approve", "winc:check"));
+                let text = self.link.host.tr("approve");
+                buttons.push(json!({"type":"button","id":"approve","text":text}));
             }
         }
         buttons
@@ -2162,8 +2170,9 @@ impl View {
             json!({"type":"input","id":format!("draft{}", self.sent[1]),"multiline":true,
                 "value":open.draft,"placeholder":host.tr("write")}),
             row(vec![
-                json!({"type":"button","id":"post","primary":true,"text":host.tr(send)}),
+                json!({"type":"box"}),
                 json!({"type":"button","id":"cancel","text":host.tr("cancel")}),
+                json!({"type":"button","id":"post","primary":true,"text":host.tr(send)}),
             ]),
         ];
         json!({"type":"box","id":"field","gap":8,"children":nodes})
@@ -2181,6 +2190,7 @@ impl View {
             nodes.extend(self.comment(comment, left));
         }
         if open.target == Some(Target::Thread(i)) {
+            nodes.push(json!({"type":"separator"}));
             nodes.push(self.field(open));
         } else {
             let mut buttons = Vec::new();
