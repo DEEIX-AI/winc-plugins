@@ -106,6 +106,7 @@ impl Handler for Agent {
                         state.workspace = workspace;
                         state.link_lost = false;
                         state.resume = None;
+                        state.auto_resume = false;
                     }
                     (moved, state.phase != Phase::Idle)
                 };
@@ -116,6 +117,14 @@ impl Handler for Agent {
                     }
                     let waiting = ctx.lock().reset_chat();
                     answer_cancelled(waiting);
+                    if connected {
+                        let mut state = ctx.lock();
+                        if let Some(stored) = Memory::load() {
+                            state.memory = stored;
+                        }
+                        state.resume = history::last_session(&state);
+                        state.auto_resume = state.resume.is_some();
+                    }
                     page::render(&ctx);
                     if connected {
                         session::connect(&ctx);
@@ -134,6 +143,17 @@ impl Handler for Agent {
                     state.unseen = false;
                     let chosen = state.memory.provider.is_some();
                     state.picking |= !chosen;
+                    if chosen
+                        && state.phase == Phase::Idle
+                        && page::unused(&state)
+                        && state.resume.is_none()
+                    {
+                        if let Some(stored) = Memory::load() {
+                            state.memory = stored;
+                        }
+                        state.resume = history::last_session(&state);
+                        state.auto_resume = state.resume.is_some();
+                    }
                     chosen
                 };
                 if chosen {

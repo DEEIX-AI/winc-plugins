@@ -179,6 +179,23 @@ pub fn note_title(ctx: &Ctx) {
     remember(ctx, true);
 }
 
+/// The most recent non-empty session recorded for the current agent and workspace.
+pub fn last_session(state: &crate::state::State) -> Option<HistoryEntry> {
+    let workspace = state.workspace.as_ref()?.key();
+    state
+        .memory
+        .sessions
+        .iter()
+        .find(|saved| {
+            saved.agent == state.provider && saved.workspace == workspace && !saved.title.is_empty()
+        })
+        .map(|saved| HistoryEntry {
+            id: saved.id.clone(),
+            title: saved.title.clone(),
+            time: Some(saved.time),
+        })
+}
+
 /// Shows or hides the history view.
 pub fn toggle(ctx: &Ctx) {
     let open = {
@@ -343,6 +360,7 @@ pub fn open(ctx: &Ctx, entry: HistoryEntry) {
         state.queue = queue;
         // After a cancelled start the next one opens the chat again.
         state.resume = Some(entry.clone());
+        state.auto_resume = false;
         state.history_open = false;
         state.replaying = matches!(way, Way::Load);
         state.replay_message = None;
@@ -388,6 +406,146 @@ pub fn open(ctx: &Ctx, entry: HistoryEntry) {
     });
 }
 
+/// Opens `entry` directly during session startup via `session/load` or `session/resume`,
+/// avoiding a throwaway `session/new`. Returns `true` when the session is ready or waiting for
+/// authentication, or `false` to fall back to `session/new`.
+pub fn open_initial(
+    ctx: &Ctx,
+    generation: u64,
+    conn: &std::sync::Arc<acp::Connection>,
+    workspace: &str,
+) -> bool {
+    let Some((entry, load, auto)) = ({
+        let mut state = ctx.lock();
+        if state.generation != generation {
+            return true;
+        }
+        let Some(entry) = state.resume.clone() else {
+            return false;
+        };
+        if !state.caps.load && !state.caps.resume {
+            state.resume = None;
+            state.auto_resume = false;
+            return false;
+        }
+        let load = state.caps.load;
+        let auto = state.auto_resume;
+        state.replaying = load;
+        state.replay_message = None;
+        state.session = Some(entry.id.clone());
+        state.session_title = Some(title_of(&entry.title)).filter(|title| !title.is_empty());
+        Some((entry, load, auto))
+    }) else {
+        return false;
+    };
+    let method = if load {
+        "session/load"
+    } else {
+        "session/resume"
+    };
+    match conn.request(
+        method,
+        json!({"sessionId": entry.id, "cwd": workspace, "mcpServers": []}),
+    ) {
+        Ok(reply) => {
+            finish_loaded(ctx, generation, conn, &entry, !load, reply);
+            true
+        }
+        Err(error) if error.code == acp::AUTH_REQUIRED && !ctx.lock().auth.is_empty() => {
+            let mut state = ctx.lock();
+            if state.generation == generation {
+                state.replaying = false;
+                state.session = None;
+                state.phase = Phase::NeedAuth;
+                drop(state);
+                page::touch(ctx, &Dirty::ALL);
+            }
+            true
+        }
+        Err(_) => {
+            let mut state = ctx.lock();
+            if state.generation != generation {
+                return true;
+            }
+            state.replaying = false;
+            state.items.clear();
+            state.subagents.clear();
+            state.viewing = None;
+            state.tools.clear();
+            state.session = None;
+            state.session_title = None;
+            state.resume = None;
+            state.auto_resume = false;
+            if !auto {
+                let text = ctx.tr(NOTICE_REOPEN_FAILED);
+                state.items.push(Item::Notice {
+                    text,
+                    tone: "warning",
+                });
+                state.paused = state.next_id;
+            }
+            false
+        }
+    }
+}
+
+/// Applies the reply of a successful `session/load` or `session/resume`.
+fn finish_loaded(
+    ctx: &Ctx,
+    generation: u64,
+    conn: &std::sync::Arc<acp::Connection>,
+    entry: &HistoryEntry,
+    resumed: bool,
+    reply: serde_json::Value,
+) {
+    let (memory, provider, mut choices) = {
+        let state = ctx.lock();
+        (
+            state.memory.clone(),
+            state.provider.clone(),
+            acp::config_options(&reply["configOptions"]),
+        )
+    };
+    if choices.is_empty()
+        && let Some(modes) = acp::session_modes(&reply["modes"])
+    {
+        choices.push(modes);
+    }
+    if choices.is_empty() {
+        choices.clone_from(&ctx.lock().choices);
+    }
+    crate::session::apply_memory(conn, &entry.id, &memory, &provider, &mut choices);
+    {
+        let mut state = ctx.lock();
+        if state.generation != generation {
+            return;
+        }
+        state.replaying = false;
+        // The agent can end right after its reply.
+        if state.connection.is_none() {
+            return;
+        }
+        state.resume = None;
+        state.auto_resume = false;
+        state.take_waiting(None);
+        state.turn_tools = state.tools.len();
+        state.choices = choices;
+        let title = if entry.title.is_empty() {
+            ctx.tr(UI_UNTITLED)
+        } else {
+            entry.title.clone()
+        };
+        if resumed {
+            let text = ctx.format(NOTICE_RESUMED, &[("title", &title)]);
+            state.items.push(Item::Notice { text, tone: "info" });
+        }
+        state.phase = Phase::Ready;
+    }
+    remember(ctx, false);
+    page::touch(ctx, &Dirty::ALL);
+    crate::session::send_next(ctx);
+}
+
 /// Handles the reply of `session/load` or `session/resume`. When the agent refuses, a new
 /// session is opened.
 fn opened(
@@ -399,55 +557,7 @@ fn opened(
     result: Result<serde_json::Value, AcpError>,
 ) {
     match result {
-        Ok(reply) => {
-            // The stored choices of the agent apply again, as in a new session, and what the
-            // agent then reports is what the dropdowns show.
-            let (memory, provider, mut choices) = {
-                let state = ctx.lock();
-                (
-                    state.memory.clone(),
-                    state.provider.clone(),
-                    acp::config_options(&reply["configOptions"]),
-                )
-            };
-            if choices.is_empty()
-                && let Some(modes) = acp::session_modes(&reply["modes"])
-            {
-                choices.push(modes);
-            }
-            if choices.is_empty() {
-                choices.clone_from(&ctx.lock().choices);
-            }
-            crate::session::apply_memory(conn, &entry.id, &memory, &provider, &mut choices);
-            {
-                let mut state = ctx.lock();
-                if state.generation != generation {
-                    return;
-                }
-                state.replaying = false;
-                // The agent can end right after its reply.
-                if state.connection.is_none() {
-                    return;
-                }
-                state.resume = None;
-                state.take_waiting(None);
-                state.turn_tools = state.tools.len();
-                state.choices = choices;
-                let title = if entry.title.is_empty() {
-                    ctx.tr(UI_UNTITLED)
-                } else {
-                    entry.title.clone()
-                };
-                if resumed {
-                    let text = ctx.format(NOTICE_RESUMED, &[("title", &title)]);
-                    state.items.push(Item::Notice { text, tone: "info" });
-                }
-                state.phase = Phase::Ready;
-            }
-            remember(ctx, false);
-            page::touch(ctx, &Dirty::ALL);
-            crate::session::send_next(ctx);
-        }
+        Ok(reply) => finish_loaded(ctx, generation, conn, entry, resumed, reply),
         Err(_) => {
             {
                 let mut state = ctx.lock();
@@ -467,6 +577,7 @@ fn opened(
                 // The messages were written for the chat that did not open.
                 state.paused = state.next_id;
                 state.resume = None;
+                state.auto_resume = false;
                 state.session = None;
             }
             if let Err(message) = crate::session::open_session(ctx, generation, conn) {

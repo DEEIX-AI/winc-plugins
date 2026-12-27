@@ -243,7 +243,7 @@ fn describe(ctx: &Ctx, conn: &Connection, error: &AcpError) -> String {
         .to_owned()
 }
 
-/// Creates a session. The user is asked to sign in when the agent needs it.
+/// Creates or resumes a session. The user is asked to sign in when the agent needs it.
 pub fn open_session(ctx: &Ctx, generation: u64, conn: &Arc<Connection>) -> Result<(), String> {
     let (workspace, memory, provider_id) = {
         let state = ctx.lock();
@@ -257,6 +257,9 @@ pub fn open_session(ctx: &Ctx, generation: u64, conn: &Arc<Connection>) -> Resul
             state.provider.clone(),
         )
     };
+    if history::open_initial(ctx, generation, conn, &workspace) {
+        return Ok(());
+    }
     let reply = conn.request("session/new", json!({"cwd": workspace, "mcpServers": []}));
     let result = match reply {
         Ok(result) => result,

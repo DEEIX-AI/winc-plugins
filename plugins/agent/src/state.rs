@@ -323,6 +323,8 @@ pub struct State {
     pub unseen: bool,
     /// The past session to continue as soon as the agent is ready.
     pub resume: Option<HistoryEntry>,
+    /// Whether `resume` is an automatic startup/workspace restore that should fall back silently.
+    pub auto_resume: bool,
     /// The id of the chosen agent.
     pub provider: String,
     /// The agents of the picker.
@@ -444,6 +446,7 @@ impl State {
             chat: 0,
             unseen: false,
             resume: None,
+            auto_resume: false,
             provider: DEFAULT_AGENT.to_owned(),
             agents: Vec::new(),
             picking: false,
@@ -675,6 +678,7 @@ impl State {
         self.paused = 0;
         self.confirm = None;
         self.resume = None;
+        self.auto_resume = false;
         waiting
     }
 
