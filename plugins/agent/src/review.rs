@@ -424,7 +424,11 @@ impl State {
             let Some(report) = change.report.take() else {
                 continue;
             };
-            if let Some(known) = self.changes.iter_mut().find(|c| c.path == change.path) {
+            if let Some(known) = self
+                .changes
+                .iter_mut()
+                .find(|c| Path::new(&c.path) == Path::new(&change.path))
+            {
                 if let Some(own) = &mut known.report {
                     own.merge(report);
                 } else {
