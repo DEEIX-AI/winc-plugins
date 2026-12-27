@@ -1,4 +1,4 @@
-//! Run agents and manage their files on SSH hosts and in WSL distributions.
+//! Run agents and manage their files on SSH hosts, in WSL distributions and in Docker containers.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -175,14 +175,26 @@ fn control_path() -> Option<String> {
         .then(|| format!("{}/winc-%C", text.replace('%', "%%")))
 }
 
-/// Start in the distribution's home directory so WSL need not translate the plugin path.
-/// Unlike SSH, --exec does not start the user's shell.
+/// The local program and its arguments that run `script` on `target`.
+///
+/// WSL starts in the home directory of the distribution, so it need not translate the plugin
+/// path, and `--exec` does not start the shell of the user. In a container `sh` runs without a
+/// login profile, which can replace the `PATH` of the image.
 fn invocation(target: &str, tty: bool, script: &str) -> (&'static str, Vec<String>) {
     let command = format!("exec sh -c {}", sq(script));
     if let Some(distro) = target.strip_prefix("wsl=") {
         let login = format!(r#"exec "${{SHELL:-/bin/sh}}" -l -c {}"#, sq(&command));
         let args = ["~", "-d", distro, "--exec", "sh", "-c", &login];
         ("wsl.exe", args.into_iter().map(str::to_owned).collect())
+    } else if let Some(container) = target.strip_prefix("docker=") {
+        let flags = if tty { "-it" } else { "-i" };
+        if let Some((container, host)) = container.split_once('@') {
+            let words = format!("{} sh -c {}", sq(container), sq(script));
+            let command = format!("exec docker exec {flags} {words}");
+            return ("ssh", ssh_args(host, tty, &command));
+        }
+        let args = ["exec", flags, container, "sh", "-c", script];
+        ("docker", args.into_iter().map(str::to_owned).collect())
     } else {
         ("ssh", ssh_args(target, tty, &command))
     }
@@ -319,8 +331,10 @@ fn exec(target: &str, script: &str) -> Result<Ended, String> {
         .map_err(|error| error.to_string())?;
     let out = String::from_utf8_lossy(&output.stdout);
     let printed = out.split_once(&format!("{MARK}\n"));
-    // WSL can report startup errors on stdout before the script prints its marker.
-    if program == "wsl.exe" && printed.is_none() && !output.status.success() {
+    // WSL and Docker have no exit code of their own for a script that did not start, and WSL can
+    // report the error on stdout.
+    let ssh = program == "ssh" && !target.starts_with("docker=");
+    if !ssh && printed.is_none() && !output.status.success() {
         let err = String::from_utf8_lossy(&output.stderr);
         return Err(format!("{}\n{}", out.trim(), err.trim()).trim().to_owned());
     }

@@ -152,12 +152,17 @@ starts empty with a notice that it is a new one. Replayed
 file changes are shown on their tool calls but are not added to the list of changes under the
 chat. **New chat** always opens a fresh session.
 
-## WSL and SSH workspaces
+## WSL, Docker and SSH workspaces
 
 On Windows, opening a folder in WSL runs the agent, sign-in commands and terminals in the
 distribution you selected in Winc. The plugin uses `wsl.exe` directly. No SSH server is required.
 Install the tools your agent needs inside that distribution. Agent downloads are cached there
 under `~/.cache/winc-agent/agents`.
+
+When the workspace is a folder in a Docker container, the agent, sign-in commands and terminals run
+in that container through `docker exec`, on this machine or on the SSH host of the container. The
+container needs the same tools as an SSH host. Agents are cached inside it and are lost when it is
+removed.
 
 When the workspace is a folder on an SSH host, the agent runs on that host in that folder, so it
 sees the project files and the tools there. The plugin starts the local `ssh` program for the host

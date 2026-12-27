@@ -190,7 +190,7 @@ fn establish(
             state.memory.update(|memory| memory.provider = Some(id));
         }
     }
-    // The local SSH or WSL process starts in the plugin folder.
+    // The local SSH, WSL or Docker process starts in the plugin folder.
     let (spawned, cwd) = match &workspace.host {
         Some(host) => (
             remote::wrap(host, &workspace.path, &launch),
@@ -673,7 +673,7 @@ pub fn run_auth_terminal(ctx: &Ctx, at: usize) {
                 .any(|known| known.eq_ignore_ascii_case(name))
         })
         .collect();
-    // Winc opens local terminals, so run remote sign-in commands through SSH or WSL.
+    // Winc opens local terminals, so run remote sign-in commands through SSH, WSL or Docker.
     let (argv, cwd, env) = match &workspace.host {
         Some(host) => (
             remote::words_argv(host, &workspace.path, &argv, &env),
