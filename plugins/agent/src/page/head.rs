@@ -355,6 +355,17 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
             } else if state.workspace.is_some() {
                 children.push(button("retry".to_owned(), ctx.tr(UI_RECONNECT), true));
             }
+            if state
+                .workspace
+                .as_ref()
+                .is_some_and(|workspace| workspace.host.is_none())
+                && agent.readiness() == Some(Readiness::OnPath)
+            {
+                children.push(subtle_button(
+                    "install".to_owned(),
+                    ctx.tr(UI_DOWNLOAD_INSTALL),
+                ));
+            }
             if saved {
                 children.push(custom_command_line(state));
                 let mut edit = subtle_button("customedit".to_owned(), ctx.tr(UI_CUSTOM_EDIT));

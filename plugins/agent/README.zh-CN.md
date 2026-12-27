@@ -158,7 +158,9 @@ Claude Code、Codex、Gemini CLI 和自定义。
 ## 安装智能体
 
 插件会在后台从 `cdn.agentclientprotocol.com` 加载智能体列表（每天最多一次），并把各智能体的图标下载到
-插件文件夹内的 `.winc-agents/icons` 文件夹。首次启动以程序形式提供的智能体时，插件用 `curl` 下载程序，用 `shasum`、`sha256sum` 或 `certutil` 按列表中的 SHA-256 校验，再用 `tar` 解压。
+插件文件夹内的 `.winc-agents/icons` 文件夹。如果智能体的程序（例如 `opencode`）已在 `PATH` 中，插件会直接启动它，不会下载。
+如果它无法连接，例如版本太旧，可选择**重新连接**下方的**下载并安装**，改用插件自己的一份。
+否则，首次启动以程序形式提供的智能体时，插件用 `curl` 下载程序，用 `shasum`、`sha256sum` 或 `certutil` 按列表中的 SHA-256 校验，再用 `tar` 解压。
 程序、列表和插件记住的选择都保存在插件的数据文件夹中，macOS 和 Linux 上为 `~/.cache/winc-agent`，Windows 上为 `%LOCALAPPDATA%\winc-agent`，
 更新或移除插件后仍会保留。以 npm 包形式提供的智能体会在首次启动时用 `npm install` 安装到其中各自的文件夹，
 下载期间面板会给出提示。之后它们直接从该文件夹启动，不使用 `npx`，也不需要网络，新版本会替换旧版本。

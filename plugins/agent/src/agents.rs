@@ -1,6 +1,7 @@
 //! The agents the panel offers, the registry they come from, and how each one is installed
 //! and started.
 
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
@@ -88,6 +89,8 @@ pub enum Source {
 pub enum Readiness {
     /// The program is in the cache.
     Cached,
+    /// The program is not in the cache, but one with its name is on the PATH.
+    OnPath,
     /// The program is downloaded or installed the first time the agent starts.
     Downloads,
     /// The program is an npm package that is not installed and npm is not on the PATH.
@@ -116,6 +119,8 @@ impl AgentInfo {
                 let program = agents.join(folder).join(cmd.trim_start_matches("./"));
                 Some(if program.is_file() {
                     Readiness::Cached
+                } else if program_on_path(program_name(cmd)).is_some() {
+                    Readiness::OnPath
                 } else {
                     Readiness::Downloads
                 })
@@ -123,7 +128,7 @@ impl AgentInfo {
             Source::Npm { folder, package } => {
                 Some(if npm_program(&agents.join(folder), package).is_some() {
                     Readiness::Cached
-                } else if on_path(&command_file("npm")) {
+                } else if on_path(&[command_file("npm")]).is_some() {
                     Readiness::Downloads
                 } else {
                     Readiness::NeedsNode
@@ -133,10 +138,30 @@ impl AgentInfo {
     }
 }
 
-/// Whether a file named `name` is in a folder of the `PATH`.
-fn on_path(name: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(name).is_file()))
+/// The first file with one of the `names` in the folders of the `PATH`. Relative folders are
+/// skipped.
+fn on_path(names: &[String]) -> Option<PathBuf> {
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|dir| dir.is_absolute())
+        .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
+        .find(|path| path.is_file())
+}
+
+/// The program `name`, given without a Windows extension, on the `PATH`.
+fn program_on_path(name: &str) -> Option<PathBuf> {
+    on_path(&if cfg!(windows) {
+        vec![command_name(name), command_file(name)]
+    } else {
+        vec![name.to_owned()]
+    })
+}
+
+/// The name of the program `cmd` of the registry without its folder and Windows extension.
+fn program_name(cmd: &str) -> &str {
+    let name = cmd.rsplit(['/', '\\']).next().unwrap_or(cmd);
+    name.strip_suffix(".exe")
+        .or_else(|| name.strip_suffix(".cmd"))
+        .unwrap_or(name)
 }
 
 fn family_of(id: &str) -> Option<Family> {
@@ -316,9 +341,9 @@ pub fn needs_install(agent: &AgentInfo, workspace: &Workspace) -> bool {
         )
 }
 
-/// Makes the launch description of `agent`, installing it first when `allow_install` is true and
-/// it is not cached yet. `report` receives the step in progress; `cancelled` stops in-flight
-/// downloads and cleans up partial files.
+/// Makes the launch description of `agent`. A download that is not cached yet is taken from the
+/// `PATH`, or installed first when `allow_install` is true. `report` receives the step in
+/// progress; `cancelled` stops in-flight downloads and cleans up partial files.
 pub fn prepare(
     ctx: &Ctx,
     agent: &AgentInfo,
@@ -336,7 +361,15 @@ pub fn prepare(
         return remote::prepare(ctx, &host, agent, settings, report).map_err(PrepareError::Failed);
     }
     let mut launch = if agent.id == CUSTOM {
-        custom(ctx).map_err(PrepareError::Failed)?
+        let mut launch = custom(ctx).map_err(PrepareError::Failed)?;
+        // Windows adds only .exe to a bare name, and npm installs .cmd files.
+        if cfg!(windows)
+            && Path::new(&launch.program).file_name() == Some(OsStr::new(&launch.program))
+            && let Some(program) = program_on_path(&launch.program)
+        {
+            launch.program = program.to_string_lossy().into_owned();
+        }
+        launch
     } else {
         from_registry(
             ctx,
@@ -854,7 +887,8 @@ pub fn folder_label(id: &str, version: &str) -> String {
 
 /// Downloads the program of `binary` into the data folder, checks it against the checksum of
 /// the registry and unpacks it. Nothing is downloaded when the folder of this version exists.
-/// When that fails, the version that is already installed is used.
+/// Without `allow_install` the program on the `PATH` is used. When the download fails, the
+/// version that is already installed is used.
 fn install(
     ctx: &Ctx,
     (id, version, name): (&str, &str, &str),
@@ -868,6 +902,27 @@ fn install(
             ctx.format(ERROR_NO_DOWNLOAD, &[("name", name)]),
         ));
     };
+    let agents = data_dir().join("agents");
+    let label = folder_label(id, version);
+    let folder = agents.join(&label);
+    let start = |program: PathBuf| Launch {
+        program: program.to_string_lossy().into_owned(),
+        args: strings(&binary["args"]),
+        env: environment(&binary["env"]),
+        input: String::new(),
+    };
+    let launch = |folder: &Path| {
+        let program = folder.join(cmd.trim_start_matches("./"));
+        program.is_file().then(|| start(program))
+    };
+    if let Some(launch) = launch(&folder) {
+        return Ok(launch);
+    }
+    if !allow_install {
+        return program_on_path(program_name(cmd))
+            .map(start)
+            .ok_or(PrepareError::NeedsInstall);
+    }
     let Some(expected) = binary["sha256"]
         .as_str()
         .filter(|hash| hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()))
@@ -876,24 +931,6 @@ fn install(
             ctx.format(ERROR_NO_CHECKSUM, &[("name", name)]),
         ));
     };
-    let agents = data_dir().join("agents");
-    let label = folder_label(id, version);
-    let folder = agents.join(&label);
-    let launch = |folder: &Path| {
-        let program = folder.join(cmd.trim_start_matches("./"));
-        program.is_file().then(|| Launch {
-            program: program.to_string_lossy().into_owned(),
-            args: strings(&binary["args"]),
-            env: environment(&binary["env"]),
-            input: String::new(),
-        })
-    };
-    if let Some(launch) = launch(&folder) {
-        return Ok(launch);
-    }
-    if !allow_install {
-        return Err(PrepareError::NeedsInstall);
-    }
     let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
     if cancelled() {
         return Err(PrepareError::Cancelled);

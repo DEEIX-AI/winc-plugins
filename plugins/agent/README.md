@@ -235,7 +235,10 @@ empty, so a key from the environment is not used by accident.
 The plugin loads the list of agents from `cdn.agentclientprotocol.com` in the background, at most
 once a day, and downloads the icon of each agent into the `.winc-agents/icons` folder inside the
 plugin folder.
-The first time an agent that is a program starts, the plugin downloads the program with `curl`, checks
+When the program of an agent, such as `opencode`, is already on the `PATH`, the plugin starts that
+one and downloads nothing. If it does not connect, for example because it is too old, choose
+**Download and install** below **Reconnect** to use a copy of the plugin instead.
+Otherwise, the first time an agent that is a program starts, the plugin downloads the program with `curl`, checks
 its SHA-256 against the list with `shasum`, `sha256sum` or `certutil`, and unpacks it with `tar`.
 The program is kept in the data folder of the plugin, together with the list and the choices the
 plugin remembers. That folder is `~/.cache/winc-agent` on macOS and Linux and
