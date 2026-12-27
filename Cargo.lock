@@ -4290,7 +4290,7 @@ dependencies = [
 
 [[package]]
 name = "winc-ipynb"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "getrandom 0.3.4",
  "html-escape",
