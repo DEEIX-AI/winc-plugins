@@ -23,8 +23,6 @@ use winc_plugin::{Call, Fault, Handler, Host, Reply};
 const TAB: usize = 4;
 /// Characters shown of a branch.
 const MAX_BRANCH: usize = 40;
-/// Characters of the column with the times of the checks.
-const TIME: usize = 8;
 /// Lines of a diff in one text node, which allows 64 links.
 const CHUNK: usize = 60;
 /// Lines shown of a diff.
@@ -326,7 +324,14 @@ fn level(node: Value) -> Value {
 
 /// The question `text` above the `buttons` that answer it.
 fn ask(text: String, buttons: Vec<Value>) -> Value {
-    json!({"type":"box","gap":8,"children":[{"type":"text","text":text},row(buttons)]})
+    json!({
+        "type": "box",
+        "gap": 8,
+        "children": [
+            {"type": "text", "spans": [{"text": text, "bold": true}]},
+            row(buttons)
+        ]
+    })
 }
 
 fn row(children: Vec<Value>) -> Value {
@@ -389,30 +394,53 @@ fn verdict(host: &Host, verdict: Verdict) -> Value {
 /// The line below the title in the list.
 fn facts(host: &Host, s: &Summary) -> Vec<Value> {
     let mut spans = vec![
-        dim(format!("{}  ", s.name())),
+        dim(s.name()),
+        dim(" · "),
         json!(clip(&s.author, MAX_NAME)),
-        dim(format!("  {}", time(host, &s.updated))),
+        dim(format!(" · {}", time(host, &s.updated))),
     ];
     if !s.usual {
-        spans.push(dim(format!("  → {}", clip(&s.to, MAX_BRANCH))));
+        spans.push(dim(format!(" · → {}", clip(&s.to, MAX_BRANCH))));
     }
     if s.comments > 0 {
         let n = s.comments.to_string();
         let text = host.messages().format("comments", &[("n", &n)]);
-        spans.push(dim(format!("  {text}")));
+        spans.push(dim(format!(" · {text}")));
     }
     if let Some(v) = s.verdict {
-        spans.extend([json!("  "), verdict(host, v)]);
+        spans.extend([dim(" · "), verdict(host, v)]);
     }
     if let Some(checks) = s.checks {
         let (sign, color) = sign(checks);
-        spans.push(json!({"text":format!("  {sign} CI"),"fg":color}));
+        spans.push(dim(" · "));
+        spans.push(json!({"text":format!("{sign} CI"),"fg":color}));
     }
     for label in s.labels.iter().take(MAX_LABELS) {
         let label = clip(label, MAX_BRANCH);
-        spans.push(json!({"text":format!("  {label}"),"fg":"ansi:cyan"}));
+        spans.push(dim(" · "));
+        spans.push(json!({"text":label,"fg":"ansi:blue"}));
     }
     spans
+}
+
+/// The colored status dot for a pull request or issue.
+fn state_dot(state: State) -> Value {
+    let (dot, color, is_dim) = match state {
+        State::Open => ("●", Some("ansi:green"), false),
+        State::Draft => ("○", Some("ansi:yellow"), false),
+        State::Merged => ("●", Some("ansi:magenta"), false),
+        State::Closed => ("●", Some("ansi:red"), false),
+        State::Done => ("●", Some("ansi:magenta"), false),
+        State::Dropped => ("○", None, true),
+    };
+    let mut span = json!({"text": format!("{dot} ")});
+    if let Some(color) = color {
+        span["fg"] = color.into();
+    }
+    if is_dim {
+        span["dim"] = true.into();
+    }
+    span
 }
 
 /// The state of a pull request in its color.
@@ -1258,17 +1286,20 @@ impl View {
     /// Shows the page: the controls, the content, which scrolls between them, and the comment form.
     fn show(&mut self) {
         let head = match (&self.open, &self.topic) {
-            (Some(open), _) => vec![self.bar(&open.pull.url)],
-            (_, Some(topic)) => vec![self.bar(&topic.issue.url)],
+            (Some(open), _) => vec![self.bar(&open.pull.url), json!({"type":"separator"})],
+            (_, Some(topic)) => vec![self.bar(&topic.issue.url), json!({"type":"separator"})],
             _ => self.head(),
         };
         let (id, gap, nodes) = self.main();
         let foot = self.foot();
-        self.link.render(vec![
-            json!({"type":"box","children":head}),
+        let mut page = vec![
+            json!({"type":"box","gap":8,"children":head}),
             json!({"type":"box","id":id,"grow":true,"gap":gap,"children":nodes}),
-            json!({"type":"box","gap":8,"children":foot}),
-        ]);
+        ];
+        if !foot.is_empty() {
+            page.push(json!({"type":"box","gap":8,"children":foot}));
+        }
+        self.link.render(page);
     }
 
     /// The identifier, the gap and the nodes of the part that scrolls.
@@ -1284,7 +1315,7 @@ impl View {
                 nodes.extend(self.issue(topic));
                 (format!("i{}", topic.issue.summary.number), 12, nodes)
             }
-            _ => ("list".to_owned(), 4, self.entries()),
+            _ => ("list".to_owned(), 8, self.entries()),
         }
     }
 
@@ -1304,10 +1335,8 @@ impl View {
             (Some(open), _) => (&open.comment, self.verdicts(open)),
             (_, Some(topic)) => (&topic.comment, Vec::new()),
             _ if self.list.entries.is_empty() => return Vec::new(),
-            // The line keeps its place without a note.
-            _ => return vec![note.unwrap_or_else(|| muted(" "))],
+            _ => return note.into_iter().collect(),
         };
-        // The empty box moves the note down to the texts of the buttons.
         let mut line = vec![json!({"type":"box"})];
         line.extend(note);
         buttons.insert(0, json!({"type":"box","gap":4,"children":line}));
@@ -1356,16 +1385,55 @@ impl View {
     fn head(&self) -> Vec<Value> {
         let host = &self.link.host;
         if self.repos.is_empty() {
-            return vec![
-                muted(host.tr("norepo")),
-                row(vec![
-                    level(json!({"type":"input","id":"address","value":self.address,
-                        "placeholder":"https://github.com/owner/name"})),
-                    json!({"type":"button","id":"connect","primary":true,
-                        "text":host.tr("connect")}),
-                ]),
-            ];
+            return vec![json!({
+                "type": "box",
+                "style": "card",
+                "gap": 10,
+                "children": [
+                    {"type": "heading", "text": host.tr("page.review")},
+                    muted(host.tr("norepo")),
+                    row(vec![
+                        level(json!({"type":"input","id":"address","value":self.address,
+                            "placeholder":"https://github.com/owner/name"})),
+                        json!({"type":"button","id":"connect","primary":true,
+                            "text":host.tr("connect")}),
+                    ]),
+                ]
+            })];
         }
+        let kind = json!({
+            "type": "select",
+            "id": "kind",
+            "kind": "buttons",
+            "options": [host.tr("kind.pulls"), host.tr("kind.issues")],
+            "value": usize::from(self.issues),
+        });
+        let mut nav = vec![kind, json!({"type":"box"})];
+        if self.repos.len() > 1 {
+            let names: Vec<&str> = self.repos.iter().map(|r| r.path.as_str()).collect();
+            nav.push(json!({
+                "type": "select",
+                "id": "repo",
+                "kind": "dropdown",
+                "compact": true,
+                "icon": "winc:git-branch",
+                "options": names,
+                "value": self.repo,
+                "tooltip": host.tr("repo"),
+            }));
+        } else if let Some(repo) = self.repos.first() {
+            nav.push(json!({
+                "type": "box",
+                "gap": 4,
+                "children": [{"type":"box"}, muted(clip(&repo.path, MAX_BRANCH))]
+            }));
+        }
+        if self.issues && self.client.is_some() {
+            nav.push(self.small("new", "winc:add"));
+        }
+        nav.push(self.small("refresh", "winc:refresh"));
+        nav.extend(self.web());
+
         let filters: Vec<&str> = (self.filters().iter())
             .map(|filter| match filter {
                 Filter::Open => host.tr("filter.open"),
@@ -1376,28 +1444,25 @@ impl View {
                 Filter::Closed => host.tr("filter.closed"),
             })
             .collect();
-        let filter = json!({"type":"select","id":"filter","kind":"buttons","options":filters,
-            "value":self.filter});
-        let search = json!({"type":"input","id":"search","value":self.search,
-            "placeholder":host.tr("search"),"tooltip":host.tr("search.tip")});
-        let mut controls = vec![filter, level(search)];
-        if self.repos.len() > 1 {
-            let names: Vec<&str> = self.repos.iter().map(|r| r.path.as_str()).collect();
-            controls.push(
-                json!({"type":"select","id":"repo","options":names,"value":self.repo,
-                "tooltip":host.tr("repo")}),
-            );
-        }
-        if self.issues && self.client.is_some() {
-            controls.push(self.small("new", "winc:add"));
-        }
-        controls.push(self.small("refresh", "winc:refresh"));
-        controls.extend(self.web());
-        let mut pages = [json!({"type":"box"}), json!({"type":"box"})];
-        pages[usize::from(self.issues)] = row(controls);
-        vec![json!({"type":"tabs","id":"kind","children":pages,
-            "titles":[host.tr("kind.pulls"),host.tr("kind.issues")],
-            "selected":usize::from(self.issues)})]
+        let filter = json!({
+            "type": "select",
+            "id": "filter",
+            "kind": "buttons",
+            "options": filters,
+            "value": self.filter,
+        });
+        let search = json!({
+            "type": "input",
+            "id": "search",
+            "value": self.search,
+            "placeholder": host.tr("search"),
+            "tooltip": host.tr("search.tip"),
+        });
+        vec![
+            row(nav),
+            row(vec![filter, level(search)]),
+            json!({"type":"separator"}),
+        ]
     }
 
     /// The button with the icon of the platform, which opens the web page.
@@ -1439,29 +1504,37 @@ impl View {
         let s = &issue.summary;
         let about = json!([
             state(host, s.state),
-            dim(format!("  {}  ", s.name())),
-            clip(&s.author, MAX_NAME),
-            dim(format!("  {}", time(host, &s.updated)))
+            dim(format!(" · {} · ", s.name())),
+            json!({"text": clip(&s.author, MAX_NAME), "bold": true}),
+            dim(format!(" · {}", time(host, &s.updated)))
         ]);
         let mut nodes = vec![
             json!({"type":"heading","text":clip(&s.title, MAX_NAME * 2)}),
             json!({"type":"text","spans":about}),
         ];
+        let mut card = Vec::new();
         let mut spans = Vec::new();
         let assignees = issue.assignees.join(", ");
-        for (key, value) in [
-            ("labels", &s.labels.join(", ")),
-            ("assignees", &assignees),
-            ("milestone", &issue.milestone),
+        for (key, value, accent) in [
+            ("labels", s.labels.join(", "), true),
+            ("assignees", assignees, false),
+            ("milestone", issue.milestone.clone(), false),
         ] {
             if !value.is_empty() {
-                let gap = if spans.is_empty() { "" } else { "  ·  " };
-                spans.push(dim(format!("{gap}{}  ", host.tr(key))));
-                spans.push(json!(clip(value, MAX_NAME)));
+                if !spans.is_empty() {
+                    spans.push(dim("  ·  "));
+                }
+                spans.push(dim(format!("{} ", host.tr(key))));
+                let value = clip(&value, MAX_NAME);
+                spans.push(if accent {
+                    json!({"text": value, "fg": "ansi:blue"})
+                } else {
+                    json!(value)
+                });
             }
         }
         if !spans.is_empty() {
-            nodes.push(json!({"type":"text","spans":spans}));
+            card.push(json!({"type":"text","spans":spans}));
         }
         let button = |id: &str, name: &str| json!({"type":"button","id":id,"text":host.tr(name)});
         if topic.confirm {
@@ -1475,13 +1548,20 @@ impl View {
             buttons.push(button("dismiss", "cancel"));
             let number = s.name();
             let text = (host.messages()).format("issue.ask", &[("number", &number)]);
-            nodes.push(ask(text, buttons));
+            card.push(ask(text, buttons));
         } else {
+            let mut actions = Vec::new();
             for action in [Action::Close, Action::Reopen] {
                 if issue.actions.contains(&action) {
-                    nodes.push(row(vec![button(key(&action), key(&action))]));
+                    actions.push(button(key(&action), key(&action)));
                 }
             }
+            if !actions.is_empty() {
+                card.push(row(actions));
+            }
+        }
+        if !card.is_empty() {
+            nodes.push(json!({"type":"box","style":"card","gap":8,"children":card}));
         }
         nodes
     }
@@ -1489,9 +1569,7 @@ impl View {
     fn issue(&self, topic: &Topic) -> Vec<Value> {
         let issue = &topic.issue;
         let mut left = MAX_TEXT;
-        let mut nodes = vec![json!({"type":"separator"})];
-        nodes.extend(self.talk(&issue.body, issue.partial, &issue.comments, &mut left));
-        nodes
+        self.talk(&issue.body, issue.partial, &issue.comments, &mut left)
     }
 
     /// The nodes above the tabs of a pull request.
@@ -1499,17 +1577,16 @@ impl View {
         let host = &self.link.host;
         let pull = &open.pull;
         let s = &pull.summary;
-        let branches = format!(
-            "  {} → {}",
-            clip(&s.from, MAX_BRANCH),
-            clip(&s.to, MAX_BRANCH)
-        );
         let about = json!([
             state(host, s.state),
-            dim(format!("  {}  ", s.name())),
-            clip(&s.author, MAX_NAME),
-            dim(branches),
-            dim(format!("  {}", time(host, &s.updated)))
+            dim(format!(" · {} · ", s.name())),
+            json!({"text": clip(&s.author, MAX_NAME), "bold": true}),
+            dim(format!(
+                " · {} → {}",
+                clip(&s.from, MAX_BRANCH),
+                clip(&s.to, MAX_BRANCH)
+            )),
+            dim(format!(" · {}", time(host, &s.updated)))
         ]);
         let mut nodes = vec![
             json!({"type":"heading","text":clip(&s.title, MAX_NAME * 2)}),
@@ -1534,6 +1611,7 @@ impl View {
             };
             facts.push(json!({"text":host.tr(pull.merge.status),"fg":color}));
         }
+        let mut status_card = Vec::new();
         let mut spans = Vec::new();
         for fact in facts {
             if !spans.is_empty() {
@@ -1542,32 +1620,35 @@ impl View {
             spans.push(fact);
         }
         if !spans.is_empty() {
-            nodes.push(json!({"type":"text","spans":spans}));
+            status_card.push(json!({"type":"text","spans":spans}));
         }
         if let Some(confirm) = open.confirm {
-            nodes.push(self.confirm(open, confirm));
-            return nodes;
-        }
-        let mut actions_row = Vec::new();
-        if pull.actions.contains(&Action::Allow) {
-            let mut allow = self.button("allow", "winc:run");
-            allow["primary"] = true.into();
-            actions_row.push(allow);
-        }
-        if pull.merge.now || pull.merge.later {
-            actions_row.push(
-                json!({"type":"button","id":"merge","icon":"winc:git-branch",
-                "primary":pull.merge.ready,"text":host.tr("merge")}),
-            );
-        }
-        for action in &pull.actions {
-            if !matches!(action, Action::Allow | Action::Rerun | Action::Start) {
-                let id = key(action);
-                actions_row.push(json!({"type":"button","id":id,"text":host.tr(id)}));
+            status_card.push(self.confirm(open, confirm));
+        } else {
+            let mut actions_row = Vec::new();
+            if pull.actions.contains(&Action::Allow) {
+                let mut allow = self.button("allow", "winc:run");
+                allow["primary"] = true.into();
+                actions_row.push(allow);
+            }
+            if pull.merge.now || pull.merge.later {
+                actions_row.push(
+                    json!({"type":"button","id":"merge","icon":"winc:git-branch",
+                    "primary":pull.merge.ready,"text":host.tr("merge")}),
+                );
+            }
+            for action in &pull.actions {
+                if !matches!(action, Action::Allow | Action::Rerun | Action::Start) {
+                    let id = key(action);
+                    actions_row.push(json!({"type":"button","id":id,"text":host.tr(id)}));
+                }
+            }
+            if !actions_row.is_empty() {
+                status_card.push(row(actions_row));
             }
         }
-        if !actions_row.is_empty() {
-            nodes.push(row(actions_row));
+        if !status_card.is_empty() {
+            nodes.push(json!({"type":"box","style":"card","gap":8,"children":status_card}));
         }
         nodes
     }
@@ -1633,7 +1714,10 @@ impl View {
         let host = &self.link.host;
         let mut nodes: Vec<Value> = (self.list.entries.iter())
             .map(|s| {
-                let mut title = vec![json!({"text":clip(&s.title, MAX_NAME * 2),"bold":true})];
+                let mut title = vec![
+                    state_dot(s.state),
+                    json!({"text":clip(&s.title, MAX_NAME * 2),"bold":true}),
+                ];
                 if s.state == State::Draft {
                     title.push(json!({"text":format!("  {}", host.tr("state.draft")),
                         "fg":"ansi:yellow"}));
@@ -1641,20 +1725,45 @@ impl View {
                 if s.state == State::Dropped {
                     title.push(dim(format!("  {}", host.tr("state.dropped"))));
                 }
-                json!({"type":"box","id":format!("n{}", s.number),"click":true,"gap":2,"children":[
-                    {"type":"text","spans":title},{"type":"text","spans":facts(host, s)}]})
+                json!({
+                    "type": "box",
+                    "id": format!("n{}", s.number),
+                    "style": "card",
+                    "click": true,
+                    "gap": 6,
+                    "children": [
+                        {"type": "text", "spans": title},
+                        {"type": "text", "spans": facts(host, s)},
+                    ]
+                })
             })
             .collect();
         if let Some(text) = self.error() {
-            nodes.push(json!({"type":"text","tone":"error","text":text}));
+            nodes.push(json!({
+                "type": "box",
+                "style": "card",
+                "children": [{"type":"text","tone":"error","text":text}]
+            }));
         } else if nodes.is_empty() && self.waits {
-            nodes.push(muted(host.tr("busy")));
+            nodes.push(json!({
+                "type": "box",
+                "align": "center",
+                "children": [muted(host.tr("busy"))]
+            }));
         } else if nodes.is_empty() && self.client.is_some() {
             let key = if self.issues { "none.issues" } else { "none" };
-            nodes.push(muted(host.tr(key)));
+            nodes.push(json!({
+                "type": "box",
+                "align": "center",
+                "children": [muted(host.tr(key))]
+            }));
         }
         if self.list.next.is_some() {
-            nodes.push(json!({"type":"button","id":"more","text":host.tr("more")}));
+            nodes.push(json!({
+                "type": "box",
+                "align": "center",
+                "children": [{"type":"button","id":"more","text":host.tr("more")}]
+            }));
         }
         nodes
     }
@@ -1700,15 +1809,31 @@ impl View {
         if !buttons.is_empty() {
             nodes.push(row(buttons));
         }
-        let mut rows = Vec::new();
-        for (_, name) in &pull.waiting {
-            let name = clip(name, MAX_NAME);
-            let sign = format!("○{:TIME$}  ", "");
-            let label = format!("  {}", host.tr("waiting"));
-            rows.push(json!([{"text":sign,"fg":"ansi:yellow","bold":true},name,dim(label)]));
-        }
         if pull.checks.is_empty() && pull.waiting.is_empty() {
-            nodes.push(muted(host.tr("nochecks")));
+            nodes.push(json!({
+                "type": "box",
+                "align": "center",
+                "children": [muted(host.tr("nochecks"))]
+            }));
+            return nodes;
+        }
+        let mut groups: Vec<Vec<Value>> = Vec::new();
+        if !pull.waiting.is_empty() {
+            let waiting = pull
+                .waiting
+                .iter()
+                .map(|(_, name)| {
+                    json!({
+                        "type": "text",
+                        "spans": [
+                            {"text": "○ ", "fg": "ansi:yellow", "bold": true},
+                            clip(name, MAX_NAME),
+                            dim(format!(" · {}", host.tr("waiting"))),
+                        ]
+                    })
+                })
+                .collect();
+            groups.push(waiting);
         }
         for state in [
             Checks::Failed,
@@ -1716,19 +1841,25 @@ impl View {
             Checks::Passed,
             Checks::Skipped,
         ] {
-            let checks = pull.checks.iter().enumerate();
-            for (i, check) in checks.filter(|(_, check)| check.state == state) {
+            let mut group = Vec::new();
+            for (i, check) in pull
+                .checks
+                .iter()
+                .enumerate()
+                .filter(|(_, check)| check.state == state)
+            {
                 let (sign, color) = sign(state);
-                let time = check.seconds.filter(|s| *s > 0).map(duration);
-                let mut name = json!({"text":clip(&check.name, MAX_NAME)});
+                let mut name = json!({"text": clip(&check.name, MAX_NAME)});
                 if check.url.starts_with("https://") {
                     name["link"] = check.url.as_str().into();
                 }
                 let mut spans = vec![
-                    json!({"text":sign,"fg":color,"bold":true}),
-                    dim(format!("{:>TIME$}  ", time.unwrap_or_default())),
+                    json!({"text": format!("{sign} "), "fg": color, "bold": true}),
                     name,
                 ];
+                if let Some(secs) = check.seconds.filter(|s| *s > 0) {
+                    spans.push(dim(format!(" · {}", duration(secs))));
+                }
                 let label = check.label.to_lowercase().replace('_', " ");
                 let label = match label.as_str() {
                     "success" | "failure" | "failed" | "error" | "manual" => "",
@@ -1739,22 +1870,29 @@ impl View {
                     label => label,
                 };
                 if !label.is_empty() {
-                    spans.push(dim(format!("  {label}")));
+                    spans.push(dim(format!(" · {label}")));
                 }
                 if check.required {
-                    spans.push(dim(format!("  {}", host.tr("required"))));
+                    spans.push(dim(format!(" · {}", host.tr("required"))));
                 }
                 if check.job.is_some() {
-                    spans.push(json!("  "));
-                    spans.push(json!({"text":host.tr("play"),"link":format!("j{i}")}));
+                    spans.push(dim(" · "));
+                    spans.push(json!({"text": host.tr("play"), "link": format!("j{i}")}));
                 }
-                rows.push(spans.into());
+                group.push(json!({"type": "text", "spans": spans}));
+            }
+            if !group.is_empty() {
+                groups.push(group);
             }
         }
-        let rows = (rows.into_iter())
-            .map(|spans| json!({"type":"text","mono":true,"spans":spans}))
-            .collect::<Vec<_>>();
-        nodes.push(json!({"type":"box","gap":4,"children":rows}));
+        let mut card_children = Vec::new();
+        for (idx, group) in groups.into_iter().enumerate() {
+            if idx > 0 {
+                card_children.push(json!({"type": "separator"}));
+            }
+            card_children.push(json!({"type": "box", "gap": 6, "children": group}));
+        }
+        nodes.push(json!({"type":"box","style":"card","gap":10,"children":card_children}));
         nodes
     }
 
@@ -1762,10 +1900,10 @@ impl View {
     fn comment(&self, comment: &Comment, left: &mut usize) -> Vec<Value> {
         let mut spans = vec![
             json!({"text":clip(&comment.author, MAX_NAME),"bold":true}),
-            dim(format!("  {}", time(&self.link.host, &comment.at))),
+            dim(format!(" · {}", time(&self.link.host, &comment.at))),
         ];
         if let Some(v) = comment.verdict {
-            spans.extend([json!("  "), verdict(&self.link.host, v)]);
+            spans.extend([dim(" · "), verdict(&self.link.host, v)]);
         }
         let mut nodes = vec![json!({"type":"text","spans":spans})];
         let body = self.linked(&comment.body, MAX_COMMENT.min(*left));
@@ -1795,21 +1933,18 @@ impl View {
         left: &mut usize,
     ) -> Vec<Value> {
         let host = &self.link.host;
-        let card = |nodes: Vec<Value>| json!({"type":"box","style":"card","children":nodes});
+        let card =
+            |nodes: Vec<Value>| json!({"type":"box","style":"card","gap":8,"children":nodes});
         let body = self.linked(body, MAX_COMMENT);
-        let mut nodes = vec![match body.is_empty() {
+        let mut nodes = vec![card(vec![match body.is_empty() {
             true => muted(host.tr("nobody")),
             false => json!({"type":"markdown","source":body}),
-        }];
+        }])];
         if partial {
             nodes.push(muted(host.tr("partial")));
         }
         for comment in comments {
-            let children = self.comment(comment, left);
-            nodes.push(match children.len() {
-                1 => children[0].clone(),
-                _ => card(children),
-            });
+            nodes.push(card(self.comment(comment, left)));
         }
         nodes
     }
@@ -1825,11 +1960,16 @@ impl View {
                 let line = thread.spot.map(|spot| format!(":{}", spot.line));
                 let place = format!("{}{}", thread.path, line.unwrap_or_default());
                 if !open.files.iter().any(|file| file.path == thread.path) {
-                    let mut nodes = vec![self.thread(open, i, thread, left)];
-                    if !place.is_empty() {
-                        nodes.insert(0, json!({"type":"text","mono":true,"text":place}));
+                    let mut card = self.thread(open, i, thread, left);
+                    if !place.is_empty()
+                        && let Some(children) = card["children"].as_array_mut()
+                    {
+                        children.insert(
+                            0,
+                            json!({"type":"text","mono":true,"muted":true,"text":place}),
+                        );
                     }
-                    return Some(json!({"type":"box","gap":4,"children":nodes}));
+                    return Some(card);
                 }
                 let mut body = first.body.trim_start();
                 while let Some(hidden) = body.strip_prefix("<!--")
@@ -1838,16 +1978,25 @@ impl View {
                     body = after.trim_start();
                 }
                 let body = clip(body.lines().next().unwrap_or_default(), MAX_NAME);
-                Some(
-                    json!({"type":"box","id":format!("u{i}"),"click":true,"gap":2,"children":[
-                    {"type":"text","mono":true,"text":place},
-                    {"type":"text","spans":[{"text":clip(&first.author, MAX_NAME),"bold":true},
-                        dim(format!("  {body}"))]}]}),
-                )
+                Some(json!({
+                    "type": "box",
+                    "id": format!("u{i}"),
+                    "style": "card",
+                    "click": true,
+                    "gap": 4,
+                    "children": [
+                        {"type":"text","mono":true,"muted":true,"text":place},
+                        {"type":"text","spans":[
+                            {"text":clip(&first.author, MAX_NAME),"bold":true},
+                            dim(format!(" · {body}"))
+                        ]}
+                    ]
+                }))
             })
             .collect();
         if !threads.is_empty() {
             let n = threads.len().to_string();
+            nodes.push(json!({"type":"separator"}));
             nodes.push(json!({"type":"heading",
                 "text":host.messages().format("unresolved", &[("n", &n)])}));
             nodes.extend(threads);
@@ -1861,37 +2010,32 @@ impl View {
         let (n, all) = (viewed.to_string(), open.files.len().to_string());
         let text = (host.messages()).format("viewed", &[("n", &n), ("all", &all)]);
         let value = viewed as f64 / open.files.len().max(1) as f64;
-        let mut nodes = vec![json!({"type":"progress","value":value,"text":text})];
+        let mut nodes = vec![json!({
+            "type": "box",
+            "style": "card",
+            "gap": 6,
+            "children": [{"type":"progress","value":value,"text":text}]
+        })];
         if open.more {
             nodes.push(muted(host.tr("morefiles")));
         }
         let mut rows = Vec::new();
-        let name = |file: &File| {
-            file.path
-                .rsplit('/')
-                .next()
-                .unwrap_or_default()
-                .chars()
-                .count()
-        };
-        let widest = open.files.iter().map(name).max().unwrap_or_default();
-        let widest = widest.min(MAX_BRANCH);
-        let digits = |count: fn(&File) -> u64| {
-            let most = open.files.iter().map(count).max().unwrap_or_default();
-            most.to_string().len()
-        };
-        let (added, removed) = (digits(|file| file.added), digits(|file| file.removed));
-        let mut last = "";
+        let mut last: Option<&str> = None;
         for (i, file) in open.files.iter().enumerate() {
             let shown = open.file == Some(i);
             let (folder, name) = match file.path.rfind('/') {
                 Some(at) => file.path.split_at(at + 1),
                 None => ("", file.path.as_str()),
             };
-            if last != folder {
-                rows.push(json!({"type":"text","mono":true,"muted":true,"text":folder}));
+            if last != Some(folder) {
+                if last.is_some() {
+                    rows.push(json!({"type":"separator"}));
+                }
+                if !folder.is_empty() {
+                    rows.push(json!({"type":"text","mono":true,"muted":true,"text":folder}));
+                }
             }
-            last = folder;
+            last = Some(folder);
             let color = match file.status {
                 'A' => "ansi:green",
                 'D' => "ansi:red",
@@ -1900,18 +2044,14 @@ impl View {
             };
             let mut spans = vec![
                 json!({"text":if shown { "▾ " } else { "▸ " },"dim":true}),
-                json!({"text":format!("{} ", file.status),"fg":color}),
-                json!({"text":format!("{name:<widest$}"),"bold":true}),
+                json!({"text":format!("{} ", file.status),"fg":color,"bold":true}),
+                json!({"text":name,"bold":true}),
             ];
-            for (sign, count, width, color) in [
-                ('+', file.added, added, "ansi:green"),
-                ('−', file.removed, removed, "ansi:red"),
-            ] {
-                let text = match count {
-                    0 => String::new(),
-                    count => format!("{sign}{count}"),
-                };
-                spans.push(json!({"text":format!("  {text:>0$}", width + 1),"fg":color}));
+            if file.added > 0 {
+                spans.push(json!({"text":format!("  +{}", file.added),"fg":"ansi:green"}));
+            }
+            if file.removed > 0 {
+                spans.push(json!({"text":format!("  −{}", file.removed),"fg":"ansi:red"}));
             }
             if file.old_path != file.path {
                 spans.push(dim(format!("  ← {}", file.old_path)));
@@ -1930,23 +2070,26 @@ impl View {
                     "threads.done"
                 };
                 let text = (host.messages()).format(key, &[("n", &n), ("all", &all)]);
+                spans.push(dim(" · "));
                 spans.push(match unresolved {
-                    0 => dim(format!("  {text}")),
-                    _ => json!({"text":format!("  {text}"),"fg":"ansi:yellow"}),
+                    0 => dim(text),
+                    _ => json!({"text":text,"fg":"ansi:yellow"}),
                 });
             }
             rows.push(row(vec![
                 json!({"type":"checkbox","id":format!("v{i}"),"value":file.viewed,
                     "tooltip":host.tr("view.tip")}),
                 json!({"type":"box","id":format!("f{i}"),"click":true,"selected":shown,
-                    "children":[{"type":"text","mono":true,"muted":file.viewed,"spans":spans}]}),
+                    "children":[{"type":"text","muted":file.viewed,"spans":spans}]}),
             ]));
             if shown {
                 let diff = self.patch(open, file, left);
-                rows.push(json!({"type":"box","id":"patch","gap":8,"children":diff}));
+                rows.push(
+                    json!({"type":"box","id":"patch","style":"card","gap":10,"children":diff}),
+                );
             }
         }
-        nodes.push(json!({"type":"box","gap":2,"children":rows}));
+        nodes.push(json!({"type":"box","gap":4,"children":rows}));
         nodes
     }
 
@@ -2075,6 +2218,7 @@ impl View {
         if file.cut || shown.len() < lines.len() {
             nodes.push(muted(host.tr("cut")));
         }
+        nodes.push(json!({"type":"separator"}));
         nodes.push(row(vec![
             json!({"type":"button","id":"next","primary":true,"text":host.tr("next")}),
             self.button("diff", "winc:diff"),
