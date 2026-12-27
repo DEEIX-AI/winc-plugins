@@ -307,6 +307,10 @@ impl Agent {
             if let Some(at) = value {
                 run(ctx, move |ctx| chats::show(ctx, at));
             }
+        } else if id == page::TABS && params["property"] == "close" {
+            if let Some(at) = value {
+                run(ctx, move |ctx| chats::close_at(ctx, at));
+            }
         } else if id == "plan" && params["property"] == "selected" {
             let open = !params["value"].is_null();
             let mut state = ctx.lock();

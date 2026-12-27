@@ -17,9 +17,9 @@ const MAX_SHOWN: usize = 20;
 /// The keys the input handles while the list shows.
 pub const KEYS: [&str; 5] = ["up", "down", "tab", "enter", "escape"];
 /// The height of the list in logical pixels. A longer list scrolls.
-const LIST_HEIGHT: u32 = 240;
-/// The most bytes of a description, as a guard against the size limit of a node.
-const MAX_DESCRIPTION: usize = 1000;
+const LIST_HEIGHT: u32 = 220;
+/// Maximum characters shown for a command's inline description so each row stays one crisp line.
+const MAX_DESCRIPTION: usize = 52;
 
 /// The commands for the text typed in the input. A command whose name starts with the text
 /// after the slash comes first, then one that contains it. Nothing matches once a space follows
@@ -66,40 +66,38 @@ fn row_id(name: &str) -> String {
     format!("cmd:{name}")
 }
 
-/// A command: its name, with its description below in muted text. The whole row is one click
-/// target that inserts the command. Without that support the name is a link.
+/// A compact single-line command row: bold `/name` with its muted description inline.
 fn row(command: &AgentCommand, click: bool, selected: bool) -> Value {
-    let name = if click {
-        json!({
-            "type": "text",
-            "spans": [{"text": format!("/{}", command.name), "bold": true}],
-        })
-    } else {
-        json!({
-            "type": "text",
-            "spans": [{
-                "text": format!("/{}", command.name),
-                "bold": true,
-                "link": row_id(&command.name),
-            }],
-        })
-    };
-    let mut children = vec![name];
+    let mut name_span = json!({"text": format!("/{}", command.name), "bold": true});
+    if !click {
+        name_span["link"] = json!(row_id(&command.name));
+    }
+    let mut spans = vec![name_span];
     let description = command
         .description
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
     if !description.is_empty() {
-        let mut end = description.len().min(MAX_DESCRIPTION);
-        while !description.is_char_boundary(end) {
-            end -= 1;
-        }
-        children.push(json!({"type": "text", "muted": true, "text": &description[..end]}));
+        let short = if description.chars().count() > MAX_DESCRIPTION {
+            let cut: String = description
+                .chars()
+                .take(MAX_DESCRIPTION.saturating_sub(1))
+                .collect();
+            format!("{}…", cut.trim_end())
+        } else {
+            description
+        };
+        spans.push(json!({"text": format!("  {short}"), "dim": true}));
     }
-    let mut node = json!({"type": "box", "gap": 0, "children": children});
+    let mut node = json!({
+        "type": "box",
+        "gap": 0,
+        "children": [{"type": "text", "spans": spans}],
+    });
     if click {
         node["id"] = json!(row_id(&command.name));
+        node["style"] = json!("flush");
         node["click"] = json!(true);
         node["selected"] = json!(selected);
     }
@@ -133,7 +131,7 @@ pub fn node(ctx: &Ctx, state: &State) -> Value {
             "id": "commandrows",
             "float": "above",
             "maxHeight": LIST_HEIGHT,
-            "gap": 2,
+            "gap": 1,
             "children": rows,
         },
     ]})

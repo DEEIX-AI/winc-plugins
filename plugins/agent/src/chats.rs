@@ -427,6 +427,27 @@ pub fn open_history(ctx: &Ctx, index: usize) {
     }
 }
 
+/// Closes the tab at index `at`: prompts for confirmation if it would drop active work,
+/// otherwise closes it immediately without interrupting another active tab.
+pub fn close_at(ctx: &Ctx, at: usize) {
+    let target = {
+        let chats = ctx.chats();
+        if chats.list.len() <= 1 {
+            return;
+        }
+        chats.list.get(at).map(|chat| ctx.with(chat.state.clone()))
+    };
+    let Some(target) = target else {
+        return;
+    };
+    if target.lock().needs_close_confirm() {
+        show(ctx, at);
+        crate::confirm::close_chat(&target);
+    } else {
+        close(&target);
+    }
+}
+
 /// Closes the tab of the chat and ends its agent. The next one is shown. The last chat stays.
 pub fn close(ctx: &Ctx) {
     let id = ctx.lock().chat;

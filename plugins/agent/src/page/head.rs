@@ -4,10 +4,8 @@ use super::*;
 
 /// The width of the content of a panel that has not been resized.
 const CONTENT_WIDTH: f64 = 380.0;
-/// The room beside the tabs that the close button and the gap before it take.
-const CLOSE_ROOM: f64 = 32.0;
-/// The room that a tab takes beside its text.
-const TAB_ROOM: f64 = 17.0;
+/// The room that a closable tab takes beside its text (left pad + inline close button).
+const TAB_ROOM: f64 = 32.0;
 /// The least width of the text of a tab. With so many chats that not even this fits, the tabs
 /// take more lines and their texts are at most `WRAPPED_TEXT` wide.
 const LEAST_TEXT: f64 = 14.0;
@@ -80,20 +78,16 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
     let mut rows = vec![json!({"type": "box", "direction": "row", "gap": 4, "children": children})];
     if titles.len() > 1 {
         let empty = vec![json!({"type": "box", "gap": 0, "children": []}); titles.len()];
-        rows.push(
-            json!({"type": "box", "direction": "row", "gap": 4, "children": [
-                {"type": "box", "gap": 0, "children": [{
-                    "type": "tabs",
-                    "id": TABS,
-                    "bleed": true,
-                    "loading": working,
-                    "titles": titles,
-                    "selected": active,
-                    "children": empty,
-                }]},
-                icon_button("closechat", ctx.tr(UI_CLOSE_CHAT), CLOSE_ICON, false),
-            ]}),
-        );
+        rows.push(json!({
+            "type": "tabs",
+            "id": TABS,
+            "bleed": true,
+            "loading": working,
+            "closable": true,
+            "titles": titles,
+            "selected": active,
+            "children": empty,
+        }));
     } else {
         let divider = if working {
             json!({"type": "progress", "value": null, "bleed": true})
@@ -126,7 +120,7 @@ fn tab_titles(ctx: &Ctx) -> (Vec<String>, usize) {
         (mark, title)
     });
     let tabs: Vec<(&str, String)> = tabs.collect();
-    let room = chats.width.unwrap_or(CONTENT_WIDTH) - CLOSE_ROOM - TAB_ROOM * tabs.len() as f64;
+    let room = chats.width.unwrap_or(CONTENT_WIDTH) - TAB_ROOM * tabs.len() as f64;
     let widths = tabs
         .iter()
         .map(|(mark, title)| text_width(mark) + text_width(title));
