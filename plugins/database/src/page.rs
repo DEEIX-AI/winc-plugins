@@ -18,8 +18,18 @@ const FILE: &str = "database";
 /// The page of a database server.
 const SERVER: &str = "server";
 /// Node types the page uses.
-const NODES: [&str; 10] = [
-    "box", "tabs", "select", "input", "button", "table", "code", "markdown", "svg", "text",
+const NODES: [&str; 11] = [
+    "box",
+    "heading",
+    "select",
+    "input",
+    "button",
+    "table",
+    "code",
+    "svg",
+    "text",
+    "separator",
+    "progress",
 ];
 
 pub fn fault_key(_: Fault) -> &'static str {

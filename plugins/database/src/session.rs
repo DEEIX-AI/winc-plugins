@@ -490,11 +490,11 @@ impl Session {
             } else {
                 host.tr("object").to_owned()
             };
-            // The box takes the free width, so a long name keeps the buttons in the row.
             let select = json!({"type":"select","id":"object","compact":true,"icon":"winc:database",
                 "tooltip":tooltip,"options":options,"value":self.object});
-            head.push(column(0, json!([select])));
+            head.push(select);
         }
+        head.push(column(0, json!([])));
         head.push(icon("refresh", "winc:refresh", host.tr("refresh")));
         if matches!(self.source, Source::Server { .. }) {
             head.push(icon("disconnect", "icons/plug.svg", host.tr("disconnect")));
@@ -668,13 +668,20 @@ impl Session {
         let mut node = table(head, body);
         align(&mut node, 2, "center");
         align(&mut node, 4, "center");
-        let mut fields = vec![node];
+        let cols_title = (host.messages()).format(
+            "columns.heading",
+            &[("count", &grouped(columns.len() as u64))],
+        );
+        let mut fields = vec![muted(&cols_title), node];
         if columns.len() > rows {
             fields.push(muted(&more(host, "more", rows, columns.len())));
         }
 
         let mut right = match self.db.indexes(object, MAX_CELLS / 4 - 1) {
-            Ok((indexes, _)) if indexes.is_empty() => vec![muted(host.tr("indexes.none"))],
+            Ok((indexes, _)) if indexes.is_empty() => vec![
+                muted(host.tr("indexes.title")),
+                muted(host.tr("indexes.none")),
+            ],
             Ok((indexes, total)) => {
                 let shown = indexes.len();
                 let body = (indexes.into_iter())
@@ -683,7 +690,9 @@ impl Session {
                 let head = texts(&["index", "unique", "columns"]);
                 let mut node = table(head, body);
                 align(&mut node, 1, "center");
-                let mut nodes = vec![node];
+                let idx_title = (host.messages())
+                    .format("indexes.heading", &[("count", &grouped(total as u64))]);
+                let mut nodes = vec![muted(&idx_title), node];
                 if total > shown {
                     nodes.push(muted(&more(host, "more", shown, total)));
                 }
@@ -697,17 +706,16 @@ impl Session {
             Ok(statements) => {
                 let sql = (statements.join(";\n\n") + ";").replace('\r', "");
                 let sql = clip(&sql, MAX_DEFINITION);
-                let mut fence = "```".to_owned();
-                while sql.contains(&fence) {
-                    fence.push('`');
-                }
-                vec![json!({"type":"markdown","source":format!("{fence}sql\n{sql}\n{fence}")})]
+                vec![
+                    muted(host.tr("definition.heading")),
+                    json!({"type":"code","language":"sql","text":sql}),
+                ]
             }
             Err(e) => vec![Self::failure(link, number, &e)],
         });
         vec![row(
-            12,
-            json!([column(12, json!(fields)), column(12, json!(right))]),
+            16,
+            json!([column(8, json!(fields)), column(8, json!(right))]),
         )]
     }
 

@@ -33,43 +33,90 @@ impl Form {
         }
     }
 
-    /// Shows the fields on the left and the servers found on the right, or else examples.
+    /// Shows a calm, Winc-native connection form with discovered servers or examples below.
     pub fn render(&self, link: &Link) {
         let tr = |key| link.host.tr(key);
-        let card = |id: String, title: &str, about: &str| {
+        let item = |id: String, title: &str, about: &str| {
             let text = column(2, json!([{"type":"text","text":title}, muted(about)]));
-            json!({"type":"box","id":id,"style":"card","click":true,"activate":true,
-                "children":[text]})
+            json!({"type":"box","id":id,"click":true,"activate":true,"children":[text]})
         };
-        let mut cards: Vec<Value> = (self.found.iter().enumerate().take(MAX_FOUND))
-            .map(|(i, found)| {
-                let label = clip(&found.server.label(), MAX_ADDRESS);
-                let origin = clip(&format!("{} · {}", found.variable, found.file), MAX_ADDRESS);
-                card(format!("found-{i}"), &label, &origin)
-            })
-            .collect();
-        if cards.is_empty() {
-            let examples = EXAMPLES.iter().enumerate();
-            cards.extend(examples.map(|(i, (name, url))| card(format!("example-{i}"), name, url)));
+        let has_found = !self.found.is_empty();
+        let mut entries: Vec<Value> = if has_found {
+            (self.found.iter().enumerate().take(MAX_FOUND))
+                .map(|(i, found)| {
+                    let label = clip(&found.server.label(), MAX_ADDRESS);
+                    let origin = clip(&format!("{} · {}", found.variable, found.file), MAX_ADDRESS);
+                    item(format!("found-{i}"), &label, &origin)
+                })
+                .collect()
+        } else {
+            EXAMPLES
+                .iter()
+                .enumerate()
+                .map(|(i, (name, url))| item(format!("example-{i}"), name, url))
+                .collect()
+        };
+        let mut list = Vec::new();
+        for (i, entry) in entries.drain(..).enumerate() {
+            if i > 0 {
+                list.push(json!({"type":"separator"}));
+            }
+            list.push(entry);
         }
-        link.render(true, |shown| {
-            let mut fields = vec![
-                json!({"type":"input","id":"url","value":self.url,"placeholder":tr("address")}),
-                json!({"type":"input","id":"password","kind":"password","value":self.password,
-                    "placeholder":tr("password")}),
-                row(
-                    8,
+        link.render(false, |shown| {
+            let form_card = json!({
+                "type": "box",
+                "style": "card",
+                "gap": 10,
+                "children": [
+                    {
+                        "type": "input",
+                        "id": "url",
+                        "label": tr("address"),
+                        "value": self.url,
+                        "placeholder": tr("address.placeholder")
+                    },
+                    {
+                        "type": "input",
+                        "id": "password",
+                        "kind": "password",
+                        "label": tr("password"),
+                        "value": self.password,
+                        "placeholder": tr("password.placeholder")
+                    },
+                    row(
+                        8,
+                        json!([
+                            column(0, json!([])),
+                            shown.status(link, ""),
+                            {"type":"button","id":"connect","text":tr("connect"),"primary":true}
+                        ]),
+                    ),
+                ]
+            });
+            let mut nodes = vec![
+                column(
+                    4,
                     json!([
-                        {"type":"button","id":"connect","text":tr("connect"),"primary":true},
-                        shown.status(link, ""),
+                        {"type":"heading","text":tr("connect.title")},
+                        muted(tr("connect.subtitle")),
                     ]),
                 ),
+                shown.divider(),
+                form_card,
             ];
-            fields.extend(self.error.as_deref().map(error));
-            json!([row(
-                24,
-                json!([column(12, json!(fields)), column(8, json!(cards))])
-            )])
+            if let Some(err) = self.error.as_deref() {
+                nodes.push(error(err));
+            }
+            if !list.is_empty() {
+                let heading = if has_found {
+                    tr("connect.found")
+                } else {
+                    tr("connect.examples")
+                };
+                nodes.push(column(6, json!([muted(heading), column(2, json!(list))])));
+            }
+            json!([column(14, json!(nodes))])
         });
     }
 

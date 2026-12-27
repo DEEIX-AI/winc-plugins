@@ -23,8 +23,6 @@ const WIDE: u64 = 1200;
 /// How long a page keeps its size before its content is fitted to it. Winc reports the sizes of a
 /// page that is being resized at least 100 ms apart.
 const RESIZED_AFTER: Duration = Duration::from_millis(200);
-/// The height around the region of the query field: the rows above and below it and the gaps.
-const AROUND: u64 = 174;
 /// The space at both sides of a table cell in logical pixels.
 const CELL: usize = 18;
 /// The least width of a column with longer text. Winc breaks the text of a wider column into lines.
@@ -171,9 +169,9 @@ pub fn row(gap: u32, children: Value) -> Value {
     json!({"type":"box","direction":"row","gap":gap,"children":children})
 }
 
-/// A square button with only an icon.
+/// A square ghost button with only an icon.
 pub fn icon(id: &str, icon: &str, text: &str) -> Value {
-    json!({"type":"button","id":id,"icon":icon,"compact":true,"text":text,"tooltip":text})
+    json!({"type":"button","id":id,"icon":icon,"compact":true,"subtle":true,"text":text,"tooltip":text})
 }
 
 /// A line of text at the middle of the buttons beside it.
@@ -270,34 +268,28 @@ pub fn alarm(host: &Host, text: &str) {
 }
 
 impl Shown {
-    /// The box that says that the tab is busy, or else shows `note`.
+    /// 1px hairline divider at rest, seamlessly becoming a 2px zero-shift loading bar while busy.
+    pub fn divider(&self) -> Value {
+        let mut node = if self.working {
+            json!({"type":"progress","value":null})
+        } else {
+            json!({"type":"separator"})
+        };
+        node["id"] = "divider".into();
+        node
+    }
+
+    /// The box that shows Cancel while a cancellable job runs, or else shows `note`.
     pub fn status(&self, link: &Link, note: &str) -> Value {
         let children = if self.working && lock(&link.stop).is_some() {
             let text = link.host.tr("cancel");
-            json!([{"type":"button","id":"cancel","icon":"winc:stop","text":text}])
-        } else if self.working {
-            json!([beside(link.host.tr("busy"))])
+            json!([{"type":"button","id":"cancel","icon":"winc:stop","subtle":true,"text":text}])
         } else if note.is_empty() {
             json!([])
         } else {
             json!([beside(note)])
         };
         json!({"type":"box","id":"status","children":children})
-    }
-
-    /// The color of a field as the background of the region of the query field, with round corners.
-    /// It has the size of the region, or covers more while the page is being resized.
-    fn shade(&self) -> Value {
-        let step = |side: u64| side.next_multiple_of(200);
-        let most = self.size.most.map(|most| (step(most.0), step(most.1)));
-        let (width, height) = most.unwrap_or(self.size.fit);
-        let (width, height) = (width.max(1), height.saturating_sub(AROUND).max(1));
-        let source = format!(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {width} {height}\">\
-             <rect width=\"{width}\" height=\"{height}\" rx=\"6\" \
-             fill=\"currentColor\" fill-opacity=\".05\"/></svg>"
-        );
-        json!({"type":"svg","source":source,"width":width,"height":height,"alt":""})
     }
 
     /// The nodes in the region of the open view, except for the query field.
@@ -329,13 +321,11 @@ impl Shown {
                 let field = json!({"type":"input","id":format!("filter-{}", self.filter_id),
                     "placeholder":tr("filter"),"tooltip":tr("filter.tip"),"value":self.filter,
                     "disabled":data.unsearchable});
-                children.push(row(
-                    0,
-                    json!([
-                        column(2, json!([column(0, json!([])), field])),
-                        space(1, BUTTON),
-                    ]),
-                ));
+                let mut bar = vec![field];
+                if let Some(sort) = &data.sort {
+                    bar.push(sort.clone());
+                }
+                children.push(row(8, json!(bar)));
                 let id = format!("rows-{}", data.region);
                 children.push(region(&id, &fitted(self.body(), &self.size)));
                 pager = &data.pager;
@@ -346,14 +336,17 @@ impl Shown {
                     json!([
                         {"type":"button","id":"run","icon":"winc:run","text":tr("run"),
                             "tooltip":"Shift+Enter","primary":true},
-                        icon("load", "winc:file-code", tr("load")),
+                        {"type":"button","id":"load","icon":"winc:file-code","subtle":true,
+                            "text":tr("load"),"tooltip":tr("load")},
+                        column(0, json!([])),
+                        beside(tr("run.hint")),
                     ]),
                 ));
                 let field = json!({"type":"code","id":format!("sql-{}", self.sql_id),
                     "language":"sql","editable":true,"text":self.sql});
                 let mut editor = region("below", &[field]);
+                editor["style"] = "card".into();
                 editor["click"] = true.into();
-                editor["backdrop"] = self.shade();
                 children.push(editor);
             }
             _ => {
@@ -365,24 +358,29 @@ impl Shown {
             json!([self.status(link, self.note()), space(1, BUTTON)]),
         )];
         line.extend_from_slice(pager);
-        children.push(row(8, json!(line)));
-        json!({"type":"box","grow":true,"gap":12,"children":children})
+        children.push(column(
+            8,
+            json!([{"type":"separator"}, row(8, json!(line))]),
+        ));
+        json!({"type":"box","grow":true,"gap":10,"children":children})
     }
 
-    /// The whole page of an open database.
+    /// The whole page of an open database: a single calm header row above the active view.
     fn page(&self, link: &Link) -> Value {
         let mut head = self.head.clone();
-        if let (DATA, Some(data)) = (self.view, &self.data)
-            && !head.is_empty()
-        {
-            head.splice(1..1, data.sort.clone());
+        let switcher = json!({
+            "type": "select",
+            "kind": "buttons",
+            "id": "view",
+            "options": TABS.map(|k| link.host.tr(k)),
+            "value": self.view
+        });
+        if !head.is_empty() {
+            head.insert(1, switcher);
         }
-        let tabs = json!({"type":"tabs","id":"view","selected":self.view,
-            "titles":TABS.map(|k| link.host.tr(k)),
-            "children":TABS.map(|_| column(0, json!([])))});
-        json!({"type":"box","id":"all","grow":true,"gap":12,"children":[
-            row(8, json!(head)),
-            {"type":"box","grow":true,"gap":12,"children":[tabs, self.content(link)]},
+        json!({"type":"box","id":"all","grow":true,"gap":10,"children":[
+            column(8, json!([row(8, json!(head)), self.divider()])),
+            self.content(link),
         ]})
     }
 }
@@ -448,12 +446,8 @@ impl Link {
     /// Keeps the size of the page from an event and fits the page to it.
     pub fn resized(self: &Arc<Self>, p: &Value) {
         let mut shown = self.shown();
-        let shade = shown.shade();
         if !shown.size.resized(p) {
             return;
-        }
-        if shown.view == QUERY && !shown.head.is_empty() && shown.shade() != shade {
-            self.update("all", shown.page(self));
         }
         let count = shown.size.count;
         self.settled(move |link, shown| {
@@ -462,7 +456,7 @@ impl Link {
             }
             let before = fitted(shown.body(), &shown.size);
             shown.size.settle();
-            let changed = shown.view == QUERY || fitted(shown.body(), &shown.size) != before;
+            let changed = fitted(shown.body(), &shown.size) != before;
             if changed && !shown.head.is_empty() {
                 link.update("all", shown.page(link));
             }
@@ -563,9 +557,14 @@ impl Link {
             }
             let status = shown.status(&link, "");
             if shown.rendered {
+                link.update("divider", shown.divider());
                 link.update("status", status);
             } else {
-                let nodes = json!([{"type":"box","grow":true,"children":[]}, status]);
+                let nodes = json!([
+                    shown.divider(),
+                    {"type":"box","grow":true,"children":[]},
+                    status,
+                ]);
                 link.send("winc/render", json!({"width":"wide","nodes":nodes}));
             }
         });
@@ -577,6 +576,7 @@ impl Link {
         (shown.job, shown.running) = (None, false);
         if std::mem::take(&mut shown.working) {
             let status = shown.status(self, shown.note());
+            self.update("divider", shown.divider());
             self.update("status", status);
         }
     }

@@ -223,14 +223,20 @@ impl Link {
             return;
         };
         let title = (self.host.messages()).format("result.title", &[("name", &shown.title)]);
-        let note = if shown.running {
-            self.host.tr("busy")
+        let divider = if shown.running {
+            json!({"type":"progress","value":null})
         } else {
-            &shown.note
+            json!({"type":"separator"})
         };
+        let note = if shown.running { "" } else { &shown.note };
+        let footer = crate::link::column(
+            8,
+            json!([{"type":"separator"}, row(0, json!([beside(note), space(1, BUTTON)]))]),
+        );
         let nodes = json!([
+            divider,
             {"type":"box","id":"result","grow":true,"children":fitted(&shown.result, &shown.result_size)},
-            row(0, json!([beside(note), space(1, BUTTON)])),
+            footer,
         ]);
         send(&self.host, tab, "winc/setTitle", json!({"title":title}));
         let params = json!({"width":"wide","nodes":nodes});
