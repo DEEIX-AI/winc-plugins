@@ -308,9 +308,8 @@ impl Shown {
         }
     }
 
-    /// The controls, the region and the bottom line of the open view.
+    /// The main scrolling region and optional compact bottom status/pager bar.
     fn content(&self, link: &Link) -> Value {
-        let tr = |key| link.host.tr(key);
         let region = |id: &str, body: &[Value]| json!({"type":"box","id":id,"grow":true,"gap":12,"children":body});
         let none = Data::default();
         let mut children = Vec::new();
@@ -318,30 +317,11 @@ impl Shown {
         match self.view {
             DATA => {
                 let data = self.data.as_ref().unwrap_or(&none);
-                let field = json!({"type":"input","id":format!("filter-{}", self.filter_id),
-                    "placeholder":tr("filter"),"tooltip":tr("filter.tip"),"value":self.filter,
-                    "disabled":data.unsearchable});
-                let mut bar = vec![field];
-                if let Some(sort) = &data.sort {
-                    bar.push(sort.clone());
-                }
-                children.push(row(8, json!(bar)));
                 let id = format!("rows-{}", data.region);
                 children.push(region(&id, &fitted(self.body(), &self.size)));
                 pager = &data.pager;
             }
             QUERY => {
-                children.push(row(
-                    8,
-                    json!([
-                        {"type":"button","id":"run","icon":"winc:run","text":tr("run"),
-                            "tooltip":"Shift+Enter","primary":true},
-                        {"type":"button","id":"load","icon":"winc:file-code","subtle":true,
-                            "text":tr("load"),"tooltip":tr("load")},
-                        column(0, json!([])),
-                        beside(tr("run.hint")),
-                    ]),
-                ));
                 let field = json!({"type":"code","id":format!("sql-{}", self.sql_id),
                     "language":"sql","editable":true,"text":self.sql});
                 let mut editor = region("below", &[field]);
@@ -353,33 +333,71 @@ impl Shown {
                 children.push(region("structure", &fitted(self.body(), &self.size)));
             }
         }
-        let mut line = vec![row(
-            0,
-            json!([self.status(link, self.note()), space(1, BUTTON)]),
-        )];
-        line.extend_from_slice(pager);
-        children.push(column(
-            8,
-            json!([{"type":"separator"}, row(8, json!(line))]),
-        ));
+        let note = self.note();
+        let has_footer =
+            !note.is_empty() || !pager.is_empty() || (self.working && lock(&link.stop).is_some());
+        if has_footer {
+            let mut line = vec![row(0, json!([self.status(link, note), space(1, BUTTON)]))];
+            line.extend_from_slice(pager);
+            children.push(column(
+                8,
+                json!([{"type":"separator"}, row(8, json!(line))]),
+            ));
+        } else {
+            children.push(self.status(link, ""));
+        }
         json!({"type":"box","grow":true,"gap":10,"children":children})
     }
 
-    /// The whole page of an open database: a single calm header row above the active view.
+    /// The whole page of an open database: one single clean 28px header bar above the active view.
     fn page(&self, link: &Link) -> Value {
-        let mut head = self.head.clone();
+        let tr = |key| link.host.tr(key);
         let switcher = json!({
             "type": "select",
             "kind": "buttons",
             "id": "view",
-            "options": TABS.map(|k| link.host.tr(k)),
+            "options": TABS.map(tr),
             "value": self.view
         });
-        if !head.is_empty() {
-            head.insert(1, switcher);
+        // `self.head` holds [object_or_empty, refresh, disconnect?].
+        let mut bar = vec![switcher];
+        if let Some(first) = self.head.first() {
+            bar.push(first.clone());
+        }
+        bar.push(column(0, json!([])));
+        match self.view {
+            DATA => {
+                let unsearchable = self.data.as_ref().is_some_and(|d| d.unsearchable);
+                bar.push(json!({
+                    "type": "input",
+                    "id": format!("filter-{}", self.filter_id),
+                    "placeholder": tr("filter"),
+                    "tooltip": tr("filter.tip"),
+                    "value": self.filter,
+                    "disabled": unsearchable
+                }));
+                if let Some(sort) = self.data.as_ref().and_then(|d| d.sort.as_ref()) {
+                    bar.push(sort.clone());
+                }
+            }
+            QUERY => {
+                bar.push(icon("load", "winc:file-code", tr("load")));
+                bar.push(json!({
+                    "type": "button",
+                    "id": "run",
+                    "icon": "winc:run",
+                    "text": tr("run"),
+                    "tooltip": "Shift+Enter",
+                    "primary": true
+                }));
+            }
+            _ => {}
+        }
+        if self.head.len() > 1 {
+            bar.extend_from_slice(&self.head[1..]);
         }
         json!({"type":"box","id":"all","grow":true,"gap":10,"children":[
-            column(8, json!([row(8, json!(head)), self.divider()])),
+            column(8, json!([row(8, json!(bar)), self.divider()])),
             self.content(link),
         ]})
     }

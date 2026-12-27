@@ -1,7 +1,7 @@
 //! An open database: its tables, the rows shown and the queries.
 
 use crate::db::{Cell, Column, Database, MAX_CELL, MAX_COUNT, Object, Output, Query, Result, clip};
-use crate::link::{DATA, Data, Link, QUERY, alarm, beside, column, error, icon, lock, muted, row};
+use crate::link::{DATA, Data, Link, QUERY, alarm, beside, error, icon, lock, muted};
 use crate::server::Server;
 use crate::sqlite::{self, Db, OpenError};
 use serde_json::{Value, json};
@@ -494,7 +494,6 @@ impl Session {
                 "tooltip":tooltip,"options":options,"value":self.object});
             head.push(select);
         }
-        head.push(column(0, json!([])));
         head.push(icon("refresh", "winc:refresh", host.tr("refresh")));
         if matches!(self.source, Source::Server { .. }) {
             head.push(icon("disconnect", "icons/plug.svg", host.tr("disconnect")));
@@ -668,20 +667,13 @@ impl Session {
         let mut node = table(head, body);
         align(&mut node, 2, "center");
         align(&mut node, 4, "center");
-        let cols_title = (host.messages()).format(
-            "columns.heading",
-            &[("count", &grouped(columns.len() as u64))],
-        );
-        let mut fields = vec![muted(&cols_title), node];
+        let mut nodes = vec![node];
         if columns.len() > rows {
-            fields.push(muted(&more(host, "more", rows, columns.len())));
+            nodes.push(muted(&more(host, "more", rows, columns.len())));
         }
 
-        let mut right = match self.db.indexes(object, MAX_CELLS / 4 - 1) {
-            Ok((indexes, _)) if indexes.is_empty() => vec![
-                muted(host.tr("indexes.title")),
-                muted(host.tr("indexes.none")),
-            ],
+        match self.db.indexes(object, MAX_CELLS / 4 - 1) {
+            Ok((indexes, _)) if indexes.is_empty() => {}
             Ok((indexes, total)) => {
                 let shown = indexes.len();
                 let body = (indexes.into_iter())
@@ -690,33 +682,24 @@ impl Session {
                 let head = texts(&["index", "unique", "columns"]);
                 let mut node = table(head, body);
                 align(&mut node, 1, "center");
-                let idx_title = (host.messages())
-                    .format("indexes.heading", &[("count", &grouped(total as u64))]);
-                let mut nodes = vec![muted(&idx_title), node];
+                nodes.push(node);
                 if total > shown {
                     nodes.push(muted(&more(host, "more", shown, total)));
                 }
-                nodes
             }
-            Err(e) => vec![Self::failure(link, number, &e)],
-        };
+            Err(e) => nodes.push(Self::failure(link, number, &e)),
+        }
 
-        right.extend(match self.db.sql(object) {
-            Ok(statements) if statements.is_empty() => Vec::new(),
+        match self.db.sql(object) {
+            Ok(statements) if statements.is_empty() => {}
             Ok(statements) => {
                 let sql = (statements.join(";\n\n") + ";").replace('\r', "");
                 let sql = clip(&sql, MAX_DEFINITION);
-                vec![
-                    muted(host.tr("definition.heading")),
-                    json!({"type":"code","language":"sql","text":sql}),
-                ]
+                nodes.push(json!({"type":"code","language":"sql","text":sql}));
             }
-            Err(e) => vec![Self::failure(link, number, &e)],
-        });
-        vec![row(
-            16,
-            json!([column(8, json!(fields)), column(8, json!(right))]),
-        )]
+            Err(e) => nodes.push(Self::failure(link, number, &e)),
+        }
+        nodes
     }
 
     /// Runs the text of the query field.

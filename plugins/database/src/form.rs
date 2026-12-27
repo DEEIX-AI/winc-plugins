@@ -33,15 +33,14 @@ impl Form {
         }
     }
 
-    /// Shows a calm, Winc-native connection form with discovered servers or examples below.
+    /// Minimalist Winc-native server connection screen: clean inputs above flat quick-connect rows.
     pub fn render(&self, link: &Link) {
         let tr = |key| link.host.tr(key);
         let item = |id: String, title: &str, about: &str| {
             let text = column(2, json!([{"type":"text","text":title}, muted(about)]));
             json!({"type":"box","id":id,"click":true,"activate":true,"children":[text]})
         };
-        let has_found = !self.found.is_empty();
-        let mut entries: Vec<Value> = if has_found {
+        let mut entries: Vec<Value> = if !self.found.is_empty() {
             (self.found.iter().enumerate().take(MAX_FOUND))
                 .map(|(i, found)| {
                     let label = clip(&found.server.label(), MAX_ADDRESS);
@@ -64,59 +63,37 @@ impl Form {
             list.push(entry);
         }
         link.render(false, |shown| {
-            let form_card = json!({
-                "type": "box",
-                "style": "card",
-                "gap": 10,
-                "children": [
-                    {
-                        "type": "input",
-                        "id": "url",
-                        "label": tr("address"),
-                        "value": self.url,
-                        "placeholder": tr("address.placeholder")
-                    },
-                    {
-                        "type": "input",
-                        "id": "password",
-                        "kind": "password",
-                        "label": tr("password"),
-                        "value": self.password,
-                        "placeholder": tr("password.placeholder")
-                    },
-                    row(
-                        8,
-                        json!([
-                            column(0, json!([])),
-                            shown.status(link, ""),
-                            {"type":"button","id":"connect","text":tr("connect"),"primary":true}
-                        ]),
-                    ),
-                ]
-            });
             let mut nodes = vec![
-                column(
-                    4,
+                json!({
+                    "type": "input",
+                    "id": "url",
+                    "value": self.url,
+                    "placeholder": tr("address.placeholder")
+                }),
+                json!({
+                    "type": "input",
+                    "id": "password",
+                    "kind": "password",
+                    "value": self.password,
+                    "placeholder": tr("password")
+                }),
+                row(
+                    8,
                     json!([
-                        {"type":"heading","text":tr("connect.title")},
-                        muted(tr("connect.subtitle")),
+                        column(0, json!([])),
+                        shown.status(link, ""),
+                        {"type":"button","id":"connect","text":tr("connect"),"primary":true}
                     ]),
                 ),
-                shown.divider(),
-                form_card,
             ];
             if let Some(err) = self.error.as_deref() {
                 nodes.push(error(err));
             }
+            nodes.push(shown.divider());
             if !list.is_empty() {
-                let heading = if has_found {
-                    tr("connect.found")
-                } else {
-                    tr("connect.examples")
-                };
-                nodes.push(column(6, json!([muted(heading), column(2, json!(list))])));
+                nodes.push(column(2, json!(list)));
             }
-            json!([column(14, json!(nodes))])
+            json!([column(12, json!(nodes))])
         });
     }
 

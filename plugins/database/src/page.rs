@@ -18,9 +18,8 @@ const FILE: &str = "database";
 /// The page of a database server.
 const SERVER: &str = "server";
 /// Node types the page uses.
-const NODES: [&str; 11] = [
+const NODES: [&str; 10] = [
     "box",
-    "heading",
     "select",
     "input",
     "button",
