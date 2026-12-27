@@ -56,8 +56,16 @@
   "cancelled": "Cancelled",
   "connect": "Connect",
   "connect.failed": "Cannot connect: {reason}",
-  "address": "Address",
-  "address.placeholder": "postgres://user@localhost:5432/database",
+  "connect.found": "Connections in Workspace",
+  "mode.url": "URL",
+  "host": "Host",
+  "port": "Port",
+  "user": "Username",
+  "database": "Database",
+  "optional": "Optional",
+  "address": "Connection URL",
+  "address.placeholder": "postgres://user:password@localhost:5432/database",
   "password": "Password",
+  "badhost": "Enter a valid host and port.",
   "badurl": "Enter an address like postgres://user@localhost:5432/database."
 }

@@ -1,147 +1,332 @@
-//! The fields for the address of a server.
+//! Structured Navicat/TablePlus-style server connection screen with URL mode and workspace
+//! auto-discovery.
 
 use crate::db::clip;
-use crate::link::{Link, column, error, row};
+use crate::link::{Link, column, error, muted, row};
 use crate::server::{self, Found, Server};
 use serde_json::{Value, json};
 use std::path::Path;
 
-/// Servers listed from files.
+/// Servers listed from workspace `.env` files.
 const MAX_FOUND: usize = 20;
-/// Addresses that a click puts into the first field.
-const EXAMPLES: [(&str, &str); 2] = [
-    ("PostgreSQL", "postgres://postgres@localhost:5432/postgres"),
-    ("MySQL · MariaDB", "mysql://root@localhost:3306"),
-];
 /// Characters shown of an address.
 const MAX_ADDRESS: usize = 120;
 
-#[derive(Default)]
+const MODE_PG: usize = 0;
+const MODE_MYSQL: usize = 1;
+const MODE_URL: usize = 2;
+
 pub struct Form {
     found: Vec<Found>,
+    mode: usize,
+    host: String,
+    port: String,
+    user: String,
+    database: String,
     pub url: String,
     password: String,
     pub error: Option<String>,
+    /// Incremented whenever programmatic fill updates fields so Winc replaces controlled values.
+    revision: u64,
+}
+
+impl Default for Form {
+    fn default() -> Self {
+        Self {
+            found: Vec::new(),
+            mode: MODE_PG,
+            host: "127.0.0.1".to_owned(),
+            port: "5432".to_owned(),
+            user: "postgres".to_owned(),
+            database: "postgres".to_owned(),
+            url: String::new(),
+            password: String::new(),
+            error: None,
+            revision: 0,
+        }
+    }
 }
 
 impl Form {
     pub fn new(folder: Option<&Path>, url: String) -> Self {
-        Self {
+        let mut form = Self {
             found: folder.map(server::find).unwrap_or_default(),
-            url,
             ..Default::default()
+        };
+        if let Some(server) = Server::parse(&url) {
+            form.apply_server(&server);
+            form.url = url;
+        } else if !url.is_empty() {
+            form.mode = MODE_URL;
+            form.url = url;
         }
+        form
     }
 
-    /// Minimalist Winc-native server connection screen: compact 2-row form above single-row entries.
+    fn apply_server(&mut self, server: &Server) {
+        let (is_mysql, host, port, user, database) = server.parts();
+        self.mode = if is_mysql { MODE_MYSQL } else { MODE_PG };
+        self.host = host;
+        self.port = port;
+        self.user = user;
+        self.database = database;
+        self.url = server.address().to_owned();
+        self.revision += 1;
+    }
+
+    fn switch_mode(&mut self, next: usize) {
+        if next == self.mode || next > MODE_URL {
+            return;
+        }
+        let was_mysql = self.mode == MODE_MYSQL;
+        let is_mysql = next == MODE_MYSQL;
+        if next != MODE_URL && self.mode != MODE_URL {
+            if (was_mysql && self.port == "3306") || (!was_mysql && self.port == "5432") {
+                self.port = if is_mysql { "3306" } else { "5432" }.to_owned();
+            }
+            if (was_mysql && self.user == "root") || (!was_mysql && self.user == "postgres") {
+                self.user = if is_mysql { "root" } else { "postgres" }.to_owned();
+            }
+            if !was_mysql && is_mysql && self.database == "postgres" {
+                self.database.clear();
+            } else if was_mysql && !is_mysql && self.database.is_empty() {
+                self.database = "postgres".to_owned();
+            }
+        }
+        self.mode = next;
+        self.error = None;
+        self.revision += 1;
+    }
+
+    /// Renders a clean Navicat/TablePlus-style connection form with optional discovered servers.
     pub fn render(&self, link: &Link) {
         let tr = |key| link.host.tr(key);
-        let item = |id: String, title: &str, about: &str| {
-            let line = row(
-                12,
-                json!([
-                    {"type":"text","text":title},
-                    column(0, json!([])),
-                    {"type":"text","muted":true,"mono":true,"text":about},
-                ]),
-            );
-            json!({"type":"box","id":id,"click":true,"activate":true,"children":[line]})
-        };
-        let mut entries: Vec<Value> = if !self.found.is_empty() {
-            (self.found.iter().enumerate().take(MAX_FOUND))
-                .map(|(i, found)| {
-                    let label = clip(&found.server.label(), MAX_ADDRESS);
-                    let origin = clip(&format!("{} · {}", found.variable, found.file), MAX_ADDRESS);
-                    item(format!("found-{i}"), &label, &origin)
-                })
-                .collect()
+        let id = |name: &str| format!("{name}-{}", self.revision);
+        let field = |label: &str, input: Value| column(4, json!([muted(label), input]));
+
+        let switcher = json!({
+            "type": "select",
+            "kind": "buttons",
+            "id": "mode",
+            "options": ["PostgreSQL", "MySQL · MariaDB", tr("mode.url")],
+            "value": self.mode
+        });
+
+        let form_body = if self.mode == MODE_URL {
+            vec![
+                field(
+                    tr("address"),
+                    json!({
+                        "type": "input",
+                        "id": id("url"),
+                        "value": self.url,
+                        "placeholder": tr("address.placeholder")
+                    }),
+                ),
+                field(
+                    tr("password"),
+                    json!({
+                        "type": "input",
+                        "id": id("password"),
+                        "kind": "password",
+                        "value": self.password,
+                        "placeholder": tr("optional")
+                    }),
+                ),
+            ]
         } else {
-            EXAMPLES
-                .iter()
-                .enumerate()
-                .map(|(i, (name, url))| item(format!("example-{i}"), name, url))
-                .collect()
+            let port_ph = if self.mode == MODE_MYSQL {
+                "3306"
+            } else {
+                "5432"
+            };
+            let db_ph = if self.mode == MODE_MYSQL {
+                tr("optional")
+            } else {
+                "postgres"
+            };
+            vec![
+                row(
+                    12,
+                    json!([
+                        field(
+                            tr("host"),
+                            json!({
+                                "type": "input",
+                                "id": id("host"),
+                                "value": self.host,
+                                "placeholder": "127.0.0.1"
+                            }),
+                        ),
+                        field(
+                            tr("port"),
+                            json!({
+                                "type": "input",
+                                "id": id("port"),
+                                "value": self.port,
+                                "placeholder": port_ph
+                            }),
+                        ),
+                    ]),
+                ),
+                row(
+                    12,
+                    json!([
+                        field(
+                            tr("user"),
+                            json!({
+                                "type": "input",
+                                "id": id("user"),
+                                "value": self.user,
+                                "placeholder": if self.mode == MODE_MYSQL { "root" } else { "postgres" }
+                            }),
+                        ),
+                        field(
+                            tr("password"),
+                            json!({
+                                "type": "input",
+                                "id": id("password"),
+                                "kind": "password",
+                                "value": self.password,
+                                "placeholder": tr("optional")
+                            }),
+                        ),
+                    ]),
+                ),
+                field(
+                    tr("database"),
+                    json!({
+                        "type": "input",
+                        "id": id("database"),
+                        "value": self.database,
+                        "placeholder": db_ph
+                    }),
+                ),
+            ]
         };
+
         let mut list = Vec::new();
-        for (i, entry) in entries.drain(..).enumerate() {
+        for (i, found) in self.found.iter().enumerate().take(MAX_FOUND) {
             if i > 0 {
                 list.push(json!({"type":"separator"}));
             }
-            list.push(entry);
+            let label = clip(&found.server.label(), MAX_ADDRESS);
+            let origin = clip(&format!("{} · {}", found.variable, found.file), MAX_ADDRESS);
+            let text = column(2, json!([{"type":"text","text":label}, muted(&origin)]));
+            list.push(json!({
+                "type": "box",
+                "id": format!("found-{i}"),
+                "click": true,
+                "activate": true,
+                "children": [text]
+            }));
         }
+
         link.render(false, |shown| {
-            let password = json!({
-                "type": "input",
-                "id": "password",
-                "kind": "password",
-                "value": self.password,
-                "placeholder": tr("password")
+            let mut card_children = form_body;
+            card_children.push(row(
+                8,
+                json!([
+                    shown.status(link, ""),
+                    {"type":"button","id":"connect","text":tr("connect"),"primary":true}
+                ]),
+            ));
+            let card = json!({
+                "type": "box",
+                "style": "card",
+                "gap": 12,
+                "children": card_children
             });
+
             let mut nodes = vec![
-                json!({
-                    "type": "input",
-                    "id": "url",
-                    "value": self.url,
-                    "placeholder": tr("address.placeholder")
-                }),
-                row(
-                    8,
-                    json!([
-                        column(0, json!([password])),
-                        shown.status(link, ""),
-                        {"type":"button","id":"connect","text":tr("connect"),"primary":true}
-                    ]),
-                ),
+                column(8, json!([row(8, json!([switcher])), shown.divider()])),
+                card,
             ];
             if let Some(err) = self.error.as_deref() {
                 nodes.push(error(err));
             }
-            nodes.push(shown.divider());
             if !list.is_empty() {
-                nodes.push(column(2, json!(list)));
+                nodes.push(column(
+                    6,
+                    json!([muted(tr("connect.found")), column(2, json!(list))]),
+                ));
             }
-            json!([column(10, json!(nodes))])
+            json!([column(12, json!(nodes))])
         });
     }
 
-    /// Puts `url` into the first field.
-    fn fill(&mut self, link: &Link, url: &str) {
-        self.url = url.to_owned();
-        link.send("winc/setInput", json!({"id":"url","value":url}));
+    fn build_server(&mut self, link: &Link) -> Option<Server> {
+        if self.mode == MODE_URL {
+            let server = Server::parse(&self.url).map(|s| s.with_password(&self.password));
+            if server.is_none() {
+                self.error = Some(link.host.tr("badurl").to_owned());
+            }
+            return server;
+        }
+        let port = match self.port.trim() {
+            "" => None,
+            raw => match raw.parse::<u16>().ok().filter(|p| *p > 0) {
+                Some(p) => Some(p),
+                None => {
+                    self.error = Some(link.host.tr("badhost").to_owned());
+                    return None;
+                }
+            },
+        };
+        let server = Server::from_parts(
+            self.mode == MODE_MYSQL,
+            &self.host,
+            port,
+            &self.user,
+            &self.password,
+            &self.database,
+        );
+        match server {
+            Some(server) => {
+                self.url = server.without_password();
+                Some(server)
+            }
+            None => {
+                self.error = Some(link.host.tr("badhost").to_owned());
+                None
+            }
+        }
     }
 
-    /// Applies an event to the form. The server to connect to and whether it was typed, if the
-    /// event asks for one.
+    /// Applies an event to the form. Returns `(server, remember_url)` when connecting.
     pub fn event(&mut self, link: &Link, method: &str, p: &Value) -> Option<(Server, bool)> {
         let id = p["id"].as_str().unwrap_or_default();
         if let Some(value) = p["value"].as_str() {
-            match id {
+            let base = id.split('-').next().unwrap_or(id);
+            match base {
+                "host" => self.host = value.to_owned(),
+                "port" => self.port = value.to_owned(),
+                "user" => self.user = value.to_owned(),
+                "database" => self.database = value.to_owned(),
                 "url" => self.url = value.to_owned(),
                 "password" => self.password = value.to_owned(),
                 _ => {}
             }
         }
         match (method, id) {
-            ("winc/submit", _) | ("winc/click", "connect") => {
-                let server = Server::parse(&self.url);
-                if server.is_none() {
-                    self.error = Some(link.host.tr("badurl").to_owned());
+            ("winc/change", "mode") => {
+                if let Some(next) = p["value"].as_u64() {
+                    self.switch_mode(next as usize);
                 }
-                server.map(|s| (s.with_password(&self.password), true))
+                None
+            }
+            ("winc/submit", _) | ("winc/click", "connect") => {
+                self.error = None;
+                self.build_server(link).map(|s| (s, true))
             }
             ("winc/click", _) => {
-                if let Some(index) = id.strip_prefix("example-") {
-                    let (_, url) = EXAMPLES.get(index.parse::<usize>().ok()?)?;
-                    self.fill(link, url);
-                    return None;
-                }
                 let index: usize = id.strip_prefix("found-")?.parse().ok()?;
                 let server = self.found.get(index)?.server.clone();
                 if server.has_password() {
                     return Some((server, false));
                 }
-                // The address stays in the field, so a missing password can be added.
-                self.fill(link, server.address());
+                self.apply_server(&server);
+                self.error = None;
                 Some((server.with_password(&self.password), true))
             }
             _ => None,

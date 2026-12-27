@@ -56,8 +56,16 @@
   "cancelled": "已取消",
   "connect": "连接",
   "connect.failed": "无法连接：{reason}",
-  "address": "地址",
-  "address.placeholder": "postgres://user@localhost:5432/database",
+  "connect.found": "工作区中的连接",
+  "mode.url": "连接串",
+  "host": "主机",
+  "port": "端口",
+  "user": "用户名",
+  "database": "数据库",
+  "optional": "可选",
+  "address": "连接地址",
+  "address.placeholder": "postgres://user:password@localhost:5432/database",
   "password": "密码",
+  "badhost": "请输入有效的主机名和端口。",
   "badurl": "请输入类似 postgres://user@localhost:5432/database 的地址。"
 }

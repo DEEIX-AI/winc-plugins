@@ -87,6 +87,65 @@ impl Server {
         Some(Self { kind, url })
     }
 
+    /// Builds a server connection from structured form fields.
+    pub fn from_parts(
+        mysql: bool,
+        host: &str,
+        port: Option<u16>,
+        user: &str,
+        password: &str,
+        database: &str,
+    ) -> Option<Self> {
+        let host = host.trim();
+        if host.is_empty() || host.contains(['/', '?', '#', '@', ' ']) {
+            return None;
+        }
+        let kind = if mysql { Kind::Mysql } else { Kind::Postgres };
+        let scheme = match kind {
+            Kind::Postgres => "postgres",
+            Kind::Mysql => "mysql",
+        };
+        let mut url = Url::parse(&format!("{scheme}://localhost")).ok()?;
+        let formatted_host = if host.contains(':') && !host.starts_with('[') {
+            format!("[{host}]")
+        } else {
+            host.to_owned()
+        };
+        url.set_host(Some(&formatted_host)).ok()?;
+        url.set_port(port).ok()?;
+        let user = user.trim();
+        if !user.is_empty() {
+            let escaped: String = url::form_urlencoded::byte_serialize(user.as_bytes())
+                .collect::<String>()
+                .replace('+', "%20");
+            url.set_username(&escaped).ok()?;
+        }
+        let db = database.trim().trim_start_matches('/');
+        if !db.is_empty() {
+            url.set_path(&format!("/{db}"));
+        }
+        Some(Self { kind, url }.with_password(password))
+    }
+
+    /// Extracts `(is_mysql, host, port, user, database)` for populating structured form fields.
+    pub fn parts(&self) -> (bool, String, String, String, String) {
+        let is_mysql = self.kind == Kind::Mysql;
+        let host = self
+            .url
+            .host_str()
+            .unwrap_or("127.0.0.1")
+            .trim_matches(['[', ']'])
+            .to_owned();
+        let default_port = if is_mysql { 3306 } else { 5432 };
+        let port = self.url.port().unwrap_or(default_port).to_string();
+        let user = url::form_urlencoded::parse(format!("u={}", self.url.username()).as_bytes())
+            .next()
+            .map(|(_, v)| v.into_owned())
+            .unwrap_or_default();
+        let db = self.url.path().trim_matches('/').to_owned();
+        (is_mysql, host, port, user, db)
+    }
+
     /// The same server with `password`, unless it is empty.
     pub fn with_password(mut self, password: &str) -> Self {
         if !password.is_empty() {
@@ -95,6 +154,13 @@ impl Server {
             let _ = self.url.set_password(Some(&password));
         }
         self
+    }
+
+    /// The URL without its password, safe to keep across disconnect/reconnect.
+    pub fn without_password(&self) -> String {
+        let mut url = self.url.clone();
+        let _ = url.set_password(None);
+        url.into()
     }
 
     /// The whole URL. It shows a password.
@@ -222,4 +288,36 @@ fn assignment(line: &str) -> Option<(&str, Server)> {
         return None;
     }
     Some((name, Server::parse(value)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn from_parts_round_trips_and_strips_password_safely() {
+        let server = Server::from_parts(
+            false,
+            "127.0.0.1",
+            Some(5432),
+            "admin",
+            "p@ss%word",
+            "app_db",
+        )
+        .unwrap();
+        assert_eq!(
+            server.parts(),
+            (
+                false,
+                "127.0.0.1".to_owned(),
+                "5432".to_owned(),
+                "admin".to_owned(),
+                "app_db".to_owned()
+            )
+        );
+        let safe = server.without_password();
+        assert!(!safe.contains("p@ss"));
+        let restored = Server::parse(&safe).unwrap();
+        assert_eq!(restored.parts(), server.parts());
+    }
 }
