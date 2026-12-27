@@ -19,7 +19,39 @@
       "linux": "${plugin:dir}/.winc-bin/winc-image-annotator",
       "windows": "${plugin:dir}/.winc-bin/winc-image-annotator.exe"
     },
-    "platforms": ["macos", "linux", "windows"]
+    "platforms": ["macos", "linux", "windows"],
+    "binaries": {
+      "macos-arm64": {
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/image-annotator-macos-arm64.zip",
+        "sha256": "5049e4869eecf1fe8fa2d4b087ede15b80010f0e4f55141dffaaec04df71d568",
+        "size": 672900
+      },
+      "macos-x64": {
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/image-annotator-macos-x64.zip",
+        "sha256": "1c81d5886ec2cff31e04a2dbbc9fb9275b2cb1f58c4fb7743c4d9f466a775fd8",
+        "size": 721814
+      },
+      "linux-arm64": {
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/image-annotator-linux-arm64.zip",
+        "sha256": "86b4dce0a7efa74a7ffe7b43519e73e989791f4c1d75e47e05c0e319ebc578a9",
+        "size": 705195
+      },
+      "linux-x64": {
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/image-annotator-linux-x64.zip",
+        "sha256": "2320e44807330fb1e06d58496f5cb29e8e3f0ed6583461b9c7a77d3462f52f5c",
+        "size": 750388
+      },
+      "windows-arm64": {
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/image-annotator-windows-arm64.zip",
+        "sha256": "c6555e41339a2bd5aa20902d1abec77ec9c2626778d1645fe8c85479f25b1860",
+        "size": 723590
+      },
+      "windows-x64": {
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/image-annotator-windows-x64.zip",
+        "sha256": "5260b639621933d4525257e7ea27190b19e34558dab27822802252a1729de45d",
+        "size": 774844
+      }
+    }
   },
   "contributes": {
     "pages": [
