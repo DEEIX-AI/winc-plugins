@@ -57,23 +57,31 @@ pub fn pick(ctx: &Ctx) {
     }
 }
 
-/// Attaches the images dropped on the input and adds the paths of the other files to its text.
-/// They are files of this machine, so a path means nothing to an agent on a host.
+/// Attaches images dropped on the panel/composer as image chips, attaches dropped text files as
+/// file context chips, and falls back to inserting relative paths for non-text items.
 pub fn dropped(ctx: &Ctx, paths: &[String]) {
     let root = ctx.lock().workspace.clone();
-    let (named, images): (Vec<String>, Vec<String>) = match root.filter(|w| w.host.is_none()) {
-        Some(root) => {
-            let (images, files): (Vec<_>, Vec<_>) =
-                paths.iter().cloned().partition(|path| is_image(path));
-            let names = files.iter().map(|path| name_in(&root, path)).collect();
-            (names, images)
-        }
-        None => (Vec::new(), paths.to_vec()),
-    };
+    let (files, images): (Vec<String>, Vec<String>) =
+        match root.as_ref().filter(|w| w.host.is_none()) {
+            Some(_) => {
+                let (images, files): (Vec<_>, Vec<_>) =
+                    paths.iter().cloned().partition(|path| is_image(path));
+                (files, images)
+            }
+            None => (Vec::new(), paths.to_vec()),
+        };
     if !images.is_empty() && accepts(ctx) {
         attach_all(ctx, &Workspace::local(""), &images);
     }
+    let named: Vec<String> = match root.filter(|w| w.host.is_none()) {
+        Some(root) if !files.is_empty() => {
+            let leftover = crate::context::add_files(ctx, &root, &files);
+            leftover.iter().map(|path| name_in(&root, path)).collect()
+        }
+        _ => Vec::new(),
+    };
     if named.is_empty() {
+        let _ = winc::focus_input(&ctx.host, &Cancel::default(), page::INPUT);
         return;
     }
     let text = {
@@ -111,7 +119,7 @@ fn name_in(root: &Workspace, path: &str) -> String {
 
 /// Attaches an image pasted into the input. `data` is base64.
 pub fn pasted(ctx: &Ctx, data: String) {
-    if accepts(ctx) && !add(ctx, data) {
+    if accepts(ctx) && !add(ctx, data, None) {
         full(ctx);
     }
 }
@@ -198,7 +206,11 @@ fn attach_all(ctx: &Ctx, place: &Workspace, paths: &[String]) {
         }
         match read(ctx, place, path) {
             Ok(data) => {
-                if !add(ctx, data) {
+                let label = Path::new(path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|s| !s.is_empty());
+                if !add(ctx, data, label) {
                     full(ctx);
                     break;
                 }
@@ -223,7 +235,7 @@ fn read(ctx: &Ctx, place: &Workspace, path: &str) -> Result<String, String> {
 
 /// Adds the base64 image `data` to the message being written. A notice tells why it is not an
 /// image that can be added. The result is false when the message holds no more images.
-fn add(ctx: &Ctx, data: String) -> bool {
+fn add(ctx: &Ctx, data: String, name: Option<&str>) -> bool {
     let notify = |text: String| winc::notify(&ctx.host, &text, true);
     let head = wire::decode(data.get(..16).unwrap_or_default()).unwrap_or_default();
     let Some(mime) = sniff(&head).and_then(pictures::kind) else {
@@ -246,8 +258,13 @@ fn add(ctx: &Ctx, data: String) -> bool {
         }
         state.next_id += 1;
         let id = state.next_id;
+        let ext = mime.rsplit_once('/').map_or("png", |(_, ext)| ext);
+        let name = name
+            .map(str::to_owned)
+            .unwrap_or_else(|| format!("image-{}.{}", state.attachments.len() + 1, ext));
         state.attachments.push(Attachment {
             id,
+            name,
             pic,
             mime,
             data,

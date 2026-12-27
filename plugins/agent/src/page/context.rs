@@ -10,22 +10,24 @@ pub(super) fn labels(items: &[ContextItem]) -> String {
     labels.join(", ")
 }
 
-/// A row for each item above the input, with a button that removes it.
+/// Compact inline chips for each attached file or code selection above the input.
 pub(super) fn context_nodes(ctx: &Ctx, state: &State) -> Vec<Value> {
+    let remove = ctx.tr(UI_REMOVE);
     state
         .context
         .iter()
         .map(|item| {
-            let label = short_name(&item.label(), FILE_WIDTH);
-            file_row(vec![
-                lowered(mono(&label)),
-                icon_button(
-                    &format!("cr:{}", item.id),
-                    ctx.tr(UI_REMOVE),
-                    CLOSE_ICON,
-                    false,
-                ),
-            ])
+            let full = item.label();
+            let label = short_name(&full, 24);
+            json!({
+                "type": "button",
+                "id": format!("cr:{}", item.id),
+                "style": "chip",
+                "dismiss": true,
+                "icon": "winc:file",
+                "text": label,
+                "tooltip": format!("{remove} · {full}"),
+            })
         })
         .collect()
 }

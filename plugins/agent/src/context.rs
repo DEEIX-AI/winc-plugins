@@ -35,8 +35,12 @@ impl ContextItem {
         }
     }
 
-    /// The file name with the selected lines, such as `main.rs:12-30`.
+    /// The file name with the selected lines, such as `main.rs:12-30`, or just `main.rs` for a
+    /// whole attached file.
     pub fn label(&self) -> String {
+        if self.start.line == 0 {
+            return self.name.clone();
+        }
         let (first, last) = (self.start.line, self.last_line());
         if first == last {
             format!("{}:{first}", self.name)
@@ -45,9 +49,14 @@ impl ContextItem {
         }
     }
 
-    /// The URI of the selected lines. The agent runs on the machine that holds the document.
+    /// The URI of the selected lines or attached file. The agent runs on the machine that holds
+    /// the document.
     fn uri(&self) -> String {
-        let lines = format!("#L{}-L{}", self.start.line, self.last_line());
+        let lines = if self.start.line == 0 {
+            String::new()
+        } else {
+            format!("#L{}-L{}", self.start.line, self.last_line())
+        };
         match &self.path {
             Some(path) => format!("{}{lines}", file_uri(path)),
             None => format!("untitled:{}{lines}", percent_encode(&self.name)),
@@ -57,12 +66,6 @@ impl ContextItem {
     /// The block that sends the item to an agent that takes no embedded context.
     fn text_block(&self) -> String {
         let place = self.path.as_deref().unwrap_or(&self.name);
-        let (first, last) = (self.start.line, self.last_line());
-        let lines = if first == last {
-            first.to_string()
-        } else {
-            format!("{first}-{last}")
-        };
         let longest = self
             .text
             .split(|c| c != '`')
@@ -70,6 +73,18 @@ impl ContextItem {
             .max()
             .unwrap_or_default();
         let fence = "`".repeat(longest.max(2) + 1);
+        if self.start.line == 0 {
+            return format!(
+                "<file>\nLocation: {place}\n{fence}{}\n{}\n{fence}\n</file>",
+                self.language, self.text
+            );
+        }
+        let (first, last) = (self.start.line, self.last_line());
+        let lines = if first == last {
+            first.to_string()
+        } else {
+            format!("{first}-{last}")
+        };
         format!(
             "<selection>\nLocation: {place}\nLines: {lines}\n{fence}{}\n{}\n{fence}\n</selection>",
             self.language, self.text
@@ -176,6 +191,58 @@ pub fn add_selection(ctx: &Ctx) {
     if !found {
         winc::notify(&ctx.host, &ctx.tr(CONTEXT_NONE), true);
     }
+    notify_refusals(ctx, &reasons);
+    if added > 0 {
+        page::touch(ctx, &[Dirty::Attachments]);
+        // The panel may be collapsed, which Winc does not report.
+        winc::notify(&ctx.host, &ctx.tr(CONTEXT_ADDED), false);
+    }
+}
+
+/// Attaches dropped local text files as context chips. Returns paths that could not be attached
+/// as text files (such as directories or binaries) so the caller can fall back to inserting paths.
+pub fn add_files(ctx: &Ctx, root: &crate::state::Workspace, paths: &[String]) -> Vec<String> {
+    let mut fallback = Vec::new();
+    let mut reasons: Vec<Refusal> = Vec::new();
+    let mut added = 0;
+    let local = crate::state::Workspace::local("");
+    for path in paths {
+        let text = match winc::read_file(&ctx.host, &Cancel::default(), &local, (path, true)) {
+            Ok(Some(text)) => text,
+            _ => {
+                fallback.push(path.clone());
+                continue;
+            }
+        };
+        let resolved = root.resolve(path).unwrap_or_else(|| path.clone());
+        let name = name_of(&resolved);
+        let zero = Position { line: 0, column: 0 };
+        match add_raw(
+            ctx,
+            0,
+            name,
+            Some(resolved),
+            String::new(),
+            (zero, zero),
+            &text,
+        ) {
+            Ok(true) => added += 1,
+            Ok(false) => {}
+            Err(reason) => {
+                if !reasons.contains(&reason) {
+                    reasons.push(reason);
+                }
+            }
+        }
+    }
+    notify_refusals(ctx, &reasons);
+    if added > 0 {
+        page::touch(ctx, &[Dirty::Attachments]);
+    }
+    fallback
+}
+
+fn notify_refusals(ctx: &Ctx, reasons: &[Refusal]) {
     for reason in reasons {
         let text = match reason {
             Refusal::Count => ctx.format(CONTEXT_LIMIT, &[("count", &MAX_ITEMS.to_string())]),
@@ -190,11 +257,6 @@ pub fn add_selection(ctx: &Ctx) {
         };
         winc::notify(&ctx.host, &text, true);
     }
-    if added > 0 {
-        page::touch(ctx, &[Dirty::Attachments]);
-        // The panel may be collapsed, which Winc does not report.
-        winc::notify(&ctx.host, &ctx.tr(CONTEXT_ADDED), false);
-    }
 }
 
 /// Adds the selected `text` between `start` and `end` of `document`. The result is false when
@@ -205,9 +267,38 @@ fn add(
     (start, end): (Position, Position),
     text: &str,
 ) -> Result<bool, Refusal> {
+    let name = match &document.path {
+        Some(path) => name_of(path),
+        None => document.name.clone(),
+    };
+    add_raw(
+        ctx,
+        document.id,
+        name,
+        document.path.clone(),
+        document.language.clone(),
+        (start, end),
+        text,
+    )
+}
+
+fn add_raw(
+    ctx: &Ctx,
+    document: u64,
+    name: String,
+    path: Option<String>,
+    language: String,
+    (start, end): (Position, Position),
+    text: &str,
+) -> Result<bool, Refusal> {
     let mut state = ctx.lock();
-    let known =
-        |item: &ContextItem| item.document == document.id && item.start == start && item.end == end;
+    let known = |item: &ContextItem| {
+        if start.line == 0 {
+            item.start.line == 0 && item.path == path && item.name == name
+        } else {
+            item.document == document && item.start == start && item.end == end
+        }
+    };
     if state.context.iter().any(known) {
         return Ok(false);
     }
@@ -221,18 +312,14 @@ fn add(
     if total + text.len() > MAX_TOTAL_BYTES {
         return Err(Refusal::TotalSize);
     }
-    let name = match &document.path {
-        Some(path) => name_of(path),
-        None => document.name.clone(),
-    };
     state.next_id += 1;
     let id = state.next_id;
     state.context.push(ContextItem {
         id,
-        document: document.id,
+        document,
         name,
-        path: document.path.clone(),
-        language: document.language.clone(),
+        path,
+        language,
         start,
         end,
         text: text.to_owned(),

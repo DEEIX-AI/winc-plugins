@@ -224,6 +224,7 @@ pub enum Confirm {
 /// An image that the user attached to the message being written.
 pub struct Attachment {
     pub id: u64,
+    pub name: String,
     pub pic: Pic,
     pub mime: &'static str,
     /// Standard base64.

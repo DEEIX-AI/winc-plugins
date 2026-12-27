@@ -224,6 +224,9 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
         "gap": 10,
         "children": children,
     });
+    if root && composer_open(state) {
+        node["drop"] = json!(true);
+    }
     if root && chat_empty(state) && !chat_compact(state) && !custom_setup_shown(state) {
         node["align"] = json!("center");
     }
@@ -311,7 +314,7 @@ pub(super) fn text_node(ctx: &Ctx, state: &State, id: u64) -> Option<Value> {
             id: at, text, open, ..
         } if *at == id => Some(json!({
             "type": "tabs",
-            "kind": "accordion",
+            "kind": "disclosure",
             "id": format!("t{id}"),
             "titles": [ctx.tr(UI_TASK)],
             "selected": open.then_some(0),

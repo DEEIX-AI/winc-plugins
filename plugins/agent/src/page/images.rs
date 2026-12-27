@@ -6,10 +6,8 @@ use crate::pictures::{Pic, Skip};
 
 /// The height of the images the user attached, in logical pixels.
 const USER_HEIGHT: u32 = 96;
-/// The height of the thumbnails on queued messages, and above the input, where it is that of the
-/// button beside them.
+/// The height of the thumbnails on queued messages.
 const THUMB_HEIGHT: u32 = 48;
-const ATTACHED_HEIGHT: u32 = 28;
 
 /// The node of an image, or a muted line that says why it is not shown. Winc scales an image
 /// that is wider than the panel to its width.
@@ -53,25 +51,32 @@ pub(super) fn queued_images(ctx: &Ctx, state: &State, queued: &Queued) -> Option
     })
 }
 
-/// A row for each image and each piece of code above the input, with a button that removes it.
+/// Compact wrapping chip strip for attached files, code selections, and images above the input.
 pub(super) fn attachments_node(ctx: &Ctx, state: &State) -> Value {
-    let mut children: Vec<Value> = state
-        .attachments
-        .iter()
-        .map(|image| {
-            let thumb = pic_node(ctx, state, &image.pic, Some(ATTACHED_HEIGHT));
-            let id = format!("ar:{}", image.id);
-            file_row(vec![
-                json!({"type": "box", "children": [thumb]}),
-                icon_button(&id, ctx.tr(UI_REMOVE), CLOSE_ICON, false),
-            ])
+    let remove = ctx.tr(UI_REMOVE);
+    let mut chips = context_nodes(ctx, state);
+    chips.extend(state.attachments.iter().map(|image| {
+        let label = short_name(&image.name, 24);
+        json!({
+            "type": "button",
+            "id": format!("ar:{}", image.id),
+            "style": "chip",
+            "dismiss": true,
+            "icon": "winc:image",
+            "text": label,
+            "tooltip": format!("{remove} · {}", image.name),
         })
-        .collect();
-    children.extend(context_nodes(ctx, state));
-    if !children.is_empty() {
-        children.push(icons::spacer(1, 4));
+    }));
+    if chips.is_empty() {
+        return json!({"type": "box", "id": ATTACHMENTS, "children": []});
     }
-    json!({"type": "box", "id": ATTACHMENTS, "gap": 4, "children": children})
+    json!({
+        "type": "box",
+        "id": ATTACHMENTS,
+        "direction": "row",
+        "gap": 6,
+        "children": chips,
+    })
 }
 
 /// Sends the images that Winc does not have yet, after dropping those that made room for them.

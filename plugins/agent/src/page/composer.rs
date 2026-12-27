@@ -25,42 +25,77 @@ fn selects_node(state: &State) -> Value {
     json!({"type": "box", "direction": "row", "gap": SELECT_GAP, "children": controls})
 }
 
-/// Shortens the displayed selected label so model + thinking + mode stay on one composer row.
-fn compact_label(label: &str) -> String {
-    let text = label
-        .split_once(" (")
-        .map_or(label, |(head, _)| head)
-        .trim();
-    let text = text
-        .split_once(": ")
-        .filter(|(prefix, rest)| !rest.is_empty() && prefix.chars().count() <= 16)
-        .map_or(text, |(_, rest)| rest.trim());
-    cut_line(text, 24)
+/// Splits an option display name into `(clean_label, optional_group)`.
+///
+/// Strips redundant leading prefixes like `"Thinking: "` across every option of a choice, and
+/// extracts trailing parenthetical provider suffixes like `"claude-opus-4-7 (anyrouter)"` into
+/// native dropdown groups.
+fn split_option(raw: &str, category: Option<&str>, choice_name: &str) -> (String, Option<String>) {
+    let mut text = raw.trim();
+    if let Some((prefix, rest)) = text.split_once(": ") {
+        let p = prefix.trim();
+        let redundant = category == Some("thought_level")
+            || p.eq_ignore_ascii_case("thinking")
+            || p.eq_ignore_ascii_case("thought level")
+            || p.eq_ignore_ascii_case(choice_name);
+        if redundant && !rest.trim().is_empty() {
+            text = rest.trim();
+        }
+    }
+    if let Some(body) = text.strip_suffix(')')
+        && let Some((head, group)) = body.rsplit_once(" (")
+    {
+        let (head, group) = (head.trim(), group.trim());
+        if !head.is_empty() && !group.is_empty() {
+            return (head.to_owned(), Some(group.to_owned()));
+        }
+    }
+    (text.to_owned(), None)
 }
 
 fn select_node(at: usize, choice: &Choice) -> Value {
-    let mut names: Vec<String> = choice
+    let raw_names: Vec<String> = choice
         .values
         .iter()
         .take(MAX_DROPDOWN)
         .map(|(value, name)| if name.is_empty() { value } else { name }.clone())
         .collect();
-    let current = choice.index().filter(|index| *index < names.len());
+    let current = choice.index().filter(|index| *index < raw_names.len());
     let tooltip = match current {
-        Some(index) => format!("{}: {}", choice.name, names[index]),
+        Some(index) => format!("{}: {}", choice.name, raw_names[index]),
         None => choice.name.clone(),
     };
-    // Keep the closed compact pill short so all controls stay on a single line.
-    if let Some(index) = current {
-        names[index] = compact_label(&names[index]);
-    }
+    let parsed: Vec<(String, Option<String>)> = raw_names
+        .iter()
+        .map(|name| split_option(name, choice.category.as_deref(), &choice.name))
+        .collect();
+    let grouped = parsed.iter().any(|(_, group)| group.is_some());
+    let options: Vec<Value> = parsed
+        .into_iter()
+        .enumerate()
+        .map(|(index, (label, group))| {
+            let shown = if current == Some(index) {
+                cut_line(&label, 24)
+            } else {
+                label
+            };
+            if grouped {
+                match group {
+                    Some(group) => json!({"label": shown, "group": group}),
+                    None => json!({"label": shown}),
+                }
+            } else {
+                json!(shown)
+            }
+        })
+        .collect();
     json!({
         "type": "select",
         "id": format!("cfg:{at}"),
         "compact": true,
         "opens": "up",
         "tooltip": tooltip.chars().take(500).collect::<String>(),
-        "options": names,
+        "options": options,
         "value": current,
     })
 }
@@ -102,17 +137,16 @@ fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
     }
 }
 
-/// Whether the input receives pasted and dropped images: the agent accepts them and Winc can
-/// deliver them.
-fn takes_images(ctx: &Ctx, state: &State) -> bool {
-    state.phase == Phase::Ready && state.caps.image && winc::supports(&ctx.host, winc::REV_IMAGES)
+/// Whether the input receives pasted images and dropped files.
+fn takes_drops(ctx: &Ctx, state: &State) -> bool {
+    composer_open(state) && winc::supports(&ctx.host, winc::REV_IMAGES)
 }
 
 pub(super) fn input_look(ctx: &Ctx, state: &State) -> String {
     let (disabled, placeholder) = input_state(ctx, state);
     let keys = slash::keys_active(ctx, state);
-    let images = takes_images(ctx, state);
-    format!("{disabled}|{keys}|{images}|{placeholder}")
+    let drops = takes_drops(ctx, state);
+    format!("{disabled}|{keys}|{drops}|{placeholder}")
 }
 
 pub(super) fn input_node(ctx: &Ctx, state: &State) -> Value {
@@ -133,7 +167,7 @@ pub(super) fn input_node(ctx: &Ctx, state: &State) -> Value {
     if !disabled && slash::keys_active(ctx, state) {
         node["keys"] = json!(slash::KEYS);
     }
-    if !disabled && takes_images(ctx, state) {
+    if !disabled && takes_drops(ctx, state) {
         node["images"] = json!(true);
     }
     node
@@ -189,6 +223,7 @@ pub(super) fn composer_node(ctx: &Ctx, state: &State) -> Value {
     });
     if composer_open(state) {
         node["style"] = json!("card");
+        node["drop"] = json!(true);
     }
     node
 }
@@ -230,4 +265,29 @@ pub(super) fn queued_node(ctx: &Ctx, state: &State, queued: &Queued) -> Value {
     let id = format!("qr:{}", queued.id);
     row.push(icon_button(&id, ctx.tr(UI_REMOVE), CLOSE_ICON, false));
     file_row(row)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_option;
+
+    #[test]
+    fn split_option_strips_thinking_prefix_and_extracts_provider_group() {
+        assert_eq!(
+            split_option("Thinking: xhigh", Some("thought_level"), "Thinking"),
+            ("xhigh".to_owned(), None)
+        );
+        assert_eq!(
+            split_option("Thinking: minimal", Some("thought_level"), "Thinking"),
+            ("minimal".to_owned(), None)
+        );
+        assert_eq!(
+            split_option("claude-opus-4-7 (anyrouter)", Some("model"), "Model"),
+            ("claude-opus-4-7".to_owned(), Some("anyrouter".to_owned()))
+        );
+        assert_eq!(
+            split_option("gemini-4-neon-cc-format", Some("model"), "Model"),
+            ("gemini-4-neon-cc-format".to_owned(), None)
+        );
+    }
 }

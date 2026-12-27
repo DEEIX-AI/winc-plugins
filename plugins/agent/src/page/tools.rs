@@ -170,10 +170,10 @@ fn tool_details(
         }
     }
     if let Some(command) = command_of(state, tool) {
-        let label = ctx.tr(UI_PASTE_COMMAND);
-        children.push(json!({"type": "box", "direction": "row", "children": [
-            compact(format!("tpaste:{at}"), label, "winc:terminal", command),
-        ]}));
+        let mut paste = subtle_button(format!("tpaste:{at}"), ctx.tr(UI_PASTE_COMMAND));
+        paste["icon"] = json!("winc:terminal");
+        paste["tooltip"] = json!(clip(command, 500));
+        children.push(json!({"type": "box", "direction": "row", "children": [paste]}));
     }
     if names_the_file(state, tool, title) {
         let mut open = button(format!("tdiff:{at}:0"), ctx.tr(UI_DIFF), false);
@@ -417,19 +417,31 @@ pub(super) fn tool_node(ctx: &Ctx, state: &State, at: usize, tool: &Tool) -> Val
             icons::status(&tool.status, &status_name(ctx, &tool.status), click),
         ],
     );
-    let mut below = tool_images(ctx, state, tool);
-    if tool.open {
-        below.extend(details);
-    }
     let mut children = vec![row];
-    if !below.is_empty() {
-        below.push(icons::spacer(1, 2));
-        children.push(
-            json!({"type": "box", "direction": "row", "gap": 0, "children": [
-                icons::spacer(DETAIL_INDENT, 1),
-                {"type": "box", "gap": 6, "children": below},
-            ]}),
-        );
+    let pics = tool_images(ctx, state, tool);
+    if !pics.is_empty() {
+        children.push(json!({
+            "type": "box",
+            "direction": "row",
+            "gap": 0,
+            "children": [
+                icons::spacer(9, 1),
+                {"type": "box", "style": "rail", "gap": 6, "children": pics},
+            ],
+        }));
+    }
+    if !details.is_empty() {
+        children.push(json!({
+            "type": "box",
+            "id": format!("td:{at}"),
+            "open": tool.open,
+            "direction": "row",
+            "gap": 0,
+            "children": [
+                icons::spacer(9, 1),
+                {"type": "box", "style": "rail", "gap": 6, "children": details},
+            ],
+        }));
     }
     json!({
         "type": "box",

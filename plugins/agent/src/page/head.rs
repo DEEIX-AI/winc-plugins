@@ -86,6 +86,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
                     "type": "tabs",
                     "id": TABS,
                     "bleed": true,
+                    "loading": working,
                     "titles": titles,
                     "selected": active,
                     "children": empty,
@@ -364,15 +365,7 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
             }
         }
         Phase::Working(step) => {
-            children.push(json!({
-                "type": "box",
-                "direction": "row",
-                "gap": 6,
-                "children": [
-                    {"type": "progress", "kind": "spinner"},
-                    muted(step.clone()),
-                ],
-            }));
+            children.push(muted(step.clone()));
             children.push(subtle_button("cancel".to_owned(), ctx.tr(UI_CANCEL)));
         }
         Phase::NeedAuth => {

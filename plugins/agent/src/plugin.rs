@@ -246,7 +246,11 @@ impl Handler for Agent {
                     attach::pasted(&ctx, data.to_owned());
                 }
             }
-            "winc/drop" if params["id"] == page::INPUT => {
+            "winc/drop"
+                if params["id"].as_str().is_some_and(|id| {
+                    id == page::INPUT || id == page::COMPOSER || id.starts_with(page::CHAT)
+                }) =>
+            {
                 let paths: Vec<String> = params["paths"]
                     .as_array()
                     .map(|paths| {
