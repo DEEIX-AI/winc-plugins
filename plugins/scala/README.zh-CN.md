@@ -11,7 +11,7 @@
 | --------- | ------------- | ---------------- |
 | scala-cli | 「运行文件」  | `scala-cli.exe`  |
 | sbt       | sbt 相关命令  | `sbt.bat`        |
-| scalafmt  | 「格式化文档」 | `scalafmt.exe`  |
+| scalafmt  | 「格式化文档」 | `scalafmt.exe` 或 `scalafmt.bat` |
 
 只需安装实际使用的程序。sbt 需要 JDK，Scala CLI 在找不到 JDK 时会自动下载。
 
@@ -24,7 +24,8 @@
 
 Scalafmt 请从 github.com/scalameta/scalafmt/releases 下载适用于当前系统的原生程序，命名为 `scalafmt`（Windows 上为
 `scalafmt.exe`）并放入 `PATH` 中的目录。通过 Coursier 安装的版本每次运行都要启动 JVM，用时可能超过 Winc 在保存时
-格式化的 3 秒上限。Windows 上 Winc 只查找 `scalafmt.exe`，不会使用 Coursier 安装的 `scalafmt.bat`。
+格式化的 3 秒上限，「格式化文档」的时限更长。Windows 上 Coursier 安装的是 `scalafmt.bat`，如需使用，请在插件设置中
+将「Windows 上的 Scalafmt」设为 `scalafmt.bat`。
 
 ## 命令
 
@@ -48,6 +49,12 @@ Scalafmt 请从 github.com/scalameta/scalafmt/releases 下载适用于当前系�
 
 **格式化。** 「格式化文档」与保存时格式化对 `.scala` 与 `.sc` 文件执行 `scalafmt`。项目须有写明 `version` 的
 `.scalafmt.conf`，位于文件所在目录或 Git 仓库的根目录。在 Winc 设置中自行指定的格式化命令优先。
+
+## 设置
+
+| 设置 | 取值 | 默认值 |
+| ---- | ---- | ------ |
+| Windows 上的 Scalafmt | `scalafmt.exe`、`scalafmt.bat` | `scalafmt.exe` |
 
 ## 已知限制
 

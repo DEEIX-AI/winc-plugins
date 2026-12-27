@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.0
+
+- A setting that makes Configure and Build, also on the toolbar, use the presets of the project.
+- Choose the preset from a menu that lists the presets of the project.
+- Requires Winc 0.3.539 or later.
+
 ## 1.1.2
 
 - Adopt the versioned plugin manifest and repository layout.

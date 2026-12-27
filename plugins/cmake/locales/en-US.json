@@ -16,6 +16,8 @@
   "setting.buildType.release": "Release",
   "setting.buildType.relWithDebInfo": "Release with debug info",
   "setting.buildType.minSizeRel": "Minimum size release",
+  "setting.usePresets.title": "Use presets",
+  "setting.usePresets.description": "Configure and Build use the presets of the project instead of the settings above. While this is on, they are available only in projects with CMakePresets.json or CMakeUserPresets.json.",
 
   "input.target.title": "Target",
   "input.target.description": "The name of a CMake target, for example an executable or library added in CMakeLists.txt.",
@@ -23,8 +25,6 @@
   "input.target.patternMessage": "Enter one target name without spaces. It cannot start with a hyphen.",
   "input.preset.title": "Configure preset",
   "input.preset.description": "The name of a configure preset in CMakePresets.json or CMakeUserPresets.json.",
-  "input.preset.placeholder": "default",
-  "input.preset.patternMessage": "Enter a preset name. It cannot start with a space or a hyphen.",
   "input.buildPreset.title": "Build preset",
   "input.buildPreset.description": "The name of a build preset in CMakePresets.json or CMakeUserPresets.json.",
   "input.executable.title": "Executable",

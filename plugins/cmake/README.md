@@ -8,7 +8,7 @@ GCC, Clang and MSVC appear as diagnostics in the editor.
 ## Requirements
 
 The plugin starts `cmake` and `ctest`, which come together, and `sh` (macOS and Linux) or
-`powershell` (Windows) for Run Executable. CMake also needs a build tool for its generator and a
+`powershell` (Windows) for Run Executable and to list the presets. CMake also needs a build tool for its generator and a
 C or C++ compiler.
 
 | Platform | Install CMake and a build tool |
@@ -46,7 +46,8 @@ Configure, Build and Run Tests. In C and C++ files of a CMake project it shows B
 
 **Remembered values.** The target, the preset names and the executable are asked for the first
 time and remembered for the project. Hold ⌥ (Alt on Windows and Linux) while choosing the command
-to change them. A wrong preset name makes CMake list the presets that exist.
+to change them. The preset menus list the presets of the project that CMake can use on this
+system. Auto is the preset named `default`.
 
 **Problems.** Build, Build Target and Build Preset show compiler messages as diagnostics in the
 files: the GCC and Clang form `main.c:4:18: error: message` and the MSVC form
@@ -64,6 +65,7 @@ links. Hold ⌘ (Ctrl on Windows and Linux) and click to open the file at that l
 | Generator | CMake default, Ninja, Unix Makefiles | CMake default |
 | Build folder | A path relative to the project folder, or an absolute path | `build` |
 | Build type | Debug, Release, Release with debug info, Minimum size release | Debug |
+| Use presets | On, Off | Off |
 
 The generator is used only when Configure creates a new build folder. CMake refuses to switch the
 generator of an existing build folder, so delete the folder before configuring with another
@@ -73,8 +75,15 @@ Visual Studio build the same type.
 
 ## Presets
 
-Configure Preset and Build Preset use the presets of the project. Build Preset needs a build
-preset with that name in `buildPresets`. The other commands use the Build folder setting, so to run
+Configure Preset and Build Preset use the presets of the project, with the toolchain file, generator
+and build folder that a preset sets. Build Preset uses the presets in `buildPresets`.
+
+Configure and Build, also on the toolbar and in the folder menu, do not read presets by default. In a
+project that cross-compiles they then use the compiler of your own system. Turn on Use presets to
+make them run Configure Preset and Build Preset instead. While it is on, they are not available in
+projects without a presets file.
+
+The other commands use the Build folder setting, so to run
 Clean, Run Tests or Install for a preset, set Build folder to the preset's `binaryDir`.
 
 ## Parallel builds
