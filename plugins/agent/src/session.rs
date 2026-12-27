@@ -190,7 +190,7 @@ fn establish(
             state.memory.update(|memory| memory.provider = Some(id));
         }
     }
-    // An agent on an SSH host runs through a local `ssh` process that starts in the plugin folder.
+    // The local SSH or WSL process starts in the plugin folder.
     let (spawned, cwd) = match &workspace.host {
         Some(host) => (
             remote::wrap(host, &workspace.path, &launch),
@@ -673,7 +673,7 @@ pub fn run_auth_terminal(ctx: &Ctx, at: usize) {
                 .any(|known| known.eq_ignore_ascii_case(name))
         })
         .collect();
-    // Winc opens terminals in a local folder only, so a sign-in on an SSH host runs through `ssh`.
+    // Winc opens local terminals, so run remote sign-in commands through SSH or WSL.
     let (argv, cwd, env) = match &workspace.host {
         Some(host) => (
             remote::words_argv(host, &workspace.path, &argv, &env),
@@ -1018,7 +1018,7 @@ pub fn resume_ticker(ctx: &Ctx) {
     }
 }
 
-/// Handles `winc/connectionChanged` for the SSH host of the folder. A lost or stalled
+/// Handles `winc/connectionChanged` for the remote workspace. A lost or stalled
 /// connection ends the agent and shows an error.
 pub fn link_changed(ctx: &Ctx, host: &str, link: &str) {
     let lost = matches!(link, "lost" | "stalled");
