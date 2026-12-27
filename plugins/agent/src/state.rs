@@ -379,6 +379,8 @@ pub struct State {
     pub waiting_shown: bool,
     /// Whether the chat was last drawn without its sentence because the dock has content.
     pub compact_seen: bool,
+    /// Whether the dock was last drawn with queued messages.
+    pub queue_seen: bool,
     /// The names of the commands listed above the composer when it was last drawn.
     pub shown_commands: Vec<String>,
     /// The highlighted command of the list above the composer.
@@ -476,6 +478,7 @@ impl State {
             viewing: None,
             waiting_shown: false,
             compact_seen: false,
+            queue_seen: false,
             shown_commands: Vec::new(),
             slash_at: 0,
             slash_closed: false,

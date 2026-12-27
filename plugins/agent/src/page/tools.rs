@@ -6,8 +6,6 @@ use crate::diffstat::line_stats;
 
 /// The changed files of a tool call that are listed.
 const MAX_DIFFS: usize = 5;
-/// The distance from the left edge of a tool row to its title, where the details start.
-pub(super) const DETAIL_INDENT: u32 = 22;
 
 /// The last `count` lines of `text`, without the blank lines at its end.
 fn last_lines(text: &str, count: usize) -> &str {
@@ -122,7 +120,7 @@ fn diff_nodes(ctx: &Ctx, state: &State, (at, tool): (usize, &Tool), label: &str)
         let mut spans = vec![span(shown.as_str(), None)];
         spans.extend(count_spans(added, removed));
         nodes.push(file_row(vec![
-            lowered(json!({"type": "text", "spans": spans})),
+            json!({"type": "text", "spans": spans}),
             compact(
                 format!("tdiff:{at}:{n}"),
                 ctx.tr(label),
@@ -245,14 +243,11 @@ fn permission_buttons(ctx: &Ctx, at: usize, options: &[PermissionOption], named:
             .map(|(index, option)| {
                 let id = format!("perm:{at}:{index}");
                 let primary = once == Some(index);
-                let allows = option.kind.starts_with("allow");
-                let icon = if option.kind.starts_with("reject") {
-                    "failed"
-                } else if allows {
-                    "completed"
-                } else {
-                    "pending"
-                };
+                let mut children = Vec::new();
+                if !numbered && option.kind.starts_with("reject") {
+                    children.push(icons::mark("failed", ""));
+                }
+                children.push(json!({"type": "text", "text": cut(&option.name, MAX_TEXT)}));
                 json!({
                     "type": "box",
                     "id": id,
@@ -262,10 +257,7 @@ fn permission_buttons(ctx: &Ctx, at: usize, options: &[PermissionOption], named:
                     "selected": primary,
                     "direction": "row",
                     "gap": 6,
-                    "children": [
-                        icons::mark(icon, ""),
-                        {"type": "text", "text": cut(&option.name, MAX_TEXT)},
-                    ],
+                    "children": children,
                 })
             })
             .collect();
@@ -461,13 +453,24 @@ pub(super) fn tool_node(ctx: &Ctx, state: &State, at: usize, tool: &Tool) -> Val
     let mut text = json!({"type": "text", "spans": spans});
     if is_command {
         text["mono"] = json!(true);
-        // Monospaced lines are lower than the icons beside them.
-        text = json!({"type": "box", "gap": 0, "children": [icons::spacer(1, 2), text]});
     }
+    let icon_kind = if tool.kind == "other" || tool.kind.is_empty() {
+        let lower = raw_title.trim_start().to_ascii_lowercase();
+        if lower.starts_with("subagent")
+            || lower.starts_with("spawn_subagent")
+            || lower.starts_with("agent_spawn")
+        {
+            "subagent"
+        } else {
+            tool.kind.as_str()
+        }
+    } else {
+        tool.kind.as_str()
+    };
     let row = tool_row(
         click,
         vec![
-            icons::kind(&tool.kind, &tip, click),
+            icons::kind(icon_kind, &tip, click),
             text,
             icons::status(&tool.status, &status_name(ctx, &tool.status), click),
         ],

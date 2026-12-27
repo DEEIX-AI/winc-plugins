@@ -19,6 +19,7 @@ pub fn unused(state: &State) -> bool {
 fn dock_busy(state: &State) -> bool {
     state.confirm.is_some()
         || !state.changes.is_empty()
+        || !state.queue.is_empty()
         || state
             .items
             .iter()
@@ -206,12 +207,6 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
         if working_line(state) {
             children.push(thinking_node(ctx, state));
         }
-        children.extend(
-            state
-                .queue
-                .iter()
-                .map(|queued| composer::queued_node(ctx, state, queued)),
-        );
         if center_shown(state) {
             children.push(center_node(ctx, state));
         }
@@ -278,11 +273,13 @@ pub fn tick_node(ctx: &Ctx, state: &State) -> Option<(String, Value)> {
         .map(|node| (node_id(&node), node))
 }
 
-/// The working line: Winc's native 60fps ring spinner beside a calm muted label.
+/// The working line: Winc's native 60fps ring spinner beside a calm muted label, aligned with
+/// timeline rows and disclosures.
 pub fn thinking_node(ctx: &Ctx, _state: &State) -> Value {
     json!({
         "type": "box",
         "id": THINKING,
+        "style": "flush",
         "direction": "row",
         "gap": 6,
         "children": [

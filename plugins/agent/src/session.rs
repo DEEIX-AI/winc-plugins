@@ -427,6 +427,32 @@ pub fn close_view(ctx: &Ctx) {
     page::focus_input(ctx);
 }
 
+/// Closes an open overlay view (picker/history/confirm) or floating dock popover on Escape.
+pub fn escape(ctx: &Ctx) {
+    let (overlay, dock) = {
+        let mut state = ctx.lock();
+        if state.picking || state.history_open || state.confirm.is_some() {
+            state.picking = false;
+            state.history_open = false;
+            state.history_detail = None;
+            state.confirm = None;
+            (true, false)
+        } else if state.plan_open || state.changes_open {
+            state.plan_open = false;
+            state.changes_open = false;
+            (false, true)
+        } else {
+            (false, false)
+        }
+    };
+    if overlay {
+        page::render(ctx);
+        page::focus_input(ctx);
+    } else if dock {
+        page::touch(ctx, &[Dirty::Plan]);
+    }
+}
+
 /// Closes the picker and switches to the agent `id`.
 pub fn pick_agent(ctx: &Ctx, id: &str) {
     let known = {

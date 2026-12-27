@@ -6,7 +6,6 @@ use serde_json::{Value, json};
 use winc_plugin::Cancel;
 
 use crate::acp::AgentCommand;
-use crate::icons;
 use crate::page;
 use crate::state::{Ctx, Dirty, State};
 use crate::text::UI_MORE_COMMANDS;
@@ -132,12 +131,11 @@ pub fn node(ctx: &Ctx, state: &State) -> Value {
         {
             "type": "box",
             "id": "commandrows",
-            "style": "card",
+            "float": "above",
             "maxHeight": LIST_HEIGHT,
             "gap": 0,
             "children": rows,
         },
-        icons::spacer(1, page::VIEW_GAP),
     ]})
 }
 

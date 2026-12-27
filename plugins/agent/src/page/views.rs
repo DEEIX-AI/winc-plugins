@@ -6,11 +6,6 @@ use crate::history::{self, Day};
 /// The room that Winc leaves around the content of a click target.
 const ROW_PAD: u32 = 6;
 
-/// The button that closes a view.
-fn close_button(ctx: &Ctx) -> Value {
-    icon_button("backchat", ctx.tr(UI_BACK_TO_CHAT), CLOSE_ICON, false)
-}
-
 /// The top bar, the confirmation that may be open, and the view.
 fn view(ctx: &Ctx, state: &State, body: Vec<Value>) -> Value {
     let mut nodes = vec![head_node(ctx, state)];
@@ -21,14 +16,7 @@ fn view(ctx: &Ctx, state: &State, body: Vec<Value>) -> Value {
 
 /// The past sessions in place of the chat.
 pub(super) fn history_nodes(ctx: &Ctx, state: &State) -> Value {
-    view(
-        ctx,
-        state,
-        vec![
-            file_row(vec![lowered(bold(ctx.tr(UI_HISTORY))), close_button(ctx)]),
-            history_node(ctx, state),
-        ],
-    )
+    view(ctx, state, vec![history_node(ctx, state)])
 }
 
 /// What the subagent `at` does in place of the chat.
@@ -55,26 +43,27 @@ fn entry_title(ctx: &Ctx, title: &str) -> String {
     }
 }
 
-/// A past session: its title with the time below, which open it, and a check on the open one.
+/// A compact past session row: title with muted relative time inline, and a check on the open one.
 fn entry_node(ctx: &Ctx, state: &State, at: usize) -> Value {
     let entry = &state.history[at];
-    let title = entry_title(ctx, &entry.title);
-    let mut lines = vec![json!({"type": "text", "text": clip(&title, 300)})];
+    let title = cut_line(&entry_title(ctx, &entry.title), 72);
+    let mut spans = vec![span(title, None)];
     let ago = history::ago(ctx, entry.time);
     if !ago.is_empty() {
-        lines.push(muted(ago));
+        spans.push(json!({"text": format!("  {ago}"), "dim": true}));
     }
-    let mut children = vec![json!({"type": "box", "gap": 0, "children": lines})];
+    let mut children = vec![json!({"type": "text", "spans": spans})];
     if state.session.as_deref() == Some(entry.id.as_str()) {
         children.push(icons::mark("completed", &ctx.tr(UI_CURRENT_CHAT)));
     }
     json!({
         "type": "box",
         "id": format!("hs:{at}"),
+        "style": "flush",
         "click": true,
         "activate": true,
         "direction": "row",
-        "gap": 8,
+        "gap": 6,
         "children": children,
     })
 }
@@ -88,12 +77,13 @@ fn history_node(ctx: &Ctx, state: &State) -> Value {
         children.push(tone("warning", ctx.tr(NOTICE_NO_RESUME)));
         children.push(bold(entry_title(ctx, &entry.title)));
     } else if state.history_loading {
-        children.push(inset(ROW_PAD, muted(ctx.tr(UI_LOADING))));
+        children.push(muted(ctx.tr(UI_LOADING)));
     } else if state.history.is_empty() {
-        children.push(inset(ROW_PAD, muted(ctx.tr(UI_NO_HISTORY))));
+        children.push(muted(ctx.tr(UI_NO_HISTORY)));
     } else {
         let now = history::now();
         let offset = history::local_offset();
+        let mut groups = 0usize;
         for (day, key) in [
             (Day::Today, UI_TODAY),
             (Day::Yesterday, UI_YESTERDAY),
@@ -105,11 +95,15 @@ fn history_node(ctx: &Ctx, state: &State) -> Value {
             if members.is_empty() {
                 continue;
             }
-            children.push(inset(ROW_PAD, muted(ctx.tr(key))));
+            if groups > 0 {
+                children.push(icons::spacer(1, 6));
+            }
+            groups += 1;
+            children.push(muted(ctx.tr(key)));
             children.extend(members.into_iter().map(|at| entry_node(ctx, state, at)));
         }
     }
-    json!({"type": "box", "id": HISTORY, "grow": true, "gap": 6, "children": children})
+    json!({"type": "box", "id": HISTORY, "grow": true, "gap": 2, "children": children})
 }
 
 /// What an entry of the picker shows.
@@ -276,10 +270,7 @@ pub(super) fn picker_nodes(ctx: &Ctx, state: &State) -> Value {
         ctx,
         state,
         vec![
-            file_row(vec![
-                json!({"type": "box", "gap": 0, "children": [picker_search(ctx, state)]}),
-                close_button(ctx),
-            ]),
+            picker_search(ctx, state),
             list.1,
             json!({"type": "separator", "bleed": true}),
             custom.1,

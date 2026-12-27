@@ -18,21 +18,19 @@ pub const MAX_ATTACHED: usize = 5;
 /// The extensions of the image files that can be attached.
 const EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
-/// Lets the user choose image files and attaches them. Winc without a file chooser gets a
+/// Lets the user choose files or images and attaches them. Winc without a file chooser gets a
 /// dialog for the path of one file.
 pub fn pick(ctx: &Ctx) {
-    if !accepts(ctx) {
-        return;
-    }
     if winc::supports(&ctx.host, winc::REV_IMAGES) {
         let reply = winc::choose_file(
             &ctx.host,
             &Cancel::default(),
             &ctx.tr(UI_ATTACH),
-            (&EXTENSIONS, true),
+            (&[], true),
         );
         match reply {
-            Ok(paths) => attach_all(ctx, &Workspace::local(""), &paths),
+            Ok(paths) if !paths.is_empty() => dropped(ctx, &paths),
+            Ok(_) => {}
             Err(error) => winc::notify(
                 &ctx.host,
                 &ctx.format(ATTACH_FAILED, &[("message", &error.message)]),
@@ -52,7 +50,7 @@ pub fn pick(ctx: &Ctx) {
     if let Ok(Some(text)) = reply {
         let text = text.trim().trim_matches(['"', '\'']);
         if !text.is_empty() {
-            attach_all(ctx, &root, &[root.join(text)]);
+            dropped(ctx, &[root.join(text)]);
         }
     }
 }

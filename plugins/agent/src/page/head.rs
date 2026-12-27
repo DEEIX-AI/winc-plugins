@@ -7,7 +7,7 @@ const CONTENT_WIDTH: f64 = 380.0;
 /// The room beside the tabs that the close button and the gap before it take.
 const CLOSE_ROOM: f64 = 32.0;
 /// The room that a tab takes beside its text.
-const TAB_ROOM: f64 = 25.0;
+const TAB_ROOM: f64 = 17.0;
 /// The least width of the text of a tab. With so many chats that not even this fits, the tabs
 /// take more lines and their texts are at most `WRAPPED_TEXT` wide.
 const LEAST_TEXT: f64 = 14.0;
@@ -58,7 +58,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
         "tooltip": tip.chars().take(500).collect::<String>(),
     })];
     if let Some(note) = status_note {
-        left.push(lowered(muted(format!("· {note}"))));
+        left.push(muted(format!("· {note}")));
     }
     let children = vec![
         json!({"type": "box", "direction": "row", "gap": 6, "children": left}),

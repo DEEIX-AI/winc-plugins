@@ -56,7 +56,7 @@ pub(super) fn attachments_node(ctx: &Ctx, state: &State) -> Value {
     let remove = ctx.tr(UI_REMOVE);
     let mut chips = context_nodes(ctx, state);
     chips.extend(state.attachments.iter().map(|image| {
-        let label = short_name(&image.name, 24);
+        let label = short_name(&image.name, 36);
         json!({
             "type": "button",
             "id": format!("ar:{}", image.id),

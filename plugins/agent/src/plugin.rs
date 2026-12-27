@@ -238,6 +238,7 @@ impl Handler for Agent {
                 match params["id"].as_str() {
                     Some(page::INPUT) => slash::key(&ctx, key),
                     Some(page::FILTER) => picker::key(&ctx, key),
+                    Some("") if key == "escape" => run(&ctx, session::escape),
                     _ => {}
                 }
             }
@@ -307,10 +308,22 @@ impl Agent {
                 run(ctx, move |ctx| chats::show(ctx, at));
             }
         } else if id == "plan" && params["property"] == "selected" {
-            ctx.lock().plan_open = !params["value"].is_null();
+            let open = !params["value"].is_null();
+            let mut state = ctx.lock();
+            state.plan_open = open;
+            if open {
+                state.changes_open = false;
+            }
+            drop(state);
             page::touch(ctx, &[Dirty::Plan]);
         } else if id == "cb" && params["property"] == "selected" {
-            ctx.lock().changes_open = !params["value"].is_null();
+            let open = !params["value"].is_null();
+            let mut state = ctx.lock();
+            state.changes_open = open;
+            if open {
+                state.plan_open = false;
+            }
+            drop(state);
             page::touch(ctx, &[Dirty::Review]);
             run(ctx, review::refresh);
         } else if id == page::ERROR_DETAILS && params["property"] == "selected" {
@@ -390,7 +403,10 @@ impl Agent {
                 known.open = !known.open;
             }
             page::touch(ctx, &[Dirty::Tool(tool)]);
-        } else if let Some([subagent]) = numbers(id, "sa:").as_deref() {
+        } else if let Some([subagent]) = numbers(id, "sa:")
+            .or_else(|| numbers(id, "sav:"))
+            .as_deref()
+        {
             let subagent = *subagent;
             run(ctx, move |ctx| subagents::open(ctx, subagent));
         } else if let Some([queued]) = numbers(id, "qs:").as_deref() {

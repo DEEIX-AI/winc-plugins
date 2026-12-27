@@ -140,6 +140,7 @@ pub fn render(ctx: &Ctx) {
             state.input_look = input_look(ctx, &state);
             state.shown_commands = slash::shown(&state);
             state.compact_seen = chat_compact(&state);
+            state.queue_seen = !state.queue.is_empty();
             json!([{
                 "type": "box",
                 "id": VIEW,
@@ -149,8 +150,8 @@ pub fn render(ctx: &Ctx) {
                     head_node(ctx, &state),
                     chat_node(ctx, &state),
                     {"type": "box", "gap": 0, "children": [
-                        dock_node(ctx, &state),
                         slash::node(ctx, &state),
+                        dock_node(ctx, &state),
                         composer_node(ctx, &state),
                     ]},
                 ],
@@ -263,6 +264,9 @@ fn flush_nodes(ctx: &Ctx) {
                     push(chat_id(&state), chat_node(ctx, &state));
                     if let Some(at) = state.viewing {
                         push(SUBAGENT_BAR.to_owned(), subagent_bar(ctx, &state, at));
+                    } else if !state.queue.is_empty() || state.queue_seen {
+                        state.queue_seen = !state.queue.is_empty();
+                        push(DOCK.to_owned(), dock_node(ctx, &state));
                     }
                 }
                 Dirty::Text(id) => {
@@ -292,6 +296,9 @@ fn flush_nodes(ctx: &Ctx) {
                 Dirty::Commands => {
                     state.shown_commands = slash::shown(&state);
                     push(slash::LIST.to_owned(), slash::node(ctx, &state));
+                    if state.plan_open || state.changes_open {
+                        push(DOCK.to_owned(), dock_node(ctx, &state));
+                    }
                     let look = input_look(ctx, &state);
                     if look != state.input_look {
                         push(INPUT.to_owned(), input_node(ctx, &state));
@@ -397,11 +404,6 @@ fn compact(id: String, label: String, icon: &str, path: &str) -> Value {
 
 fn file_row(children: Vec<Value>) -> Value {
     json!({"type": "box", "direction": "row", "gap": 4, "children": children})
-}
-
-/// A text or box moved down to the middle of the buttons beside it.
-fn lowered(text: Value) -> Value {
-    json!({"type": "box", "gap": 0, "children": [icons::spacer(1, 4), text]})
 }
 
 /// A node moved to the right by `width` pixels.

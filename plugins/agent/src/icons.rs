@@ -94,20 +94,24 @@ fn small(body: &str, tip: &str, click: Option<&str>) -> Value {
     icon(wrap(body), SMALL, tip, click)
 }
 
-/// A drawing with a hotspot covering its full area.
+/// A drawing with an optional hotspot covering its full area. Decorative icons with neither a
+/// click id nor a tooltip omit hotspots so they never intercept clicks on parent containers.
 fn icon(source: String, (w, h): (u32, u32), tip: &str, click: Option<&str>) -> Value {
-    let mut spot = json!({"x": 0, "y": 0, "w": w, "h": h, "tooltip": tip});
-    if let Some(id) = click {
-        spot["id"] = json!(id);
-    }
-    json!({
+    let mut node = json!({
         "type": "svg",
         "source": source,
         "width": w,
         "height": h,
         "alt": tip,
-        "hotspots": [spot],
-    })
+    });
+    if click.is_some() || !tip.is_empty() {
+        let mut spot = json!({"x": 0, "y": 0, "w": w, "h": h, "tooltip": tip});
+        if let Some(id) = click {
+            spot["id"] = json!(id);
+        }
+        node["hotspots"] = json!([spot]);
+    }
+    node
 }
 
 pub fn kind(kind: &str, tip: &str, click: Option<&str>) -> Value {

@@ -18,7 +18,7 @@ pub(super) fn context_nodes(ctx: &Ctx, state: &State) -> Vec<Value> {
         .iter()
         .map(|item| {
             let full = item.label();
-            let label = short_name(&full, 24);
+            let label = short_name(&full, 36);
             json!({
                 "type": "button",
                 "id": format!("cr:{}", item.id),

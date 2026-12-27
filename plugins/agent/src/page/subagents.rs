@@ -1,6 +1,6 @@
-//! The row of a subagent in the chat and the view of what it does.
+//! The card of a subagent in the chat and the header bar of its dedicated view.
 
-use super::tools::{DETAIL_INDENT, status_name, tool_row};
+use super::tools::status_name;
 use super::*;
 use crate::subagents::Subagent;
 
@@ -34,32 +34,59 @@ fn latest_step(ctx: &Ctx, state: &State, sub: &Subagent) -> Option<String> {
     })
 }
 
-/// The row of a subagent, which opens its view. While it works, its latest step is below.
+/// The interactive card of a subagent in the thread, matching the dedicated subagent design:
+/// robot icon, bold title, live status indicator, muted "View" hint, and latest active step below.
 pub(super) fn subagent_row(ctx: &Ctx, state: &State, at: usize) -> Value {
     let sub = &state.subagents[at];
     let name = subagent_name(ctx, sub);
-    let click = format!("sa:{at}");
-    let click = Some(click.as_str());
+    let id = format!("sa:{at}");
+    let click = Some(id.as_str());
     let mut tip = name.clone();
     if let Some(description) = &sub.description
         && *description != name
     {
         tip = format!("{name}\n{description}");
     }
-    let colour = (sub.status == "failed").then_some("ansi:red");
-    let mut children = vec![tool_row(
-        click,
-        vec![
+    let title_span = match sub.status == "failed" {
+        true => json!({"text": cut_line(&name, TOOL_WIDTH), "bold": true, "colour": "ansi:red"}),
+        false => json!({"text": cut_line(&name, TOOL_WIDTH), "bold": true}),
+    };
+    let head = json!({
+        "type": "box",
+        "direction": "row",
+        "gap": 6,
+        "children": [
             icons::kind("subagent", clip(&tip, 500), click),
-            json!({"type": "text", "spans": [span(cut_line(&name, TOOL_WIDTH), colour)]}),
+            {"type": "text", "spans": [title_span]},
             status_node(ctx, sub, click),
+            {"type": "link", "id": format!("sav:{at}"), "text": ctx.tr(UI_VIEW)},
         ],
-    )];
+    });
+    let mut card_children = vec![head];
     if let Some(step) = latest_step(ctx, state, sub).filter(|_| sub.active()) {
-        children.push(inset(DETAIL_INDENT, muted(cut_line(&step, COMMAND_WIDTH))));
-        children.push(icons::spacer(1, 2));
+        card_children.push(inset(22, muted(cut_line(&step, COMMAND_WIDTH))));
+    } else if let Some(description) = sub
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|d| !d.is_empty() && *d != name)
+    {
+        card_children.push(inset(22, muted(cut_line(description, COMMAND_WIDTH))));
     }
-    json!({"type": "box", "id": format!("sub{at}"), "gap": 0, "children": children})
+    json!({
+        "type": "box",
+        "id": format!("sub{at}"),
+        "gap": 0,
+        "children": [{
+            "type": "box",
+            "id": id,
+            "style": "surface",
+            "click": true,
+            "activate": true,
+            "gap": 4,
+            "children": card_children,
+        }],
+    })
 }
 
 /// The bar above the entries of a subagent: back, its name, its state and Stop.
@@ -72,13 +99,11 @@ pub(super) fn subagent_bar(ctx: &Ctx, state: &State, at: usize) -> Value {
     ]});
     let mut children = vec![
         icon_button("subback", ctx.tr(UI_BACK), BACK_ICON, false),
-        lowered(title),
+        title,
     ];
-    children.push(if sub.can_stop() {
-        icon_button("substop", ctx.tr(UI_STOP), "winc:stop", false)
-    } else {
-        icons::spacer(2, 1)
-    });
+    if sub.can_stop() {
+        children.push(icon_button("substop", ctx.tr(UI_STOP), "winc:stop", false));
+    }
     let mut bar = file_row(children);
     bar["id"] = json!(SUBAGENT_BAR);
     bar

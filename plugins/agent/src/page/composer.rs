@@ -61,14 +61,17 @@ fn select_node(at: usize, choice: &Choice) -> Value {
         .map(|(value, name)| if name.is_empty() { value } else { name }.clone())
         .collect();
     let current = choice.index().filter(|index| *index < raw_names.len());
-    let tooltip = match current {
-        Some(index) => format!("{}: {}", choice.name, raw_names[index]),
-        None => choice.name.clone(),
-    };
     let parsed: Vec<(String, Option<String>)> = raw_names
         .iter()
         .map(|name| split_option(name, choice.category.as_deref(), &choice.name))
         .collect();
+    let tooltip = match current {
+        Some(index) => match &parsed[index] {
+            (label, Some(group)) => format!("{}: {} ({group})", choice.name, label),
+            (label, None) => format!("{}: {}", choice.name, label),
+        },
+        None => choice.name.clone(),
+    };
     let grouped = parsed.iter().any(|(_, group)| group.is_some());
     let options: Vec<Value> = parsed
         .into_iter()
@@ -156,7 +159,7 @@ pub(super) fn input_node(ctx: &Ctx, state: &State) -> Value {
         "type": "input",
         "id": INPUT,
         "multiline": multiline,
-        "minLines": 2,
+        "minLines": 1,
         "placeholder": placeholder,
         "value": state.input,
         "disabled": disabled,
@@ -179,28 +182,23 @@ pub(super) fn actions_node(ctx: &Ctx, state: &State) -> Value {
     if !composer_open(state) {
         return json!({"type": "box", "id": ACTIONS, "children": []});
     }
-    let mut children = Vec::new();
-    if state.phase == Phase::Ready && state.caps.image {
-        let full = state.attachments.len() >= crate::attach::MAX_ATTACHED;
-        children.push(disabled(
-            icon_button("attach", ctx.tr(UI_ATTACH), ATTACH_ICON, false),
-            full,
-        ));
-    }
-    children.push(selects_node(state));
-    children.push(if state.busy() {
-        let label = ctx.tr(UI_STOP);
-        json!({
-            "type": "button",
-            "id": "stop",
-            "text": label,
-            "icon": "winc:stop",
-            "compact": true,
-            "tooltip": label,
-        })
-    } else {
-        icon_button("send", ctx.tr(UI_SEND), "winc:send", true)
-    });
+    let children = vec![
+        icon_button("attach", ctx.tr(UI_ATTACH), ATTACH_ICON, false),
+        selects_node(state),
+        if state.busy() {
+            let label = ctx.tr(UI_STOP);
+            json!({
+                "type": "button",
+                "id": "stop",
+                "text": label,
+                "icon": "winc:stop",
+                "compact": true,
+                "tooltip": label,
+            })
+        } else {
+            icon_button("send", ctx.tr(UI_SEND), "winc:send", true)
+        },
+    ];
     json!({
         "type": "box",
         "id": ACTIONS,
@@ -214,7 +212,7 @@ pub(super) fn composer_node(ctx: &Ctx, state: &State) -> Value {
     let mut node = json!({
         "type": "box",
         "id": COMPOSER,
-        "gap": 6,
+        "gap": 4,
         "children": [
             attachments_node(ctx, state),
             input_node(ctx, state),
@@ -228,31 +226,30 @@ pub(super) fn composer_node(ctx: &Ctx, state: &State) -> Value {
     node
 }
 
-/// A message that is not sent yet, with its state and the buttons that send it at once and
-/// remove it.
-pub(super) fn queued_node(ctx: &Ctx, state: &State, queued: &Queued) -> Value {
-    let note = match state.phase {
-        _ if queued.id <= state.paused => UI_QUEUED_PAUSED,
-        Phase::Ready if state.prompting => UI_QUEUED,
-        Phase::Working(_) => UI_QUEUED,
-        _ => UI_QUEUED_PAUSED,
+/// A message waiting in the queue: text/attachments on the left, Send-now and Remove on the right.
+fn queued_node(ctx: &Ctx, state: &State, queued: &Queued) -> Value {
+    let paused = match state.phase {
+        _ if queued.id <= state.paused => true,
+        Phase::Ready if state.prompting => false,
+        Phase::Working(_) => false,
+        _ => true,
     };
-    let note = json!({"text": ctx.tr(note), "dim": true});
-    let spans = if queued.text.is_empty() {
-        vec![note]
-    } else {
-        vec![
-            json!({"text": format!("{}  ", clip(&queued.text, MAX_TEXT))}),
-            note,
-        ]
-    };
-    let mut children = vec![json!({"type": "text", "spans": spans})];
+    let mut children = Vec::new();
+    if !queued.text.is_empty() {
+        let mut spans = vec![json!({"text": clip(&queued.text, MAX_TEXT)})];
+        if paused {
+            spans.push(json!({"text": format!("  {}", ctx.tr(UI_QUEUED_PAUSED)), "dim": true}));
+        }
+        children.push(json!({"type": "text", "spans": spans}));
+    } else if paused {
+        children.push(muted(ctx.tr(UI_QUEUED_PAUSED)));
+    }
     if !queued.context.is_empty() {
         children.push(muted(labels(&queued.context)));
     }
     children.extend(queued_images(ctx, state, queued));
     let text = json!({"type": "box", "gap": 4, "children": children});
-    let mut row = vec![inset(6, lowered(text))];
+    let mut row = vec![text];
     if state.phase == Phase::Ready {
         let send = if state.prompting {
             UI_STOP_AND_SEND
@@ -265,6 +262,35 @@ pub(super) fn queued_node(ctx: &Ctx, state: &State, queued: &Queued) -> Value {
     let id = format!("qr:{}", queued.id);
     row.push(icon_button(&id, ctx.tr(UI_REMOVE), CLOSE_ICON, false));
     file_row(row)
+}
+
+/// A compact card docked above the composer holding all queued follow-up messages.
+pub(super) fn queue_card(ctx: &Ctx, state: &State) -> Option<Value> {
+    if state.queue.is_empty() {
+        return None;
+    }
+    let count = state.queue.len();
+    let header = json!({
+        "type": "text",
+        "spans": [
+            {"text": ctx.tr(UI_QUEUED_HEADER), "bold": true},
+            {"text": format!(" · {count}  "), "dim": true},
+            {"text": ctx.tr(UI_QUEUED_HINT), "dim": true},
+        ],
+    });
+    let mut children = vec![header];
+    children.extend(
+        state
+            .queue
+            .iter()
+            .map(|queued| queued_node(ctx, state, queued)),
+    );
+    Some(json!({
+        "type": "box",
+        "style": "card",
+        "gap": 6,
+        "children": children,
+    }))
 }
 
 #[cfg(test)]
