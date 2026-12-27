@@ -133,7 +133,7 @@ pub fn node(ctx: &Ctx, state: &State) -> Value {
             "id": "commandrows",
             "float": "above",
             "maxHeight": LIST_HEIGHT,
-            "gap": 0,
+            "gap": 2,
             "children": rows,
         },
     ]})

@@ -3,8 +3,8 @@
 use super::*;
 use crate::history::{self, Day};
 
-/// The room that Winc leaves around the content of a click target.
-const ROW_PAD: u32 = 6;
+/// The horizontal inset of flush clickable rows so headers and empty states align with them.
+const ROW_PAD: u32 = 8;
 
 /// The top bar, the confirmation that may be open, and the view.
 fn view(ctx: &Ctx, state: &State, body: Vec<Value>) -> Value {
@@ -77,9 +77,9 @@ fn history_node(ctx: &Ctx, state: &State) -> Value {
         children.push(tone("warning", ctx.tr(NOTICE_NO_RESUME)));
         children.push(bold(entry_title(ctx, &entry.title)));
     } else if state.history_loading {
-        children.push(muted(ctx.tr(UI_LOADING)));
+        children.push(inset(ROW_PAD, muted(ctx.tr(UI_LOADING))));
     } else if state.history.is_empty() {
-        children.push(muted(ctx.tr(UI_NO_HISTORY)));
+        children.push(inset(ROW_PAD, muted(ctx.tr(UI_NO_HISTORY))));
     } else {
         let now = history::now();
         let offset = history::local_offset();
@@ -99,7 +99,7 @@ fn history_node(ctx: &Ctx, state: &State) -> Value {
                 children.push(icons::spacer(1, 6));
             }
             groups += 1;
-            children.push(muted(ctx.tr(key)));
+            children.push(inset(ROW_PAD, muted(ctx.tr(key))));
             children.extend(members.into_iter().map(|at| entry_node(ctx, state, at)));
         }
     }

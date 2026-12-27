@@ -242,7 +242,6 @@ fn permission_buttons(ctx: &Ctx, at: usize, options: &[PermissionOption], named:
             .enumerate()
             .map(|(index, option)| {
                 let id = format!("perm:{at}:{index}");
-                let primary = once == Some(index);
                 let mut children = Vec::new();
                 if !numbered && option.kind.starts_with("reject") {
                     children.push(icons::mark("failed", ""));
@@ -254,7 +253,6 @@ fn permission_buttons(ctx: &Ctx, at: usize, options: &[PermissionOption], named:
                     "style": "flush",
                     "click": true,
                     "activate": true,
-                    "selected": primary,
                     "direction": "row",
                     "gap": 6,
                     "children": children,

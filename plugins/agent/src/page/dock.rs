@@ -41,7 +41,7 @@ fn plan_node(ctx: &Ctx, state: &State) -> Option<Value> {
             "id": "planlist",
             "float": "above",
             "maxHeight": PLAN_HEIGHT,
-            "gap": 4,
+            "gap": 6,
             "children": rows,
         }));
     }
