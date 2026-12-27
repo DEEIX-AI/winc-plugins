@@ -351,8 +351,8 @@ fn open(ctx: &Ctx, provider: Option<&str>, entry: Option<HistoryEntry>) {
         chats.shown()
     };
     let ctx = ctx.with(state);
-    draw(&ctx);
     session::connect(&ctx);
+    draw(&ctx);
 }
 
 /// Whether the chat holds nothing yet, so that another agent or a past chat may take its place.

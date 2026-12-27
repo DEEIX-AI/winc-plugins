@@ -390,7 +390,7 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
                 "gap": 8,
                 "children": [
                     button("install".to_owned(), action, true),
-                    subtle_button("agentbtn".to_owned(), ctx.tr(UI_CHOOSE_OTHER)),
+                    subtle_button("chooseagent".to_owned(), ctx.tr(UI_CHOOSE_OTHER)),
                 ],
             }));
         }

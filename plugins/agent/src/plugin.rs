@@ -372,7 +372,7 @@ impl Agent {
             "confirmno" => run(ctx, confirm::dismiss),
             "retry" | "install" => run(ctx, session::install_and_connect),
             "cancel" => run(ctx, session::cancel_connect),
-            "agentbtn" => run(ctx, session::toggle_picker),
+            "agentbtn" | "chooseagent" => run(ctx, session::toggle_picker),
             "history" => run(ctx, history::toggle),
             "customsave" => run(ctx, session::save_custom),
             "customedit" => run(ctx, session::edit_custom),

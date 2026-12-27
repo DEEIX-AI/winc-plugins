@@ -508,8 +508,8 @@ pub fn pick_agent(ctx: &Ctx, id: &str) {
     };
     if known {
         select_provider(ctx, id);
-        page::render(ctx);
         connect(ctx);
+        page::render(ctx);
         page::focus_input(ctx);
     }
 }
