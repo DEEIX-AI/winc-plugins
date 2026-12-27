@@ -36,7 +36,7 @@ fn plan_node(ctx: &Ctx, state: &State) -> Option<Value> {
         .collect();
     Some(json!({
         "type": "tabs",
-        "kind": "accordion",
+        "kind": "disclosure",
         "id": PLAN,
         "titles": [title],
         "selected": state.plan_open.then_some(0),
@@ -153,7 +153,6 @@ fn change_row(ctx: &Ctx, change: &Change, name: &str) -> Value {
         )
     };
     file_row(vec![
-        icons::spacer(2, 1),
         json!({
             "type": "box",
             "id": format!("rn:{}", change.id),
@@ -215,7 +214,7 @@ fn review_node(ctx: &Ctx, state: &State) -> Option<Value> {
     }
     Some(json!({
         "type": "tabs",
-        "kind": "accordion",
+        "kind": "disclosure",
         "id": CHANGES,
         "titles": [ctx.format(UI_CHANGES, &[("count", &count.to_string())])],
         "selected": state.changes_open.then_some(0),

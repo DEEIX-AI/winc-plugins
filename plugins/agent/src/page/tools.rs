@@ -240,7 +240,11 @@ fn permission_buttons(ctx: &Ctx, at: usize, options: &[PermissionOption], named:
                 ],
             }));
         } else {
-            let mut node = button(id, label, primary);
+            let mut node = if !named && deny == Some(index) {
+                subtle_button(id, label)
+            } else {
+                button(id, label, primary)
+            };
             node["tooltip"] = json!(clip(&option.name, 500));
             buttons.push(node);
         }
@@ -358,14 +362,16 @@ pub(super) fn tool_node(ctx: &Ctx, state: &State, at: usize, tool: &Tool) -> Val
     if let Some(prompt) = &tool.prompt {
         return permission_card(ctx, state, (at, tool), &prompt.options);
     }
-    let title = relative(
-        state,
-        if tool.title.is_empty() {
-            &tool.id
-        } else {
-            &tool.title
-        },
-    );
+    let raw_title = if tool.title.is_empty() {
+        tool.id.clone()
+    } else if !tool.title.contains([' ', '/', '\\', ':'])
+        && let Some(target) = tool.target.as_deref()
+    {
+        format!("{} {target}", tool.title)
+    } else {
+        tool.title.clone()
+    };
+    let title = relative(state, &raw_title);
     let (mut added, mut removed) = (0, 0);
     for content in &tool.content {
         if let Content::Diff { old, new, .. } = content {

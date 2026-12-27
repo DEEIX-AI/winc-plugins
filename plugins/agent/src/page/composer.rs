@@ -122,6 +122,7 @@ pub(super) fn input_node(ctx: &Ctx, state: &State) -> Value {
         "type": "input",
         "id": INPUT,
         "multiline": multiline,
+        "minLines": 2,
         "placeholder": placeholder,
         "value": state.input,
         "disabled": disabled,
@@ -166,23 +167,30 @@ pub(super) fn actions_node(ctx: &Ctx, state: &State) -> Value {
     } else {
         icon_button("send", ctx.tr(UI_SEND), "winc:send", true)
     });
-    json!({"type": "box", "id": ACTIONS, "gap": 0, "children": [
-        icons::spacer(1, 6),
-        {"type": "box", "direction": "row", "gap": SELECT_GAP, "children": children},
-    ]})
+    json!({
+        "type": "box",
+        "id": ACTIONS,
+        "direction": "row",
+        "gap": SELECT_GAP,
+        "children": children,
+    })
 }
 
 pub(super) fn composer_node(ctx: &Ctx, state: &State) -> Value {
-    json!({
+    let mut node = json!({
         "type": "box",
         "id": COMPOSER,
-        "gap": 0,
+        "gap": 6,
         "children": [
             attachments_node(ctx, state),
             input_node(ctx, state),
             actions_node(ctx, state),
         ],
-    })
+    });
+    if composer_open(state) {
+        node["style"] = json!("card");
+    }
+    node
 }
 
 /// A message that is not sent yet, with its state and the buttons that send it at once and

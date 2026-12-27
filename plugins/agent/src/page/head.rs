@@ -15,20 +15,31 @@ const WRAPPED_TEXT: f64 = 60.0;
 
 pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
     let agent = agents::find(&state.agents, &state.provider);
-    let (colour, status) = match &state.phase {
-        Phase::Idle => ("#90959e", ctx.tr(STATUS_IDLE)),
-        Phase::Failed(message) if state.workspace.is_none() => ("#90959e", message.clone()),
-        Phase::Failed(message) => ("#e05b60", message.clone()),
-        Phase::Working(step) => ("#d59a32", step.clone()),
-        Phase::NeedAuth => ("#d59a32", ctx.tr(STATUS_AUTH)),
-        Phase::Ready if state.waiting_approval() => ("#d59a32", ctx.tr(STATUS_APPROVAL)),
-        Phase::Ready if state.working() => ("#d59a32", ctx.tr(STATUS_WORKING)),
-        Phase::Ready => ("#56b87a", ctx.tr(STATUS_READY)),
+    let status_note = match &state.phase {
+        Phase::Idle => None,
+        Phase::Failed(_) if state.workspace.is_none() => None,
+        Phase::Failed(_) => Some(ctx.tr(STATUS_IDLE)),
+        Phase::Working(_) => None,
+        Phase::NeedAuth => Some(ctx.tr(STATUS_AUTH)),
+        Phase::Ready if state.waiting_approval() => Some(ctx.tr(STATUS_APPROVAL)),
+        Phase::Ready => None,
     };
-    let mut tip = format!("{} · {}", ctx.tr(UI_AGENT), agent.name);
+    let status_tip = match &state.phase {
+        Phase::Idle => ctx.tr(STATUS_IDLE),
+        Phase::Failed(message) => message.clone(),
+        Phase::Working(step) => step.clone(),
+        Phase::NeedAuth => ctx.tr(STATUS_AUTH),
+        Phase::Ready if state.waiting_approval() => ctx.tr(STATUS_APPROVAL),
+        Phase::Ready if state.working() => ctx.tr(STATUS_WORKING),
+        Phase::Ready => ctx.tr(STATUS_READY),
+    };
+    let mut tip = format!("{} · {} ({status_tip})", ctx.tr(UI_AGENT), agent.name);
     if let Some(title) = chat_title(state) {
-        tip.push('\n');
-        tip.push_str(title);
+        let title = crate::history::title_of(title);
+        if !title.is_empty() {
+            tip.push('\n');
+            tip.push_str(&title);
+        }
     }
     let ready = state.phase == Phase::Ready;
     let history_tip = if state.history_open {
@@ -38,18 +49,19 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
     };
     let history_on = state.history_open || ready;
     let (titles, active) = tab_titles(ctx);
+    let mut left = vec![json!({
+        "type": "button",
+        "id": "agentbtn",
+        "icon": agent.icon,
+        "text": format!("{} ▾", agent.name),
+        "subtle": true,
+        "tooltip": tip.chars().take(500).collect::<String>(),
+    })];
+    if let Some(note) = status_note {
+        left.push(lowered(muted(format!("· {note}"))));
+    }
     let children = vec![
-        json!({"type": "box", "direction": "row", "gap": 6, "children": [
-            {
-                "type": "button",
-                "id": "agentbtn",
-                "icon": agent.icon,
-                "text": format!("{} ▾", agent.name),
-                "subtle": true,
-                "tooltip": tip.chars().take(500).collect::<String>(),
-            },
-            icons::dot(colour, &status),
-        ]}),
+        json!({"type": "box", "direction": "row", "gap": 6, "children": left}),
         disabled(
             icon_button("new", ctx.tr(UI_NEW), "winc:add", false),
             unused(state),
@@ -65,15 +77,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
         ),
     ];
     let working = matches!(state.phase, Phase::Working(_)) || (ready && state.working());
-    let divider = if working {
-        json!({"type": "progress", "value": null})
-    } else {
-        json!({"type": "separator"})
-    };
-    let mut rows = vec![
-        json!({"type": "box", "direction": "row", "gap": 4, "children": children}),
-        divider,
-    ];
+    let mut rows = vec![json!({"type": "box", "direction": "row", "gap": 4, "children": children})];
     if titles.len() > 1 {
         let empty = vec![json!({"type": "box", "gap": 0, "children": []}); titles.len()];
         rows.push(
@@ -81,6 +85,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
                 {"type": "box", "gap": 0, "children": [{
                     "type": "tabs",
                     "id": TABS,
+                    "bleed": true,
                     "titles": titles,
                     "selected": active,
                     "children": empty,
@@ -88,6 +93,13 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
                 icon_button("closechat", ctx.tr(UI_CLOSE_CHAT), CLOSE_ICON, false),
             ]}),
         );
+    } else {
+        let divider = if working {
+            json!({"type": "progress", "value": null, "bleed": true})
+        } else {
+            json!({"type": "separator", "bleed": true})
+        };
+        rows.push(divider);
     }
     json!({"type": "box", "id": HEAD, "gap": 6, "children": rows})
 }
@@ -104,12 +116,12 @@ fn tab_titles(ctx: &Ctx) -> (Vec<String>, usize) {
             (_, true, _) => "● ",
             _ => "○ ",
         };
-        let title = label
+        let cleaned = label
             .title
             .as_deref()
-            .map(str::trim)
+            .map(crate::history::title_of)
             .filter(|t| !t.is_empty());
-        let title = title.map_or_else(|| ctx.tr(UI_NEW), str::to_owned);
+        let title = cleaned.unwrap_or_else(|| ctx.tr(UI_NEW));
         (mark, title)
     });
     let tabs: Vec<(&str, String)> = tabs.collect();
@@ -308,11 +320,11 @@ fn failure_nodes(ctx: &Ctx, state: &State, agent: &AgentInfo, message: &str) -> 
     if message.trim() != short {
         nodes.push(json!({
             "type": "tabs",
-            "kind": "accordion",
+            "kind": "disclosure",
             "id": ERROR_DETAILS,
             "titles": [ctx.tr(UI_SHOW_DETAILS)],
             "selected": state.details_open.then_some(0),
-            "children": [{"type": "text", "mono": true, "text": clip(message.trim(), 4000)}],
+            "children": [{"type": "code", "text": clip(message.trim(), 4000)}],
         }));
     }
     nodes
@@ -352,7 +364,15 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
             }
         }
         Phase::Working(step) => {
-            children.push(muted(step.clone()));
+            children.push(json!({
+                "type": "box",
+                "direction": "row",
+                "gap": 6,
+                "children": [
+                    {"type": "progress", "kind": "spinner"},
+                    muted(step.clone()),
+                ],
+            }));
             children.push(subtle_button("cancel".to_owned(), ctx.tr(UI_CANCEL)));
         }
         Phase::NeedAuth => {

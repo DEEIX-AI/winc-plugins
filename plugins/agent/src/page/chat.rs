@@ -166,7 +166,7 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
                     }
                     at += 1;
                 }
-                json!({"type": "box", "style": "card", "gap": 6, "children": inside})
+                json!({"type": "box", "style": "surface", "gap": 6, "children": inside})
             }
             Item::Agent { text, .. } | Item::Thought { text, .. } if text.trim().is_empty() => {
                 continue;
@@ -263,25 +263,30 @@ fn thought_title(ctx: &Ctx, state: &State, id: u64) -> String {
     }
 }
 
-/// Whether a line of the chat shows moving dots: the working line or a streaming thought.
+/// Whether a line of the chat shows moving dots (a streaming thought title).
 pub fn animating(ctx: &Ctx, state: &State) -> bool {
-    !overlay(state)
-        && (working_line(state) || streaming_thought(state).is_some())
-        && ctx.shows(state)
+    !overlay(state) && streaming_thought(state).is_some() && ctx.shows(state)
 }
 
 /// The id and the new node of the line that shows moving dots.
 pub fn tick_node(ctx: &Ctx, state: &State) -> Option<(String, Value)> {
-    if let Some(id) = streaming_thought(state) {
-        return text_node(ctx, state, id).map(|node| (node_id(&node), node));
-    }
-    working_line(state).then(|| (THINKING.to_owned(), thinking_node(ctx, state)))
+    streaming_thought(state)
+        .and_then(|id| text_node(ctx, state, id))
+        .map(|node| (node_id(&node), node))
 }
 
-/// The working line: the word with up to three dots after it.
-pub fn thinking_node(ctx: &Ctx, state: &State) -> Value {
-    let text = format!("{}{}", ctx.tr(UI_THINKING), ".".repeat(state.dots));
-    json!({"type": "text", "id": THINKING, "muted": true, "text": text})
+/// The working line: Winc's native 60fps ring spinner beside a calm muted label.
+pub fn thinking_node(ctx: &Ctx, _state: &State) -> Value {
+    json!({
+        "type": "box",
+        "id": THINKING,
+        "direction": "row",
+        "gap": 6,
+        "children": [
+            {"type": "progress", "kind": "spinner"},
+            {"type": "text", "muted": true, "text": ctx.tr(UI_THINKING)},
+        ],
+    })
 }
 
 /// The node of the message or thought `id` of the session that is shown.
@@ -296,7 +301,7 @@ pub(super) fn text_node(ctx: &Ctx, state: &State, id: u64) -> Option<Value> {
             id: at, text, open, ..
         } if *at == id => Some(json!({
             "type": "tabs",
-            "kind": "accordion",
+            "kind": "disclosure",
             "id": format!("t{id}"),
             "titles": [thought_title(ctx, state, id)],
             "selected": open.then_some(0),

@@ -164,6 +164,8 @@ pub struct Tool {
     pub input: Option<String>,
     /// The command line among the raw input.
     pub command: Option<String>,
+    /// File path, query or URL extracted from ACP `locations` / `rawInput`.
+    pub target: Option<String>,
 }
 
 /// A permission request that waits for the user.
@@ -627,6 +629,7 @@ impl State {
                 before: HashMap::new(),
                 input: None,
                 command: None,
+                target: None,
             });
             self.tools.len() - 1
         });
@@ -655,6 +658,9 @@ impl State {
         }
         if report.command.is_some() {
             tool.command = report.command;
+        }
+        if report.target.is_some() {
+            tool.target = report.target;
         }
         if found.is_none() {
             self.items_of(owner).push(Item::Tool(at));

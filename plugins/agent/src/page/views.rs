@@ -25,11 +25,7 @@ pub(super) fn history_nodes(ctx: &Ctx, state: &State) -> Value {
         ctx,
         state,
         vec![
-            file_row(vec![
-                icons::spacer(2, 1),
-                lowered(bold(ctx.tr(UI_HISTORY))),
-                close_button(ctx),
-            ]),
+            file_row(vec![lowered(bold(ctx.tr(UI_HISTORY))), close_button(ctx)]),
             history_node(ctx, state),
         ],
     )
@@ -43,7 +39,7 @@ pub(super) fn subagent_nodes(ctx: &Ctx, state: &State, at: usize) -> Value {
         vec![
             json!({"type": "box", "gap": 6, "children": [
                 subagent_bar(ctx, state, at),
-                {"type": "separator"},
+                {"type": "separator", "bleed": true},
             ]}),
             chat_node(ctx, state),
         ],
@@ -51,10 +47,11 @@ pub(super) fn subagent_nodes(ctx: &Ctx, state: &State, at: usize) -> Value {
 }
 
 fn entry_title(ctx: &Ctx, title: &str) -> String {
-    if title.is_empty() {
+    let cleaned = history::title_of(title);
+    if cleaned.is_empty() {
         ctx.tr(UI_UNTITLED)
     } else {
-        title.to_owned()
+        cleaned
     }
 }
 
@@ -287,7 +284,7 @@ pub(super) fn picker_nodes(ctx: &Ctx, state: &State) -> Value {
                 close_button(ctx),
             ]),
             list.1,
-            json!({"type": "separator"}),
+            json!({"type": "separator", "bleed": true}),
             custom.1,
         ],
     )

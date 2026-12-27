@@ -306,7 +306,7 @@ fn flush_nodes(ctx: &Ctx) {
         if !covered(&state) && dirty.contains(&Dirty::Status) {
             let look = input_look(ctx, &state);
             if look != state.input_look {
-                push(INPUT.to_owned(), input_node(ctx, &state));
+                push(COMPOSER.to_owned(), composer_node(ctx, &state));
                 state.input_look = look;
             }
         }

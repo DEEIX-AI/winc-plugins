@@ -94,14 +94,23 @@ pub fn day_of(now: i64, time: Option<i64>, offset: i64) -> Day {
     }
 }
 
-/// The title of a session that starts with the message `text`: its first line that is not blank.
+/// The title of a session that starts with `text`: its first non-blank line with any appended
+/// `<selection>` / `<context>` metadata stripped (even when flattened onto one line).
 pub fn title_of(text: &str) -> String {
-    let line = text
+    let cleaned = strip_context(text);
+    let cleaned = cleaned
+        .split("<selection>")
+        .next()
+        .unwrap_or(cleaned)
+        .split("<context>")
+        .next()
+        .unwrap_or(cleaned);
+    cleaned
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
-        .unwrap_or_default();
-    line.to_owned()
+        .unwrap_or_default()
+        .to_owned()
 }
 
 /// The text without the block of context that this plugin appends to each message, which is
@@ -286,10 +295,12 @@ fn load_list(ctx: &Ctx) {
                 .map(|item| {
                     let known = stored.iter().find(|entry| entry.id == item.id);
                     HistoryEntry {
-                        title: item
-                            .title
-                            .or_else(|| known.map(|entry| entry.title.clone()))
-                            .unwrap_or_default(),
+                        title: title_of(
+                            &item
+                                .title
+                                .or_else(|| known.map(|entry| entry.title.clone()))
+                                .unwrap_or_default(),
+                        ),
                         time: item.updated.or_else(|| known.and_then(|entry| entry.time)),
                         id: item.id,
                     }
@@ -600,4 +611,21 @@ pub fn ago(ctx: &Ctx, time: Option<i64>) -> String {
         _ => (UI_AGO_DAYS, seconds / 86_400),
     };
     ctx.format(key, &[("count", &count.to_string())])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_of_strips_flattened_selection_and_context_tags() {
+        assert_eq!(
+            title_of("CPUI 是啥 <selection> Location: /Users/project/winc/NOTICE:11"),
+            "CPUI 是啥"
+        );
+        assert_eq!(
+            title_of("解释下这里\n\n<context>\nWorkspace: /w\nActive file: a.rs\n</context>"),
+            "解释下这里"
+        );
+    }
 }

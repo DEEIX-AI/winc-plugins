@@ -114,8 +114,12 @@ pub fn kind(kind: &str, tip: &str, click: Option<&str>) -> Value {
     small(&calm(kind_body(kind)), tip, click)
 }
 
-/// The status of a tool call or of an entry of the plan. Only a finished one is faded.
+/// The status of a tool call or of an entry of the plan. Running items use Winc's native
+/// 60fps ring spinner; finished items are softly faded.
 pub fn status(status: &str, tip: &str, click: Option<&str>) -> Value {
+    if status == "in_progress" {
+        return json!({"type": "progress", "kind": "spinner"});
+    }
     let body = status_body(status);
     if status == "completed" {
         small(&calm(body), tip, click)
@@ -158,18 +162,6 @@ pub fn spacer(width: u32, height: u32) -> Value {
         "width": width,
         "height": height,
         "alt": "",
-    })
-}
-
-/// A fixed-width indicator with the full connection status on hover.
-pub fn dot(colour: &str, status: &str) -> Value {
-    let source = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 28"><circle cx="5" cy="14" r="3.2" fill="{colour}"/></svg>"#
-    );
-    let tip: String = status.chars().take(500).collect();
-    json!({
-        "type": "svg", "source": source, "width": 10, "height": 28, "alt": tip,
-        "hotspots": [{"x": 0, "y": 0, "w": 10, "h": 28, "tooltip": tip}],
     })
 }
 

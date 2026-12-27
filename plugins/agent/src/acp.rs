@@ -727,6 +727,8 @@ pub struct ToolReport {
     pub input: Option<String>,
     /// The command line among the raw input.
     pub command: Option<String>,
+    /// File location, pattern, query or URL extracted from ACP `locations` / `rawInput`.
+    pub target: Option<String>,
 }
 
 /// The reported fields of a child session. A field that is `None` was not reported, and one that
@@ -846,6 +848,7 @@ fn tool_report(update: &Value) -> Option<ToolReport> {
         ),
         _ => None,
     };
+    let target = extract_target(update, raw);
     Some(ToolReport {
         id: text("toolCallId")?,
         title: text("title"),
@@ -855,7 +858,56 @@ fn tool_report(update: &Value) -> Option<ToolReport> {
         images,
         input: (!empty).then(|| serde_json::to_string_pretty(raw).unwrap_or_default()),
         command: command.filter(|line| !line.trim().is_empty()),
+        target,
     })
+}
+
+/// Extracts a concise display target (path[:line[-end]], pattern, query, or URL) from ACP
+/// `locations` or `rawInput` so bare tool names like `read` stay informative.
+fn extract_target(update: &Value, raw: &Value) -> Option<String> {
+    if let Some(loc) = update["locations"].as_array().and_then(|l| l.first())
+        && let Some(path) = loc["path"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    {
+        return Some(match loc["line"].as_u64().filter(|n| *n > 0) {
+            Some(line) => format!("{path}:{line}"),
+            None => path.to_owned(),
+        });
+    }
+    let str_field = |keys: &[&str]| {
+        keys.iter()
+            .find_map(|k| raw[*k].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    if let Some(path) = str_field(&["path", "file_path", "filePath", "file", "target"]) {
+        let start = raw["offset"]
+            .as_u64()
+            .or_else(|| raw["start_line"].as_u64())
+            .or_else(|| raw["startLine"].as_u64())
+            .or_else(|| raw["line"].as_u64())
+            .filter(|n| *n > 0);
+        let end = raw["end_line"]
+            .as_u64()
+            .or_else(|| raw["endLine"].as_u64())
+            .filter(|n| *n > 0)
+            .or_else(|| {
+                let s = start?;
+                let limit = raw["limit"].as_u64().filter(|n| *n > 1)?;
+                Some(s.saturating_add(limit - 1))
+            });
+        return Some(match (start, end) {
+            (Some(s), Some(e)) if e > s => format!("{path}:{s}-{e}"),
+            (Some(s), _) => format!("{path}:{s}"),
+            _ => path.to_owned(),
+        });
+    }
+    if let Some(query) = str_field(&["pattern", "query", "search", "regex", "url"]) {
+        return Some(query.to_owned());
+    }
+    None
 }
 
 fn commands(value: &Value) -> Vec<AgentCommand> {
@@ -1075,5 +1127,21 @@ mod tests {
         .unwrap();
         assert_eq!(tool.title.as_deref(), Some("Run ls"));
         assert_eq!(choices[0].id, "once");
+
+        let Update::Tool(read_loc) = update(&json!({
+            "sessionUpdate": "tool_call", "toolCallId": "r1", "title": "read",
+            "locations": [{"path": "/w/NOTICE", "line": 11}],
+        })) else {
+            panic!("expected read tool report");
+        };
+        assert_eq!(read_loc.target.as_deref(), Some("/w/NOTICE:11"));
+
+        let Update::Tool(read_raw) = update(&json!({
+            "sessionUpdate": "tool_call", "toolCallId": "r2", "title": "read",
+            "rawInput": {"path": "/w/NOTICE", "offset": 1, "limit": 40},
+        })) else {
+            panic!("expected rawInput tool report");
+        };
+        assert_eq!(read_raw.target.as_deref(), Some("/w/NOTICE:1-40"));
     }
 }
