@@ -1,7 +1,7 @@
 //! The fields for the address of a server.
 
 use crate::db::clip;
-use crate::link::{Link, column, error, muted, row};
+use crate::link::{Link, column, error, row};
 use crate::server::{self, Found, Server};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -33,12 +33,19 @@ impl Form {
         }
     }
 
-    /// Minimalist Winc-native server connection screen: clean inputs above flat quick-connect rows.
+    /// Minimalist Winc-native server connection screen: compact 2-row form above single-row entries.
     pub fn render(&self, link: &Link) {
         let tr = |key| link.host.tr(key);
         let item = |id: String, title: &str, about: &str| {
-            let text = column(2, json!([{"type":"text","text":title}, muted(about)]));
-            json!({"type":"box","id":id,"click":true,"activate":true,"children":[text]})
+            let line = row(
+                12,
+                json!([
+                    {"type":"text","text":title},
+                    column(0, json!([])),
+                    {"type":"text","muted":true,"mono":true,"text":about},
+                ]),
+            );
+            json!({"type":"box","id":id,"click":true,"activate":true,"children":[line]})
         };
         let mut entries: Vec<Value> = if !self.found.is_empty() {
             (self.found.iter().enumerate().take(MAX_FOUND))
@@ -63,6 +70,13 @@ impl Form {
             list.push(entry);
         }
         link.render(false, |shown| {
+            let password = json!({
+                "type": "input",
+                "id": "password",
+                "kind": "password",
+                "value": self.password,
+                "placeholder": tr("password")
+            });
             let mut nodes = vec![
                 json!({
                     "type": "input",
@@ -70,17 +84,10 @@ impl Form {
                     "value": self.url,
                     "placeholder": tr("address.placeholder")
                 }),
-                json!({
-                    "type": "input",
-                    "id": "password",
-                    "kind": "password",
-                    "value": self.password,
-                    "placeholder": tr("password")
-                }),
                 row(
                     8,
                     json!([
-                        column(0, json!([])),
+                        column(0, json!([password])),
                         shown.status(link, ""),
                         {"type":"button","id":"connect","text":tr("connect"),"primary":true}
                     ]),
@@ -93,7 +100,7 @@ impl Form {
             if !list.is_empty() {
                 nodes.push(column(2, json!(list)));
             }
-            json!([column(12, json!(nodes))])
+            json!([column(10, json!(nodes))])
         });
     }
 

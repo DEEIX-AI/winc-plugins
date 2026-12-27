@@ -324,10 +324,7 @@ impl Shown {
             QUERY => {
                 let field = json!({"type":"code","id":format!("sql-{}", self.sql_id),
                     "language":"sql","editable":true,"text":self.sql});
-                let mut editor = region("below", &[field]);
-                editor["style"] = "card".into();
-                editor["click"] = true.into();
-                children.push(editor);
+                children.push(region("below", &[field]));
             }
             _ => {
                 children.push(region("structure", &fitted(self.body(), &self.size)));
@@ -359,11 +356,9 @@ impl Shown {
             "options": TABS.map(tr),
             "value": self.view
         });
-        // `self.head` holds [object_or_empty, refresh, disconnect?].
+        // `self.head` holds [object_or_empty, refresh, disconnect?] — stable on the left across tabs.
         let mut bar = vec![switcher];
-        if let Some(first) = self.head.first() {
-            bar.push(first.clone());
-        }
+        bar.extend(self.head.iter().cloned());
         bar.push(column(0, json!([])));
         match self.view {
             DATA => {
@@ -392,9 +387,6 @@ impl Shown {
                 }));
             }
             _ => {}
-        }
-        if self.head.len() > 1 {
-            bar.extend_from_slice(&self.head[1..]);
         }
         json!({"type":"box","id":"all","grow":true,"gap":10,"children":[
             column(8, json!([row(8, json!(bar)), self.divider()])),
