@@ -232,22 +232,6 @@ impl Page {
         self.start + self.visible.len()
     }
 
-    /// 顶部极简 Python 环境选择条：静止时无多余分隔线，运行/启动中呈现 2px 零位移加载条。
-    pub fn header(&self) -> Value {
-        let kernel = button("hdr.kernel", &self.status_text())
-            .with("icon", "winc:cpu")
-            .with("subtle", true)
-            .with("tooltip", tr("choose"));
-        let bar = boxed(vec![boxed(Vec::new()), kernel])
-            .with("direction", "row")
-            .with("gap", 8);
-        let mut children = vec![bar];
-        if self.is_busy() {
-            children.push(json!({"type": "progress", "value": null}));
-        }
-        boxed(children).with("id", "header").with("gap", 4)
-    }
-
     fn navigation_node(&self) -> Value {
         let total = self.book().cells.len();
         let range = trf(
@@ -300,7 +284,7 @@ impl Page {
     }
 
     fn roots(&self, nodes: Vec<Value>) -> Vec<Value> {
-        let mut roots = vec![self.header()];
+        let mut roots = Vec::new();
         if self.start > 0 || self.end() < self.book().cells.len() {
             roots.push(self.navigation_node());
         }
@@ -483,7 +467,6 @@ impl Page {
             length = self.visible.len() / 2;
             full = false;
         };
-        self.rendered = true;
         self.register_visible(env);
         let limits = env.caps.limits;
         // 两种输入共用一份配额时，大文件的第一屏单独发送。图片不计入绘制所用的消息。

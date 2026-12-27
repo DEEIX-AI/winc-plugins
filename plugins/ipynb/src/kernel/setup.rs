@@ -37,6 +37,22 @@ def configure_fonts():
         return
 
 
+def configure_retina():
+    from IPython import get_ipython
+
+    ip = get_ipython()
+    if ip is None:
+        return
+    try:
+        from matplotlib_inline.backend_inline import set_matplotlib_formats
+        from matplotlib_inline.config import InlineBackend
+    except ImportError:
+        return
+    cfg = InlineBackend.instance()
+    if cfg.figure_formats == {"png"}:
+        set_matplotlib_formats("retina")
+
+
 def configure_tables():
     if "pandas" not in sys.modules:
         import pandas as pd
@@ -45,7 +61,7 @@ def configure_tables():
 
 
 if __name__ == "__main__":
-    for configure in (configure_fonts, configure_tables):
+    for configure in (configure_fonts, configure_retina, configure_tables):
         try:
             configure()
         except ImportError:

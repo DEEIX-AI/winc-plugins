@@ -342,7 +342,6 @@ pub struct Page {
     pub selected: Option<String>,
     pub usage: (usize, usize, usize, usize),
     pub editors: usize,
-    pub rendered: bool,
 }
 
 impl Page {
@@ -411,7 +410,6 @@ impl Page {
             selected: None,
             usage: (0, 0, 0, 0),
             editors: 0,
-            rendered: false,
         }
     }
 
@@ -690,26 +688,12 @@ impl Page {
         }
     }
 
-    pub fn is_busy(&self) -> bool {
-        matches!(self.state, "starting" | "restarting" | "busy")
-            || self.preparing
-            || self.has_queue()
-            || !self.session.running.is_empty()
-    }
-
-    pub fn refresh_header(&self, env: &Env) {
-        if !self.closed && self.rendered {
-            self.update(env, "header", self.header());
-        }
-    }
-
     pub fn status(&mut self, env: &mut Env, state: &'static str) {
         if self.closed || state == self.state {
             return;
         }
         self.state = state;
         self.report_status(env);
-        self.refresh_header(env);
     }
 
     /// 在此标签页位于前台时，把状态文本告知 Winc。
@@ -839,14 +823,20 @@ impl Page {
         } else if let Some((action, key)) = name.and_then(|n| self.actions.get(n)).cloned() {
             self.cell_event(env, &action, &key, method, &params["value"]);
         } else if method == "winc/click"
-            && let Some(action) = name.and_then(|n| match n {
-                "add" | "addMarkdown" | "prevPage" | "nextPage" | "nextPageEnd" | "jump"
-                | "undo" => Some(n),
-                "hdr.kernel" => Some("choose"),
-                _ => None,
+            && name.is_some_and(|n| {
+                [
+                    "add",
+                    "addMarkdown",
+                    "prevPage",
+                    "nextPage",
+                    "nextPageEnd",
+                    "jump",
+                    "undo",
+                ]
+                .contains(&n)
             })
         {
-            self.command(env, action);
+            self.command(env, name.unwrap_or_default());
         } else {
             self.widget(env, name, method, params);
         }
@@ -1540,7 +1530,6 @@ impl Page {
         if !self.specs.contains_key(&name) {
             self.preparing = false;
             self.status(env, "dead");
-            self.refresh_header(env);
             env.notice(if self.kernel == "python3" {
                 "pythonMissing"
             } else {
@@ -1573,7 +1562,6 @@ impl Page {
     fn ensure_failed(&mut self, env: &mut Env) -> bool {
         self.preparing = false;
         self.status(env, "dead");
-        self.refresh_header(env);
         if self
             .specs
             .get(&self.kernel)
@@ -1625,7 +1613,6 @@ impl Page {
     fn ensure_finished(&mut self, env: &mut Env, job: u64) {
         self.preparing = false;
         self.status(env, "idle");
-        self.refresh_header(env);
         self.ensure_done(env, job, true);
     }
 
@@ -1855,7 +1842,6 @@ impl Page {
             self.pending.extend(visible);
             self.queue = None;
             self.flush(env);
-            self.refresh_header(env);
         }
     }
 
@@ -1896,7 +1882,6 @@ impl Page {
         for key in refresh {
             self.refresh_menu(env, &key);
         }
-        self.refresh_header(env);
     }
 
     // 任务
@@ -2021,7 +2006,6 @@ impl Page {
         if queue.is_some() {
             self.finish_execute(env, id);
         } else {
-            self.refresh_header(env);
             self.finish_job(env, id);
         }
     }
@@ -2050,7 +2034,6 @@ impl Page {
         }
         self.flush(env);
         self.dirty(env, false);
-        self.refresh_header(env);
         self.finish_job(env, id);
     }
 
@@ -2229,7 +2212,6 @@ impl Page {
             _ => env.notice("pickerFailed"),
         }
         self.preparing = false;
-        self.refresh_header(env);
         self.finish_job(env, job);
     }
 }
