@@ -32,11 +32,7 @@ fn plan_node(ctx: &Ctx, state: &State) -> Option<Value> {
                 let text = clip(&entry.text, 300);
                 let done = entry.status == "completed";
                 let label = status_name(ctx, &entry.status);
-                let icon = if entry.status == "in_progress" && !active {
-                    icons::mark("in_progress", &label)
-                } else {
-                    icons::status(&entry.status, &label, None)
-                };
+                let icon = icons::plan_status(&entry.status, active, &label);
                 json!({"type": "box", "direction": "row", "gap": 6, "children": [
                     icon,
                     {"type": "text", "spans": [{"text": text, "dim": done, "strike": done}]},

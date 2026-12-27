@@ -121,7 +121,8 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
     }
     let items = &state.shown_items()[first..end];
     let mut at = 0;
-    // Whether the last child is a box of tool calls, which holds the calls that follow too.
+    // Whether the last child is a timeline activity group (thoughts, tool calls, subagents),
+    // keeping every activity row at a uniform tight vertical rhythm.
     let mut calls = false;
     while let Some(item) = items.get(at) {
         at += 1;
@@ -131,6 +132,12 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
                 None => continue,
             },
             Item::Subagent(at) => Some(subagent_row(ctx, state, *at)),
+            Item::Thought { id, text, .. } => {
+                if text.trim().is_empty() {
+                    continue;
+                }
+                text_node(ctx, state, *id)
+            }
             _ => None,
         };
         if let Some(node) = row {

@@ -54,7 +54,7 @@ fn kind_body(kind: &str) -> &'static str {
         }
         "move" => r#"<path d="M2.5 8h10M9 4.5L12.5 8 9 11.5"/>"#,
         "search" => r#"<circle cx="7" cy="7" r="4.25"/><path d="M10.2 10.2l3.3 3.3"/>"#,
-        "execute" => r#"<path d="M2.5 4l4 4-4 4M8 12h5.5"/>"#,
+        "execute" => r#"<path d="M3.25 4.25l3.75 3.75-3.75 3.75M8.25 11.75h4.5"/>"#,
         "subagent" => {
             r#"<rect x="2.75" y="5.25" width="10.5" height="8" rx="2"/><path d="M8 5.25V2.5M6 9v.5M10 9v.5"/>"#
         }
@@ -129,6 +129,23 @@ pub fn status(status: &str, tip: &str, click: Option<&str>) -> Value {
         small(&calm(body), tip, click)
     } else {
         small(body, tip, click)
+    }
+}
+
+/// The status icon for a plan step: live spinner only while actively working, a calm target
+/// ring-dot when paused on an in-progress step (never a frozen spinner), a checkmark when done,
+/// and a clean open circle when pending.
+pub fn plan_status(status: &str, active: bool, tip: &str) -> Value {
+    match status {
+        "in_progress" if active => json!({"type": "progress", "kind": "spinner"}),
+        "in_progress" => small(
+            r#"<circle cx="8" cy="8" r="5.25"/><circle cx="8" cy="8" r="2.1" fill="currentColor" stroke="none"/>"#,
+            tip,
+            None,
+        ),
+        "completed" => small(&calm(status_body("completed")), tip, None),
+        "failed" | "cancelled" => small(status_body(status), tip, None),
+        _ => small(&calm(r#"<circle cx="8" cy="8" r="5.25"/>"#), tip, None),
     }
 }
 
