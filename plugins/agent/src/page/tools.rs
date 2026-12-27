@@ -86,13 +86,13 @@ fn command_node(line: &str, paste: Option<(String, String)>) -> Value {
     let mut node = json!({
         "type": "code",
         "language": "sh",
-        "text": cut(line, MAX_TEXT),
+        "text": cut_chars(line, MAX_NODE_TEXT),
     });
     if let Some((id, tip)) = paste {
         node["action"] = json!({
             "id": id,
             "icon": "winc:terminal",
-            "tooltip": tip,
+            "tooltip": cut_chars(&tip, MAX_TOOLTIP),
         });
     }
     node
@@ -283,7 +283,7 @@ fn permission_buttons(ctx: &Ctx, at: usize, options: &[PermissionOption], named:
             } else {
                 button(id, label, primary)
             };
-            node["tooltip"] = json!(clip(&option.name, 500));
+            node["tooltip"] = json!(cut_chars(&option.name, MAX_TOOLTIP));
             node
         })
         .collect();
@@ -344,6 +344,11 @@ fn permission_card(
     }
     details.extend(diff_nodes(ctx, state, (at, tool), UI_PREVIEW));
     if let (true, None, Some(input)) = (details.is_empty(), &tool.command, &tool.input) {
+        let code = scrolling(json!({
+            "type": "code",
+            "language": "json",
+            "text": cut_chars(input, MAX_NODE_TEXT),
+        }));
         if !title.is_empty() {
             details.push(json!({
                 "type": "tabs",
@@ -351,12 +356,10 @@ fn permission_card(
                 "id": format!("reqraw{at}"),
                 "titles": [ctx.tr(UI_SHOW_DETAILS)],
                 "selected": null,
-                "children": [scrolling(json!({"type": "code", "language": "json", "text": cut(input, MAX_TEXT)}))],
+                "children": [code],
             }));
         } else {
-            details.push(scrolling(
-                json!({"type": "code", "language": "json", "text": cut(input, MAX_TEXT)}),
-            ));
+            details.push(code);
         }
     }
     children.extend(details);
@@ -437,7 +440,7 @@ pub(super) fn tool_node(ctx: &Ctx, state: &State, at: usize, tool: &Tool) -> Val
     let details = tool_details(ctx, state, (at, tool), (&title, &short));
     let toggle = format!("tt:{at}");
     let click = (!details.is_empty()).then_some(toggle.as_str());
-    let tip: String = title.chars().take(500).collect();
+    let tip = cut_chars(&title, MAX_TOOLTIP);
     let title_span = match tool.status.as_str() {
         "failed" => span(short, Some("ansi:red")),
         "completed" => json!({"text": short, "dim": true}),
@@ -496,4 +499,22 @@ pub(super) fn tool_node(ctx: &Ctx, state: &State, at: usize, tool: &Tool) -> Val
         "gap": 2,
         "children": children,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn command_code_and_tooltip_stay_within_strict_update_limits() {
+        let long_cmd = "echo 非常长的命令 ".repeat(1000);
+        let long_tip = "提示".repeat(400);
+        let node = command_node(&long_cmd, Some(("tpaste:0".to_owned(), long_tip)));
+        let text = node["text"].as_str().unwrap();
+        let tip = node["action"]["tooltip"].as_str().unwrap();
+        assert_eq!(text.chars().count(), MAX_NODE_TEXT);
+        assert!(text.ends_with('…'));
+        assert_eq!(tip.chars().count(), MAX_TOOLTIP);
+        assert!(tip.ends_with('…'));
+    }
 }

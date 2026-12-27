@@ -64,7 +64,7 @@ pub(super) fn attachments_node(ctx: &Ctx, state: &State) -> Value {
             "dismiss": true,
             "icon": "winc:image",
             "text": label,
-            "tooltip": format!("{remove} · {}", image.name),
+            "tooltip": cut_chars(&format!("{remove} · {}", image.name), MAX_TOOLTIP),
         })
     }));
     if chips.is_empty() {

@@ -84,6 +84,10 @@ const MAX_ITEMS: usize = 120;
 /// The most characters of a text node and the most bytes of a Markdown node.
 const MAX_TEXT: usize = 100_000;
 const MAX_REPLY: usize = 256 * 1024;
+/// Winc's strict per-node character limits enforced on `winc/update` (`code`, `button`, `select`,
+/// `tabs`, `svg.alt`, and tooltips).
+const MAX_NODE_TEXT: usize = 2_000;
+const MAX_TOOLTIP: usize = 500;
 const MAX_TOOL_TEXT: usize = 360;
 /// The lines that an image counts for when the visible part of the chat is chosen.
 const IMAGE_LINES: usize = 12;
@@ -140,6 +144,7 @@ pub fn render(ctx: &Ctx) {
             state.input_look = input_look(ctx, &state);
             state.shown_commands = slash::shown(&state);
             state.compact_seen = chat_compact(&state);
+            state.center_seen = center_shown(&state);
             state.queue_seen = !state.queue.is_empty();
             json!([{
                 "type": "box",
@@ -264,6 +269,8 @@ fn flush_nodes(ctx: &Ctx) {
                 }
                 _ if overlay(&state) => continue,
                 Dirty::Chat => {
+                    state.compact_seen = chat_compact(&state);
+                    state.center_seen = center_shown(&state);
                     push(chat_id(&state), chat_node(ctx, &state));
                     if let Some(at) = state.viewing {
                         push(SUBAGENT_BAR.to_owned(), subagent_bar(ctx, &state, at));
@@ -321,15 +328,20 @@ fn flush_nodes(ctx: &Ctx) {
             }
         }
         // The chat gives up its sentence while the dock has content and takes it back when the
-        // dock empties. It changes in the same batch as the dock. The side that shrinks goes
-        // first, so the view never overflows.
-        let now = chat_compact(&state);
-        if !covered(&state) && now != state.compact_seen {
-            state.compact_seen = now;
+        // dock empties, and also refreshes whenever the centre status view appears or disappears.
+        // The side that shrinks goes first, so the view never overflows.
+        let compact_now = chat_compact(&state);
+        let center_now = center_shown(&state);
+        if !covered(&state)
+            && (compact_now != state.compact_seen || center_now != state.center_seen)
+        {
+            let shrunk = compact_now && !state.compact_seen;
+            state.compact_seen = compact_now;
+            state.center_seen = center_now;
             let id = chat_id(&state);
             if !out.iter().any(|(known, _)| *known == id) {
                 let node = (id, chat_node(ctx, &state));
-                if now {
+                if shrunk {
                     out.insert(0, node);
                 } else {
                     out.push(node);
@@ -360,11 +372,11 @@ fn bold(text: impl Into<String>) -> Value {
 }
 
 fn button(id: String, text: String, primary: bool) -> Value {
-    json!({"type": "button", "id": id, "text": text, "primary": primary})
+    json!({"type": "button", "id": id, "text": cut_chars(&text, MAX_NODE_TEXT), "primary": primary})
 }
 
 fn subtle_button(id: String, text: String) -> Value {
-    json!({"type": "button", "id": id, "text": text, "subtle": true})
+    json!({"type": "button", "id": id, "text": cut_chars(&text, MAX_NODE_TEXT), "subtle": true})
 }
 
 /// An icon button. The text is its tooltip. Non-primary icon buttons use the subtle ghost style.
@@ -372,12 +384,12 @@ fn icon_button(id: &str, text: String, icon: &str, primary: bool) -> Value {
     json!({
         "type": "button",
         "id": id,
-        "text": text,
+        "text": cut_chars(&text, MAX_NODE_TEXT),
         "icon": icon,
         "compact": true,
         "primary": primary,
         "subtle": !primary,
-        "tooltip": text,
+        "tooltip": cut_chars(&text, MAX_TOOLTIP),
     })
 }
 
@@ -390,14 +402,11 @@ fn disabled(mut node: Value, off: bool) -> Value {
 }
 
 fn compact(id: String, label: String, icon: &str, path: &str) -> Value {
-    let tooltip = format!("{label}  {path}")
-        .chars()
-        .take(500)
-        .collect::<String>();
+    let tooltip = cut_chars(&format!("{label}  {path}"), MAX_TOOLTIP);
     json!({
         "type": "button",
         "id": id,
-        "text": label,
+        "text": cut_chars(&label, MAX_NODE_TEXT),
         "icon": icon,
         "compact": true,
         "subtle": true,
@@ -422,6 +431,18 @@ fn cut(text: &str, max: usize) -> String {
     } else {
         format!("{shown}…")
     }
+}
+
+/// At most `max` characters of `text`. A text that is cut ends with an ellipsis.
+pub(crate) fn cut_chars(text: &str, max: usize) -> String {
+    if text.chars().nth(max).is_none() {
+        return text.to_owned();
+    }
+    let end = text
+        .char_indices()
+        .nth(max.saturating_sub(1))
+        .map_or(text.len(), |(at, _)| at);
+    format!("{}…", &text[..end])
 }
 
 /// A line or block of monospaced text.

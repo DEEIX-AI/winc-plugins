@@ -26,7 +26,7 @@ pub(super) fn context_nodes(ctx: &Ctx, state: &State) -> Vec<Value> {
                 "dismiss": true,
                 "icon": "winc:file",
                 "text": label,
-                "tooltip": format!("{remove} · {full}"),
+                "tooltip": cut_chars(&format!("{remove} · {full}"), MAX_TOOLTIP),
             })
         })
         .collect()

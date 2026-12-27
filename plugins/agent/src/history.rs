@@ -449,6 +449,7 @@ pub fn open_initial(
     }) else {
         return false;
     };
+    crate::session::set_working(ctx, generation, ctx.tr(STEP_SESSION));
     let method = if load {
         "session/load"
     } else {

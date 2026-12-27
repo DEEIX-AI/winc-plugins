@@ -80,11 +80,13 @@ fn select_node(at: usize, choice: &Choice) -> Value {
             let shown = if current == Some(index) {
                 cut_line(&label, 24)
             } else {
-                label
+                cut_chars(&label, MAX_NODE_TEXT)
             };
             if grouped {
                 match group {
-                    Some(group) => json!({"label": shown, "group": group}),
+                    Some(group) => {
+                        json!({"label": shown, "group": cut_chars(&group, MAX_NODE_TEXT)})
+                    }
                     None => json!({"label": shown}),
                 }
             } else {
@@ -97,7 +99,7 @@ fn select_node(at: usize, choice: &Choice) -> Value {
         "id": format!("cfg:{at}"),
         "compact": true,
         "opens": "up",
-        "tooltip": tooltip.chars().take(500).collect::<String>(),
+        "tooltip": cut_chars(&tooltip, MAX_TOOLTIP),
         "options": options,
         "value": current,
     })
@@ -190,10 +192,10 @@ pub(super) fn actions_node(ctx: &Ctx, state: &State) -> Value {
             json!({
                 "type": "button",
                 "id": "stop",
-                "text": label,
+                "text": cut_chars(&label, MAX_NODE_TEXT),
                 "icon": "winc:stop",
                 "compact": true,
-                "tooltip": label,
+                "tooltip": cut_chars(&label, MAX_TOOLTIP),
             })
         } else {
             icon_button("send", ctx.tr(UI_SEND), "winc:send", true)

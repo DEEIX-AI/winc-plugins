@@ -111,7 +111,7 @@ pub fn connect(ctx: &Ctx) {
     });
 }
 
-fn set_working(ctx: &Ctx, generation: u64, text: String) {
+pub(crate) fn set_working(ctx: &Ctx, generation: u64, text: String) {
     {
         let mut state = ctx.lock();
         if state.generation != generation || !matches!(state.phase, Phase::Working(_)) {

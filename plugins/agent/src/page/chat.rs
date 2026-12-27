@@ -50,7 +50,11 @@ fn tool_size(tool: &Tool) -> usize {
             Content::Terminal(_) => MAX_TOOL_TEXT,
         })
         .sum();
-    tool.title.len() + content + 400
+    let command = tool
+        .command
+        .as_deref()
+        .map_or(0, |cmd| cmd.len().min(MAX_NODE_TEXT));
+    tool.title.len().min(MAX_NODE_TEXT) + command + content + 400
 }
 
 /// The end of the part of the chat that is shown.
@@ -165,7 +169,7 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
                             "type": "text",
                             "mono": true,
                             "muted": true,
-                            "text": labels.join("  ·  "),
+                            "text": cut(&labels.join("  ·  "), MAX_TEXT),
                         })),
                         Item::Image {
                             pic, user: true, ..
@@ -187,8 +191,10 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
             Item::Notice {
                 text,
                 tone: "muted",
-            } => muted(text.as_str()),
-            Item::Notice { text, tone } => json!({"type": "text", "tone": tone, "text": text}),
+            } => muted(clip(text, MAX_TEXT)),
+            Item::Notice { text, tone } => {
+                json!({"type": "text", "tone": tone, "text": clip(text, MAX_TEXT)})
+            }
         });
         calls = false;
     }

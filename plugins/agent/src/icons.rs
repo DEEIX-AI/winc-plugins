@@ -97,6 +97,7 @@ fn small(body: &str, tip: &str, click: Option<&str>) -> Value {
 /// A drawing with an optional hotspot covering its full area. Decorative icons with neither a
 /// click id nor a tooltip omit hotspots so they never intercept clicks on parent containers.
 fn icon(source: String, (w, h): (u32, u32), tip: &str, click: Option<&str>) -> Value {
+    let tip = crate::page::cut_chars(tip, 500);
     let mut node = json!({
         "type": "svg",
         "source": source,

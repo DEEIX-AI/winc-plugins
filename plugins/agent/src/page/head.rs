@@ -53,7 +53,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
         "icon": agent.icon,
         "text": format!("{} ▾", agent.name),
         "subtle": true,
-        "tooltip": tip.chars().take(500).collect::<String>(),
+        "tooltip": cut_chars(&tip, MAX_TOOLTIP),
     })];
     if let Some(note) = status_note {
         left.push(muted(format!("· {note}")));
@@ -196,7 +196,7 @@ fn auth_nodes(ctx: &Ctx, state: &State, agent: &AgentInfo) -> Vec<Value> {
     for (at, method) in state.auth.iter().enumerate() {
         let mut lines = Vec::new();
         if !method.description.is_empty() {
-            lines.push(muted(method.description.clone()));
+            lines.push(muted(cut(&method.description, MAX_TEXT)));
         }
         let open = match &method.kind {
             AuthKind::Agent => button(format!("auth:{at}"), method.name.clone(), false),
@@ -205,7 +205,7 @@ fn auth_nodes(ctx: &Ctx, state: &State, agent: &AgentInfo) -> Vec<Value> {
                 open["icon"] = json!("winc:terminal");
                 if let Some(launch) = &state.launch {
                     let command = command_line(launch, args);
-                    open["tooltip"] = json!(clip(&command, 500));
+                    open["tooltip"] = json!(cut_chars(&command, MAX_TOOLTIP));
                 }
                 open
             }
@@ -285,7 +285,7 @@ fn custom_command_line(state: &State) -> Value {
         env: Vec::new(),
         input: String::new(),
     };
-    muted(command_line(&launch, &[]))
+    muted(cut(&command_line(&launch, &[]), MAX_TEXT))
 }
 
 /// The reason of a failure: its first line, cut when it is long.
@@ -319,7 +319,7 @@ fn failure_nodes(ctx: &Ctx, state: &State, agent: &AgentInfo, message: &str) -> 
             "id": ERROR_DETAILS,
             "titles": [ctx.tr(UI_SHOW_DETAILS)],
             "selected": state.details_open.then_some(0),
-            "children": [{"type": "code", "text": clip(message.trim(), 4000)}],
+            "children": [{"type": "code", "text": cut_chars(message.trim(), MAX_NODE_TEXT)}],
         }));
     }
     nodes
