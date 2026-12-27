@@ -49,8 +49,12 @@ def configure_retina():
     except ImportError:
         return
     cfg = InlineBackend.instance()
-    if cfg.figure_formats == {"png"}:
-        set_matplotlib_formats("retina")
+    formats = getattr(cfg, "figure_formats", None)
+    if formats in ({"png"}, None):
+        try:
+            set_matplotlib_formats("retina")
+        except Exception:
+            pass
 
 
 def configure_tables():

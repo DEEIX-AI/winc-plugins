@@ -276,12 +276,34 @@ fn slug(raw: &str) -> String {
     }
 }
 
+/// 用于去重的 Python 环境键：虚拟环境与 Conda 环境按其环境根目录标识（避免把指向系统
+/// Python 的软链接误判为同一环境），普通解释器按真实可执行文件路径去重。
+fn python_identity(python: &Path) -> PathBuf {
+    if let Some(bin_dir) = python.parent() {
+        let dir_name = bin_dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_ascii_lowercase());
+        let env_root = match dir_name.as_deref() {
+            Some("bin" | "scripts") => bin_dir.parent().unwrap_or(bin_dir),
+            _ => bin_dir,
+        };
+        if env_root.join("pyvenv.cfg").is_file() || env_root.join("conda-meta").is_dir() {
+            return env_root
+                .canonicalize()
+                .unwrap_or_else(|_| env_root.to_path_buf());
+        }
+    }
+    python
+        .canonicalize()
+        .unwrap_or_else(|_| python.to_path_buf())
+}
+
 /// 发现项目目录、Conda、pyenv 等处的 Python 虚拟环境。
 fn discover_python_envs(notebook_dir: Option<&Path>) -> Vec<(String, String, PathBuf)> {
     let mut envs: Vec<(String, String, PathBuf)> = Vec::new();
     let mut seen: Vec<PathBuf> = Vec::new();
     let mut push = |key_hint: &str, label: String, python: PathBuf| {
-        let key_path = python.canonicalize().unwrap_or_else(|_| python.clone());
+        let key_path = python_identity(&python);
         if seen.contains(&key_path) {
             return;
         }
@@ -415,7 +437,7 @@ pub fn find_all_for(notebook_dir: Option<&Path>) -> BTreeMap<String, Spec> {
                 if let Some(bin) = spec.argv.first() {
                     let p = PathBuf::from(program(bin));
                     if p.is_file() {
-                        seen_python.push(p.canonicalize().unwrap_or(p));
+                        seen_python.push(python_identity(&p));
                     }
                 }
                 found.insert(name, spec);
@@ -427,16 +449,16 @@ pub fn find_all_for(notebook_dir: Option<&Path>) -> BTreeMap<String, Spec> {
     {
         if let Some(bin) = spec.argv.first() {
             let p = PathBuf::from(bin);
-            seen_python.push(p.canonicalize().unwrap_or(p));
+            seen_python.push(python_identity(&p));
         }
         found.insert(NATIVE_KERNEL.to_owned(), spec);
     }
     for (hint, display_name, python) in discover_python_envs(notebook_dir) {
-        let canonical = python.canonicalize().unwrap_or_else(|_| python.clone());
-        if seen_python.contains(&canonical) {
+        let identity = python_identity(&python);
+        if seen_python.contains(&identity) {
             continue;
         }
-        seen_python.push(canonical);
+        seen_python.push(identity);
         let mut key = format!("py-{hint}");
         let mut n = 2usize;
         while found.contains_key(&key) {
@@ -467,4 +489,31 @@ pub fn list_for(notebook_dir: Option<&Path>) -> BTreeMap<String, Info> {
             (name, info)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn venv_symlink_stays_distinct_from_base_python() {
+        let root = std::env::temp_dir().join(format!(
+            "winc-ipynb-venv-test-{}",
+            crate::util::random_hex(8)
+        ));
+        let base_bin = root.join("base").join("bin");
+        let venv_root = root.join("project").join(".venv");
+        let venv_bin = venv_root.join("bin");
+        std::fs::create_dir_all(&base_bin).unwrap();
+        std::fs::create_dir_all(&venv_bin).unwrap();
+        let base_py = base_bin.join("python3");
+        std::fs::write(&base_py, "").unwrap();
+        std::fs::write(venv_root.join("pyvenv.cfg"), "home = /base/bin\n").unwrap();
+        let venv_py = venv_bin.join("python3");
+        std::os::unix::fs::symlink(&base_py, &venv_py).unwrap();
+
+        assert_ne!(python_identity(&base_py), python_identity(&venv_py));
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

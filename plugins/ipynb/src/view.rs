@@ -274,21 +274,22 @@ impl Page {
         row(vec![blank(GUTTER), strip, blank(SIDE)])
     }
 
-    fn cells_box(&self, nodes: Vec<Value>) -> Value {
+    fn cells_box(&self, nodes: Vec<Value>, with_inserts: bool) -> Value {
         let body = if nodes.is_empty() {
             vec![boxed(vec![text(tr("emptyNotebook")).with("muted", true)]).with("center", true)]
         } else {
             nodes
         };
-        boxed(body).with("id", "cells").with("gap", 4)
+        let gap = if with_inserts { 4 } else { 14 };
+        boxed(body).with("id", "cells").with("gap", gap)
     }
 
-    fn roots(&self, nodes: Vec<Value>) -> Vec<Value> {
+    fn roots(&self, nodes: Vec<Value>, with_inserts: bool) -> Vec<Value> {
         let mut roots = Vec::new();
         if self.start > 0 || self.end() < self.book().cells.len() {
             roots.push(self.navigation_node());
         }
-        roots.push(self.cells_box(nodes));
+        roots.push(self.cells_box(nodes, with_inserts));
         roots.push(self.footer());
         roots
     }
@@ -366,7 +367,8 @@ impl Page {
     fn can_show_all(&self, env: &Env) -> bool {
         let cells = &self.book().cells;
         let limits = env.caps.limits;
-        if cells.len() * 5 > limits.controls {
+        let per_cell = if cells.len() <= BATCH { 5 } else { 3 };
+        if cells.len() * per_cell > limits.controls {
             return false;
         }
         let separate = limits.code_inputs.is_some();
@@ -422,7 +424,7 @@ impl Page {
             batch = batch.max(self.visible.len());
         }
         let mut length = if full { total } else { total.min(batch) };
-        let (roots, nodes_len, nodes) = loop {
+        let (roots, nodes_len, nodes, hover_inserts) = loop {
             self.view_close(env);
             self.actions.clear();
             self.menus.clear();
@@ -457,9 +459,9 @@ impl Page {
                 }
                 self.visible.push(key);
             }
-            let roots = self.roots(nodes.clone());
+            let roots = self.roots(nodes.clone(), hover_inserts);
             if self.fits(env, &roots) {
-                break (roots, nodes.len(), nodes);
+                break (roots, nodes.len(), nodes, hover_inserts);
             }
             if self.visible.len() <= 1 {
                 return Err(Limit);
@@ -477,13 +479,13 @@ impl Page {
             && self.doc.raw.len() > 1 << 20
             && self.usage.0 < limits.nodes
         {
-            let mut first = self.roots(nodes[..4].to_vec());
+            let mut first = self.roots(nodes[..4].to_vec(), hover_inserts);
             let at = first.len() - 1;
             first.insert(at, boxed(Vec::new()).with("id", "remaining"));
             self.send_render(env, first);
             let rest = boxed(nodes[4..].to_vec())
                 .with("id", "remaining")
-                .with("gap", 4);
+                .with("gap", if hover_inserts { 4 } else { 14 });
             self.update(env, "remaining", rest);
         } else {
             self.send_render(env, roots);
@@ -538,7 +540,7 @@ impl Page {
         }
         // 按实际的树收回放不下的内容，不改动已有的编辑器。
         let roots = loop {
-            let roots = self.roots(nodes.clone());
+            let roots = self.roots(nodes.clone(), false);
             if self.fits(env, &roots) {
                 break roots;
             }
