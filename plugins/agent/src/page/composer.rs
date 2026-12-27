@@ -105,18 +105,9 @@ fn select_node(at: usize, choice: &Choice) -> Value {
     })
 }
 
-/// Whether the composer takes text: the agent is ready or starting, or it is not running and the
-/// next message starts it.
+/// Whether the composer takes text: only once a session is ready in an open workspace.
 pub fn composer_open(state: &State) -> bool {
-    // Without a folder the agent cannot start, so a message would wait for nothing.
-    if state.workspace.is_none() {
-        return false;
-    }
-    match state.phase {
-        Phase::Ready => true,
-        Phase::Idle | Phase::Failed(_) | Phase::Working(_) => !custom_setup_shown(state),
-        Phase::NeedAuth | Phase::NeedsInstall => false,
-    }
+    state.workspace.is_some() && state.phase == Phase::Ready && !custom_setup_shown(state)
 }
 
 /// Whether the input box is disabled and its placeholder.
@@ -135,15 +126,17 @@ fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
         (false, ctx.format(key, &[("agent", &agent.name)]))
     } else if state.workspace.is_none() {
         (true, ctx.tr(ERROR_NO_WORKSPACE))
-    } else if state.phase == Phase::NeedsInstall {
-        (
-            true,
-            ctx.format(UI_PLACEHOLDER_INSTALL, &[("agent", &agent.name)]),
-        )
-    } else if state.phase == Phase::NeedAuth {
-        (true, ctx.tr(STATUS_AUTH))
-    } else {
+    } else if custom_setup_shown(state) {
         (true, ctx.tr(ERROR_CUSTOM))
+    } else {
+        let text = match &state.phase {
+            Phase::NeedsInstall => ctx.format(UI_PLACEHOLDER_INSTALL, &[("agent", &agent.name)]),
+            Phase::NeedAuth => ctx.tr(STATUS_AUTH),
+            Phase::Working(step) => step.clone(),
+            Phase::Idle | Phase::Failed(_) => ctx.tr(STATUS_IDLE),
+            Phase::Ready => ctx.format(UI_PLACEHOLDER, &[("agent", &agent.name)]),
+        };
+        (true, text)
     }
 }
 
@@ -298,4 +291,28 @@ pub(super) fn queue_card(ctx: &Ctx, state: &State) -> Option<Value> {
         "gap": 6,
         "children": children,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::composer_open;
+    use crate::state::{Phase, State, Workspace};
+
+    #[test]
+    fn composer_opens_only_when_session_is_ready() {
+        let mut state = State::new();
+        state.workspace = Some(Workspace::local("/tmp/project"));
+        for phase in [
+            Phase::Idle,
+            Phase::NeedsInstall,
+            Phase::Working("Connecting…".to_owned()),
+            Phase::NeedAuth,
+            Phase::Failed("error".to_owned()),
+        ] {
+            state.phase = phase;
+            assert!(!composer_open(&state));
+        }
+        state.phase = Phase::Ready;
+        assert!(composer_open(&state));
+    }
 }
