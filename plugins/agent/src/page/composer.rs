@@ -135,18 +135,29 @@ pub(super) fn actions_node(ctx: &Ctx, state: &State) -> Value {
     }
     let mut children = Vec::new();
     if state.phase == Phase::Ready && state.caps.image {
-        let attach = (state.attachments.len() < crate::attach::MAX_ATTACHED).then_some("attach");
-        children.push(icons::composer(icons::ATTACH, &ctx.tr(UI_ATTACH), attach));
+        let full = state.attachments.len() >= crate::attach::MAX_ATTACHED;
+        children.push(disabled(
+            icon_button("attach", ctx.tr(UI_ATTACH), ATTACH_ICON, false),
+            full,
+        ));
     }
     children.push(selects_node(state));
     children.push(if state.busy() {
-        icons::composer(icons::STOP, &ctx.tr(UI_STOP), Some("stop"))
+        let label = ctx.tr(UI_STOP);
+        json!({
+            "type": "button",
+            "id": "stop",
+            "text": label,
+            "icon": "winc:stop",
+            "compact": true,
+            "tooltip": label,
+        })
     } else {
-        icons::composer(icons::SEND, &ctx.tr(UI_SEND), Some("send"))
+        icon_button("send", ctx.tr(UI_SEND), "winc:send", true)
     });
     json!({"type": "box", "id": ACTIONS, "gap": 0, "children": [
-        icons::spacer(1, 4),
-        {"type": "box", "direction": "row", "gap": 0, "children": children},
+        icons::spacer(1, 6),
+        {"type": "box", "direction": "row", "gap": SELECT_GAP, "children": children},
     ]})
 }
 

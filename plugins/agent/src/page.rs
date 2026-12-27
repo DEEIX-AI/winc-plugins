@@ -67,6 +67,7 @@ const SAVE: &str = "customsave";
 const VIEW: &str = "view";
 const CHANGES: &str = "cb";
 const SUBAGENT_BAR: &str = "subbar";
+const ATTACH_ICON: &str = "icons/attach.svg";
 const CLOSE_ICON: &str = "icons/close.svg";
 const BACK_ICON: &str = "icons/back.svg";
 /// The link at the end of an earlier part of the chat.
@@ -352,7 +353,11 @@ fn button(id: String, text: String, primary: bool) -> Value {
     json!({"type": "button", "id": id, "text": text, "primary": primary})
 }
 
-/// An icon button. The text is its tooltip.
+fn subtle_button(id: String, text: String) -> Value {
+    json!({"type": "button", "id": id, "text": text, "subtle": true})
+}
+
+/// An icon button. The text is its tooltip. Non-primary icon buttons use the subtle ghost style.
 fn icon_button(id: &str, text: String, icon: &str, primary: bool) -> Value {
     json!({
         "type": "button",
@@ -361,6 +366,7 @@ fn icon_button(id: &str, text: String, icon: &str, primary: bool) -> Value {
         "icon": icon,
         "compact": true,
         "primary": primary,
+        "subtle": !primary,
         "tooltip": text,
     })
 }
@@ -378,7 +384,15 @@ fn compact(id: String, label: String, icon: &str, path: &str) -> Value {
         .chars()
         .take(500)
         .collect::<String>();
-    json!({"type": "button", "id": id, "text": label, "icon": icon, "compact": true, "tooltip": tooltip})
+    json!({
+        "type": "button",
+        "id": id,
+        "text": label,
+        "icon": icon,
+        "compact": true,
+        "subtle": true,
+        "tooltip": tooltip,
+    })
 }
 
 fn file_row(children: Vec<Value>) -> Value {

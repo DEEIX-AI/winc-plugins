@@ -40,7 +40,13 @@ pub(super) fn subagent_nodes(ctx: &Ctx, state: &State, at: usize) -> Value {
     view(
         ctx,
         state,
-        vec![subagent_bar(ctx, state, at), chat_node(ctx, state)],
+        vec![
+            json!({"type": "box", "gap": 6, "children": [
+                subagent_bar(ctx, state, at),
+                {"type": "separator"},
+            ]}),
+            chat_node(ctx, state),
+        ],
     )
 }
 
@@ -79,15 +85,11 @@ fn entry_node(ctx: &Ctx, state: &State, at: usize) -> Value {
 fn history_node(ctx: &Ctx, state: &State) -> Value {
     let mut children = Vec::new();
     if let Some(entry) = state.history_detail.and_then(|at| state.history.get(at)) {
-        children.push(json!({"type": "box", "direction": "row", "children": [
-            button("historyback".to_owned(), ctx.tr(UI_BACK_TO_HISTORY), false)
-        ]}));
+        let mut back = subtle_button("historyback".to_owned(), ctx.tr(UI_BACK_TO_HISTORY));
+        back["icon"] = json!(BACK_ICON);
+        children.push(json!({"type": "box", "direction": "row", "children": [back]}));
         children.push(tone("warning", ctx.tr(NOTICE_NO_RESUME)));
-        children.push(json!({
-            "type": "box",
-            "style": "card",
-            "children": [{"type": "text", "text": entry_title(ctx, &entry.title)}],
-        }));
+        children.push(bold(entry_title(ctx, &entry.title)));
     } else if state.history_loading {
         children.push(inset(ROW_PAD, muted(ctx.tr(UI_LOADING))));
     } else if state.history.is_empty() {

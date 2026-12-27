@@ -58,7 +58,7 @@ fn question(lines: Vec<Value>, yes: (String, bool), no: String) -> Value {
         "gap": 8,
         "children": [
             button("confirmyes".to_owned(), yes.0, yes.1),
-            button("confirmno".to_owned(), no, false),
+            subtle_button("confirmno".to_owned(), no),
         ],
     }));
     json!({"type": "box", "id": "confirm", "style": "card", "gap": 8, "children": children})
@@ -204,12 +204,12 @@ fn review_node(ctx: &Ctx, state: &State) -> Option<Value> {
                 ctx.tr(UI_CANCEL),
             )
         } else {
-            let all = |id: &str, key: &str, icon: &str| {
-                json!({"type": "button", "id": id, "text": ctx.tr(key), "icon": icon})
+            let all = |id: &str, key: &str, icon: &str, subtle: bool| {
+                json!({"type": "button", "id": id, "text": ctx.tr(key), "icon": icon, "subtle": subtle})
             };
             file_row(vec![
-                all("keepall", UI_KEEP_ALL, "winc:check"),
-                all("rejectall", UI_REJECT_ALL, CLOSE_ICON),
+                all("keepall", UI_KEEP_ALL, "winc:check", false),
+                all("rejectall", UI_REJECT_ALL, CLOSE_ICON, true),
             ])
         });
     }

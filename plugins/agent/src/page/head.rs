@@ -45,6 +45,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
                 "id": "agentbtn",
                 "icon": agent.icon,
                 "text": format!("{} ▾", agent.name),
+                "subtle": true,
                 "tooltip": tip.chars().take(500).collect::<String>(),
             },
             icons::dot(colour, &status),
@@ -63,7 +64,16 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
             !history_on,
         ),
     ];
-    let mut rows = vec![json!({"type": "box", "direction": "row", "gap": 4, "children": children})];
+    let working = matches!(state.phase, Phase::Working(_)) || (ready && state.working());
+    let divider = if working {
+        json!({"type": "progress", "value": null})
+    } else {
+        json!({"type": "separator"})
+    };
+    let mut rows = vec![
+        json!({"type": "box", "direction": "row", "gap": 4, "children": children}),
+        divider,
+    ];
     if titles.len() > 1 {
         let empty = vec![json!({"type": "box", "gap": 0, "children": []}); titles.len()];
         rows.push(
@@ -79,7 +89,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
             ]}),
         );
     }
-    json!({"type": "box", "id": HEAD, "gap": 4, "children": rows})
+    json!({"type": "box", "id": HEAD, "gap": 6, "children": rows})
 }
 
 /// The titles of the chats and the index of the one that is shown. A full dot marks another chat
@@ -218,30 +228,36 @@ pub(super) fn save_node(ctx: &Ctx, state: &State) -> Value {
 
 /// The inputs for the command and arguments of the custom agent and the buttons that save them.
 fn custom_setup_nodes(ctx: &Ctx, state: &State) -> Vec<Value> {
-    let mut nodes = vec![bold(ctx.tr(UI_CUSTOM_SETUP))];
+    let field = |label: String, input: Value| json!({"type": "box", "gap": 4, "children": [muted(label), input]});
+    let mut head = vec![bold(ctx.tr(UI_CUSTOM_SETUP))];
     if state.connection.is_some() {
-        nodes.push(muted(ctx.tr(UI_CUSTOM_RECONNECT_NOTE)));
+        head.push(muted(ctx.tr(UI_CUSTOM_RECONNECT_NOTE)));
     }
-    nodes.extend([
-        muted(ctx.tr(UI_CUSTOM_COMMAND)),
-        json!({
-            "type": "input",
-            "id": CUSTOM_COMMAND,
-            "placeholder": ctx.tr(UI_CUSTOM_COMMAND_HINT),
-            "value": state.custom_draft.0,
-        }),
-        muted(ctx.tr(UI_CUSTOM_ARGS)),
-        json!({
-            "type": "input",
-            "id": CUSTOM_ARGS,
-            "multiline": true,
-            "placeholder": ctx.tr(UI_CUSTOM_ARGS_HINT),
-            "value": state.custom_draft.1,
-        }),
-    ]);
+    let mut nodes = vec![
+        json!({"type": "box", "gap": 4, "children": head}),
+        field(
+            ctx.tr(UI_CUSTOM_COMMAND),
+            json!({
+                "type": "input",
+                "id": CUSTOM_COMMAND,
+                "placeholder": ctx.tr(UI_CUSTOM_COMMAND_HINT),
+                "value": state.custom_draft.0,
+            }),
+        ),
+        field(
+            ctx.tr(UI_CUSTOM_ARGS),
+            json!({
+                "type": "input",
+                "id": CUSTOM_ARGS,
+                "multiline": true,
+                "placeholder": ctx.tr(UI_CUSTOM_ARGS_HINT),
+                "value": state.custom_draft.1,
+            }),
+        ),
+    ];
     let mut buttons = vec![save_node(ctx, state)];
     if !state.memory.custom_command.trim().is_empty() {
-        buttons.push(button("customcancel".to_owned(), ctx.tr(UI_CANCEL), false));
+        buttons.push(subtle_button("customcancel".to_owned(), ctx.tr(UI_CANCEL)));
     }
     nodes.push(json!({"type": "box", "direction": "row", "gap": 8, "children": buttons}));
     nodes
@@ -307,7 +323,7 @@ fn failure_nodes(ctx: &Ctx, state: &State, agent: &AgentInfo, message: &str) -> 
 pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
     if custom_setup_shown(state) {
         let form = custom_setup_nodes(ctx, state);
-        return json!({"type": "box", "id": CENTER, "gap": 8, "children": form});
+        return json!({"type": "box", "id": CENTER, "gap": 12, "children": form});
     }
     let agent = agents::find(&state.agents, &state.provider);
     let saved = agent.id == agents::CUSTOM;
@@ -330,14 +346,14 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
             }
             if saved {
                 children.push(custom_command_line(state));
-                let mut edit = button("customedit".to_owned(), ctx.tr(UI_CUSTOM_EDIT), false);
+                let mut edit = subtle_button("customedit".to_owned(), ctx.tr(UI_CUSTOM_EDIT));
                 edit["icon"] = json!("winc:configure");
                 children.push(edit);
             }
         }
         Phase::Working(step) => {
-            children.push(json!({"type": "text", "text": step}));
-            children.push(button("cancel".to_owned(), ctx.tr(UI_CANCEL), false));
+            children.push(muted(step.clone()));
+            children.push(subtle_button("cancel".to_owned(), ctx.tr(UI_CANCEL)));
         }
         Phase::NeedAuth => {
             if state.auth_run.is_some() {
