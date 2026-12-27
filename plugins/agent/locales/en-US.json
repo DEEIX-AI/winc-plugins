@@ -94,7 +94,6 @@
   "ui.customSave": "Save and connect",
   "ui.customEdit": "Edit command",
   "ui.placeholderCommands": "Ask {agent} or type /",
-  "ui.queued": "Queued",
   "ui.queuedHeader": "Queued messages",
   "ui.queuedHint": "Sends when agent finishes",
   "ui.view": "View",

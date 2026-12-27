@@ -362,8 +362,6 @@ impl Agent {
             "stop" => run(ctx, session::stop),
             "attach" => run(ctx, attach::pick),
             "new" => run(ctx, chats::new),
-            "closechat" => run(ctx, confirm::close_chat),
-            "backchat" => run(ctx, session::close_view),
             "subback" => run(ctx, subagents::back),
             "substop" => run(ctx, subagents::stop),
             "historyback" => run(ctx, history::back),

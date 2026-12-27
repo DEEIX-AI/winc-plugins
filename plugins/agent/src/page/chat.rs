@@ -176,18 +176,14 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
                 }
                 json!({"type": "box", "style": "surface", "gap": 6, "children": inside})
             }
-            Item::Agent { text, .. } | Item::Thought { text, .. } if text.trim().is_empty() => {
-                continue;
-            }
+            Item::Agent { text, .. } if text.trim().is_empty() => continue,
             Item::Task { text, .. } if text.trim().is_empty() => continue,
-            Item::Agent { id, .. } | Item::Thought { id, .. } | Item::Task { id, .. } => {
-                match text_node(ctx, state, *id) {
-                    Some(node) => node,
-                    None => continue,
-                }
-            }
+            Item::Agent { id, .. } | Item::Task { id, .. } => match text_node(ctx, state, *id) {
+                Some(node) => node,
+                None => continue,
+            },
             Item::Image { pic, .. } => message_image(ctx, state, pic, false),
-            Item::Tool(_) | Item::Subagent(_) | Item::Plan(_) => continue,
+            Item::Tool(_) | Item::Subagent(_) | Item::Thought { .. } | Item::Plan(_) => continue,
             Item::Notice {
                 text,
                 tone: "muted",

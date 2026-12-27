@@ -295,7 +295,8 @@ pub(super) fn queue_card(ctx: &Ctx, state: &State) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::split_option;
+    use super::{select_node, split_option};
+    use crate::acp::Choice;
 
     #[test]
     fn split_option_strips_thinking_prefix_and_extracts_provider_group() {
@@ -315,5 +316,33 @@ mod tests {
             split_option("gemini-4-neon-cc-format", Some("model"), "Model"),
             ("gemini-4-neon-cc-format".to_owned(), None)
         );
+    }
+
+    #[test]
+    fn select_node_tooltip_deduplicates_thinking_prefix_and_keeps_provider_group() {
+        let thinking = Choice {
+            id: "thought".to_owned(),
+            name: "Thinking".to_owned(),
+            category: Some("thought_level".to_owned()),
+            current: "xhigh".to_owned(),
+            values: vec![("xhigh".to_owned(), "Thinking: xhigh".to_owned())],
+            legacy_mode: false,
+        };
+        let node = select_node(0, &thinking);
+        assert_eq!(node["tooltip"], "Thinking: xhigh");
+        assert_eq!(node["options"][0], "xhigh");
+
+        let model = Choice {
+            id: "model".to_owned(),
+            name: "Model".to_owned(),
+            category: Some("model".to_owned()),
+            current: "opus".to_owned(),
+            values: vec![("opus".to_owned(), "claude-opus-4-7 (anyrouter)".to_owned())],
+            legacy_mode: false,
+        };
+        let node = select_node(1, &model);
+        assert_eq!(node["tooltip"], "Model: claude-opus-4-7 (anyrouter)");
+        assert_eq!(node["options"][0]["label"], "claude-opus-4-7");
+        assert_eq!(node["options"][0]["group"], "anyrouter");
     }
 }

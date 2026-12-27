@@ -94,7 +94,6 @@
   "ui.customSave": "保存并连接",
   "ui.customEdit": "编辑命令",
   "ui.placeholderCommands": "向 {agent} 提问，/ 选命令",
-  "ui.queued": "排队中",
   "ui.queuedHeader": "排队消息",
   "ui.queuedHint": "智能体完成后发送",
   "ui.view": "查看",
