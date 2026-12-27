@@ -9,8 +9,8 @@ Codex.
 The plugins call the tools you already have, such as compilers, package managers, `git` and
 `curl`. They never download or install anything themselves, except Agent, which downloads the
 program of an agent you connect and checks it against its checksum.
-The C & C++, Go, JavaScript & TypeScript, LaTeX, Lua, Python, QML and Rust plugins also provide the
-language servers and debuggers that Winc uses for these languages. Each plugin folder has a
+The Blood, C & C++, Go, JavaScript & TypeScript, LaTeX, Lua, Python, QML and Rust plugins also provide
+the language servers and debuggers that Winc uses for these languages. Each plugin folder has a
 `README.md` that lists the programs it needs and how to install them on macOS, Linux and
 Windows.
 
@@ -35,6 +35,7 @@ or folder installation when testing plugin source changes.
 
 | Plugin                  | Id                 | What it adds                                                        |
 | ----------------------- | ------------------ | ------------------------------------------------------------------- |
+| Blood                   | `winc.blood`       | Highlighting, language server, debugging, run, build, test and lint |
 | C & C++                 | `winc.c-cpp`       | Compile, run and check files, sanitizers, compiler errors, snippets |
 | Dart & Flutter          | `winc.dart`        | Run, test, analyze and format Dart, run, test and build Flutter     |
 | Elixir                  | `winc.elixir`      | Run scripts, Mix compile, test and run, Phoenix server              |
@@ -145,8 +146,8 @@ single plugin, use `winc plugin pack plugins/python`.
 构建与测试命令、问题定位和项目工具。代码插件用于打开笔记本、PDF 文件、数据库、图片和 Typst 预览，浏览数据文件，审查拉取请求、回复 Issue，以及与 Claude Code、Codex 等编程智能体对话。
 
 插件只调用本机已有的程序，例如编译器、包管理器、`git` 和 `curl`，自身不会下载或安装任何内容。智能体插件除外：它会下载您连接的智能体程序，并按校验值检查。
-C 与 C++、Go、JavaScript 与 TypeScript、LaTeX、Lua、Python、QML 和 Rust 插件还提供 Winc 为这些语言使用的语言
-服务器与调试器。
+Blood、C 与 C++、Go、JavaScript 与 TypeScript、LaTeX、Lua、Python、QML 和 Rust 插件还提供 Winc 为这些语言使用的
+语言服务器与调试器。
 
 每个插件目录中的 `README.md` 列出它需要的程序，以及在 macOS、Linux 和 Windows 上的安装方法。
 插件介绍翻译和更新日志可按需提供。运行 `python3 scripts/validate.py` 可检查必要文件、清单结构和引用文件，检查通过不代表插件安全或许可证授权有效。

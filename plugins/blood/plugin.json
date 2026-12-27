@@ -1,0 +1,348 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "declarative",
+  "license": "MIT",
+  "id": "winc.blood",
+  "name": "%plugin.name%",
+  "version": "1.0.0",
+  "winc": ">=0.4.0",
+  "description": "%plugin.description%",
+  "categories": ["languages"],
+  "permissions": [
+    "process",
+    { "kind": "process", "command": "blood" },
+    { "kind": "process", "command": "sh" },
+    { "kind": "process", "command": "powershell" }
+  ],
+  "problemPatterns": {
+    "blood": [
+      {
+        "regexp": "\\[\\w+\\] rejected (\\w+): (.*?)(?: \\([^()]*\\))? at (\\S.*?\\.blood):(\\d+):(\\d+)(?: \\(expr \\d+\\))?$",
+        "code": 1,
+        "message": 2,
+        "file": 3,
+        "line": 4,
+        "column": 5
+      },
+      {
+        "regexp": "^(\\S.*?\\.blood):(\\d+):(\\d+): (error|warning|hint) lint\\[(\\w+)\\] (.*)$",
+        "file": 1,
+        "line": 2,
+        "column": 3,
+        "severity": 4,
+        "code": 5,
+        "message": 6
+      },
+      {
+        "regexp": "^\\s*fail .*?(blood failure: .*) \\((\\S.*?\\.blood):(\\d+)\\)$",
+        "message": 1,
+        "file": 2,
+        "line": 3
+      }
+    ]
+  },
+  "contributes": {
+    "languages": [{ "id": "blood", "grammar": "syntax/blood.syntax" }],
+    "languageServers": [
+      {
+        "language": "blood",
+        "command": "blood",
+        "args": ["lsp"],
+        "versionArgs": ["-V"],
+        "rootMarkers": [
+          { "files": ["workspace.blood"] },
+          { "files": ["package.blood"], "pick": "nearest" }
+        ]
+      }
+    ],
+    "commands": [
+      {
+        "id": "run-file",
+        "title": "%command.runFile%",
+        "shell": false,
+        "command": "blood",
+        "args": ["run", "${file:path}"],
+        "in": "terminal",
+        "save": "all",
+        "when": { "extensions": ["blood"] },
+        "problemPattern": "blood"
+      },
+      {
+        "id": "test-file",
+        "title": "%command.testFile%",
+        "command": { "default": "sh", "windows": "powershell" },
+        "args": {
+          "default": [
+            "-c",
+            "up() { d=$PWD; while [ -n \"$d\" ] && [ ! -f \"$d/$1\" ]; do d=${d%/*}; done; [ -n \"$d\" ]; }\nup workspace.blood || up package.blood\nr=$(printf %s \"$d\" | sed 's/[&|\\\\]/\\\\&/g')\nexec 4>&1\nc=$({ { blood \"$@\" 2>&1; echo $? >&3; } | sed -E \"s|^([^/ ][^:]*\\.blood:[0-9]+:[0-9]+: )|$r/\\1|; s|^(.* at )([^/ ].*\\.blood:[0-9]+:[0-9]+)|\\1$r/\\2|; s|^( *fail .*\\()([^/()][^()]*\\.blood:[0-9]+\\))$|\\1$r/\\2|; s/: advice lint\\[/: hint lint[/\" >&4; } 3>&1)\nexit \"$c\"",
+            "sh",
+            "test",
+            "${file:path}"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$LASTEXITCODE = 1; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $a = @('test', $env:PLUGIN_FILE); $r = $null; foreach ($n in 'workspace.blood', 'package.blood') { $d = $PWD.ProviderPath; while ($d -and -not (Test-Path -LiteralPath (Join-Path $d $n) -PathType Leaf)) { $d = Split-Path -Parent $d }; if ($d) { $r = $d.TrimEnd('\\') + '\\'; break } }; blood @a 2>&1 | ForEach-Object { $l = \"$_\"; if ($r) { $l = [regex]::Replace($l, '^(?=[^\\s/\\\\:][^:]*\\.blood:\\d+:\\d+: )|(?<= at )(?!.* at )(?=[^\\s/\\\\:][^:]*\\.blood:\\d+:\\d+)|(?<=^\\s*fail .*\\()(?=[^\\s/\\\\:()][^:()]*\\.blood:\\d+\\)$)', $r.Replace('$', '$$')) }; $l -replace ': advice lint\\[', ': hint lint[' }; exit $LASTEXITCODE"
+          ]
+        },
+        "env": { "default": {}, "windows": { "PLUGIN_FILE": "${file:path}" } },
+        "cwd": "${file:dir}",
+        "in": "terminal",
+        "save": "all",
+        "when": {
+          "extensions": ["blood"],
+          "projectFiles": [
+            "package.blood",
+            "workspace.blood",
+            "*/package.blood",
+            "*/workspace.blood",
+            "*/*/package.blood"
+          ]
+        },
+        "problemPattern": "blood"
+      },
+      {
+        "id": "run",
+        "title": "%command.run%",
+        "shell": false,
+        "command": "blood",
+        "args": ["run"],
+        "cwd": "${file:nearest:package.blood}",
+        "in": "terminal",
+        "save": "all",
+        "when": {
+          "projectFiles": [
+            "package.blood",
+            "workspace.blood",
+            "*/package.blood",
+            "*/workspace.blood",
+            "*/*/package.blood"
+          ]
+        },
+        "problemPattern": "blood"
+      },
+      {
+        "id": "build",
+        "title": "%command.build%",
+        "command": { "default": "sh", "windows": "powershell" },
+        "args": {
+          "default": [
+            "-c",
+            "up() { d=$PWD; while [ -n \"$d\" ] && [ ! -f \"$d/$1\" ]; do d=${d%/*}; done; [ -n \"$d\" ]; }\nup workspace.blood || up package.blood\nr=$(printf %s \"$d\" | sed 's/[&|\\\\]/\\\\&/g')\nexec 4>&1\nc=$({ { blood \"$@\" 2>&1; echo $? >&3; } | sed -E \"s|^([^/ ][^:]*\\.blood:[0-9]+:[0-9]+: )|$r/\\1|; s|^(.* at )([^/ ].*\\.blood:[0-9]+:[0-9]+)|\\1$r/\\2|; s|^( *fail .*\\()([^/()][^()]*\\.blood:[0-9]+\\))$|\\1$r/\\2|; s/: advice lint\\[/: hint lint[/\" >&4; } 3>&1)\nexit \"$c\"",
+            "sh",
+            "build"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$LASTEXITCODE = 1; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $a = @('build'); $r = $null; foreach ($n in 'workspace.blood', 'package.blood') { $d = $PWD.ProviderPath; while ($d -and -not (Test-Path -LiteralPath (Join-Path $d $n) -PathType Leaf)) { $d = Split-Path -Parent $d }; if ($d) { $r = $d.TrimEnd('\\') + '\\'; break } }; blood @a 2>&1 | ForEach-Object { $l = \"$_\"; if ($r) { $l = [regex]::Replace($l, '^(?=[^\\s/\\\\:][^:]*\\.blood:\\d+:\\d+: )|(?<= at )(?!.* at )(?=[^\\s/\\\\:][^:]*\\.blood:\\d+:\\d+)|(?<=^\\s*fail .*\\()(?=[^\\s/\\\\:()][^:()]*\\.blood:\\d+\\)$)', $r.Replace('$', '$$')) }; $l -replace ': advice lint\\[', ': hint lint[' }; exit $LASTEXITCODE"
+          ]
+        },
+        "cwd": "${file:nearest:package.blood}",
+        "in": "background",
+        "save": "all",
+        "when": {
+          "projectFiles": [
+            "package.blood",
+            "workspace.blood",
+            "*/package.blood",
+            "*/workspace.blood",
+            "*/*/package.blood"
+          ]
+        },
+        "problemPattern": "blood"
+      },
+      {
+        "id": "check",
+        "title": "%command.check%",
+        "command": { "default": "sh", "windows": "powershell" },
+        "args": {
+          "default": [
+            "-c",
+            "up() { d=$PWD; while [ -n \"$d\" ] && [ ! -f \"$d/$1\" ]; do d=${d%/*}; done; [ -n \"$d\" ]; }\nup workspace.blood || up package.blood\nr=$(printf %s \"$d\" | sed 's/[&|\\\\]/\\\\&/g')\nexec 4>&1\nc=$({ { blood \"$@\" 2>&1; echo $? >&3; } | sed -E \"s|^([^/ ][^:]*\\.blood:[0-9]+:[0-9]+: )|$r/\\1|; s|^(.* at )([^/ ].*\\.blood:[0-9]+:[0-9]+)|\\1$r/\\2|; s|^( *fail .*\\()([^/()][^()]*\\.blood:[0-9]+\\))$|\\1$r/\\2|; s/: advice lint\\[/: hint lint[/\" >&4; } 3>&1)\nexit \"$c\"",
+            "sh",
+            "check"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$LASTEXITCODE = 1; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $a = @('check'); $r = $null; foreach ($n in 'workspace.blood', 'package.blood') { $d = $PWD.ProviderPath; while ($d -and -not (Test-Path -LiteralPath (Join-Path $d $n) -PathType Leaf)) { $d = Split-Path -Parent $d }; if ($d) { $r = $d.TrimEnd('\\') + '\\'; break } }; blood @a 2>&1 | ForEach-Object { $l = \"$_\"; if ($r) { $l = [regex]::Replace($l, '^(?=[^\\s/\\\\:][^:]*\\.blood:\\d+:\\d+: )|(?<= at )(?!.* at )(?=[^\\s/\\\\:][^:]*\\.blood:\\d+:\\d+)|(?<=^\\s*fail .*\\()(?=[^\\s/\\\\:()][^:()]*\\.blood:\\d+\\)$)', $r.Replace('$', '$$')) }; $l -replace ': advice lint\\[', ': hint lint[' }; exit $LASTEXITCODE"
+          ]
+        },
+        "cwd": "${file:dir}",
+        "in": "background",
+        "save": "all",
+        "when": {
+          "projectFiles": [
+            "package.blood",
+            "workspace.blood",
+            "*/package.blood",
+            "*/workspace.blood",
+            "*/*/package.blood"
+          ]
+        },
+        "problemPattern": "blood"
+      },
+      {
+        "id": "test",
+        "title": "%command.test%",
+        "command": { "default": "sh", "windows": "powershell" },
+        "args": {
+          "default": [
+            "-c",
+            "up() { d=$PWD; while [ -n \"$d\" ] && [ ! -f \"$d/$1\" ]; do d=${d%/*}; done; [ -n \"$d\" ]; }\nup workspace.blood || up package.blood\nr=$(printf %s \"$d\" | sed 's/[&|\\\\]/\\\\&/g')\nexec 4>&1\nc=$({ { blood \"$@\" 2>&1; echo $? >&3; } | sed -E \"s|^([^/ ][^:]*\\.blood:[0-9]+:[0-9]+: )|$r/\\1|; s|^(.* at )([^/ ].*\\.blood:[0-9]+:[0-9]+)|\\1$r/\\2|; s|^( *fail .*\\()([^/()][^()]*\\.blood:[0-9]+\\))$|\\1$r/\\2|; s/: advice lint\\[/: hint lint[/\" >&4; } 3>&1)\nexit \"$c\"",
+            "sh",
+            "test"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$LASTEXITCODE = 1; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $a = @('test'); $r = $null; foreach ($n in 'workspace.blood', 'package.blood') { $d = $PWD.ProviderPath; while ($d -and -not (Test-Path -LiteralPath (Join-Path $d $n) -PathType Leaf)) { $d = Split-Path -Parent $d }; if ($d) { $r = $d.TrimEnd('\\') + '\\'; break } }; blood @a 2>&1 | ForEach-Object { $l = \"$_\"; if ($r) { $l = [regex]::Replace($l, '^(?=[^\\s/\\\\:][^:]*\\.blood:\\d+:\\d+: )|(?<= at )(?!.* at )(?=[^\\s/\\\\:][^:]*\\.blood:\\d+:\\d+)|(?<=^\\s*fail .*\\()(?=[^\\s/\\\\:()][^:()]*\\.blood:\\d+\\)$)', $r.Replace('$', '$$')) }; $l -replace ': advice lint\\[', ': hint lint[' }; exit $LASTEXITCODE"
+          ]
+        },
+        "cwd": "${file:dir}",
+        "in": "terminal",
+        "save": "all",
+        "when": {
+          "projectFiles": [
+            "package.blood",
+            "workspace.blood",
+            "*/package.blood",
+            "*/workspace.blood",
+            "*/*/package.blood"
+          ]
+        },
+        "problemPattern": "blood"
+      },
+      {
+        "id": "lint",
+        "title": "%command.lint%",
+        "command": { "default": "sh", "windows": "powershell" },
+        "args": {
+          "default": [
+            "-c",
+            "up() { d=$PWD; while [ -n \"$d\" ] && [ ! -f \"$d/$1\" ]; do d=${d%/*}; done; [ -n \"$d\" ]; }\nup workspace.blood || up package.blood\nr=$(printf %s \"$d\" | sed 's/[&|\\\\]/\\\\&/g')\nexec 4>&1\nc=$({ { blood \"$@\" 2>&1; echo $? >&3; } | sed -E \"s|^([^/ ][^:]*\\.blood:[0-9]+:[0-9]+: )|$r/\\1|; s|^(.* at )([^/ ].*\\.blood:[0-9]+:[0-9]+)|\\1$r/\\2|; s|^( *fail .*\\()([^/()][^()]*\\.blood:[0-9]+\\))$|\\1$r/\\2|; s/: advice lint\\[/: hint lint[/\" >&4; } 3>&1)\nexit \"$c\"",
+            "sh",
+            "lint"
+          ],
+          "windows": [
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "$LASTEXITCODE = 1; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $a = @('lint'); $r = $null; foreach ($n in 'workspace.blood', 'package.blood') { $d = $PWD.ProviderPath; while ($d -and -not (Test-Path -LiteralPath (Join-Path $d $n) -PathType Leaf)) { $d = Split-Path -Parent $d }; if ($d) { $r = $d.TrimEnd('\\') + '\\'; break } }; blood @a 2>&1 | ForEach-Object { $l = \"$_\"; if ($r) { $l = [regex]::Replace($l, '^(?=[^\\s/\\\\:][^:]*\\.blood:\\d+:\\d+: )|(?<= at )(?!.* at )(?=[^\\s/\\\\:][^:]*\\.blood:\\d+:\\d+)|(?<=^\\s*fail .*\\()(?=[^\\s/\\\\:()][^:()]*\\.blood:\\d+\\)$)', $r.Replace('$', '$$')) }; $l -replace ': advice lint\\[', ': hint lint[' }; exit $LASTEXITCODE"
+          ]
+        },
+        "cwd": "${file:dir}",
+        "in": "background",
+        "save": "all",
+        "when": {
+          "projectFiles": [
+            "package.blood",
+            "workspace.blood",
+            "*/package.blood",
+            "*/workspace.blood",
+            "*/*/package.blood"
+          ]
+        },
+        "problemPattern": "blood"
+      }
+    ],
+    "keybindings": [{ "key": "ctrl+alt+n", "command": "winc.blood.run-file", "language": "blood" }],
+    "buttons": [
+      {
+        "command": "winc.blood.run-file",
+        "where": "toolbar",
+        "title": "%button.runFile%",
+        "icon": "winc:run",
+        "when": { "languages": ["blood"] }
+      },
+      {
+        "command": "winc.blood.check",
+        "where": "toolbar",
+        "title": "%button.check%",
+        "icon": "winc:check",
+        "when": {
+          "languages": ["blood"],
+          "projectFiles": [
+            "package.blood",
+            "workspace.blood",
+            "*/package.blood",
+            "*/workspace.blood",
+            "*/*/package.blood"
+          ]
+        }
+      },
+      {
+        "command": "winc.blood.test",
+        "where": "toolbar",
+        "title": "%button.test%",
+        "icon": "winc:test",
+        "when": {
+          "languages": ["blood"],
+          "projectFiles": [
+            "package.blood",
+            "workspace.blood",
+            "*/package.blood",
+            "*/workspace.blood",
+            "*/*/package.blood"
+          ]
+        }
+      }
+    ],
+    "menus": [
+      {
+        "command": "winc.blood.run-file",
+        "where": ["file", "tab", "editor"],
+        "title": "%menu.runFile%",
+        "when": { "extensions": ["blood"] }
+      },
+      {
+        "command": "winc.blood.test-file",
+        "where": ["file", "tab", "editor"],
+        "title": "%menu.testFile%",
+        "when": { "extensions": ["blood"] }
+      },
+      { "command": "winc.blood.run", "where": ["folder"], "title": "%menu.run%" },
+      { "command": "winc.blood.build", "where": ["folder"], "title": "%menu.build%" },
+      { "command": "winc.blood.check", "where": ["folder"], "title": "%menu.check%" },
+      { "command": "winc.blood.test", "where": ["folder"], "title": "%menu.test%" },
+      { "command": "winc.blood.lint", "where": ["folder"], "title": "%menu.lint%" }
+    ],
+    "debuggers": [
+      {
+        "type": "blood",
+        "language": "blood",
+        "platforms": ["macos", "linux"],
+        "commands": [
+          "lldb-dap",
+          "lldb-vscode",
+          "xcrun lldb-dap",
+          "lldb-dap-21",
+          "lldb-dap-20",
+          "lldb-dap-19",
+          "lldb-dap-18",
+          "lldb-vscode-17",
+          "lldb-vscode-16",
+          "lldb-vscode-15",
+          "lldb-vscode-14"
+        ],
+        "envFormat": "list",
+        "program": "~/.cache/winc-blood/debug/program",
+        "arguments": {
+          "program": "~/.cache/winc-blood/debug/program",
+          "initCommands": [
+            "platform shell -s /bin/sh -- mkdir -p \"$HOME/.cache/winc-blood/debug\"",
+            "platform shell -s /bin/sh -- rm -f \"$HOME/.cache/winc-blood/debug/program\"",
+            "platform settings -w \"${fileDirname}\"",
+            "platform shell -s /bin/sh -t 600 -- blood build --dev --symbols -o \"$HOME/.cache/winc-blood/debug/program\""
+          ]
+        }
+      }
+    ]
+  }
+}

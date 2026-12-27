@@ -1,0 +1,24 @@
+{
+  "plugin.name": "Blood",
+  "plugin.description": "提供 Blood 的语法高亮与语言服务器，以及运行、构建、检查、测试和 lint 命令。",
+
+  "command.runFile": "Blood：运行文件",
+  "command.testFile": "Blood：测试文件",
+  "command.run": "Blood：运行项目",
+  "command.build": "Blood：构建",
+  "command.check": "Blood：检查",
+  "command.test": "Blood：运行测试",
+  "command.lint": "Blood：Lint",
+
+  "button.runFile": "运行文件",
+  "button.check": "使用 Blood 检查",
+  "button.test": "运行 Blood 测试",
+
+  "menu.runFile": "运行文件",
+  "menu.testFile": "测试文件",
+  "menu.run": "运行项目",
+  "menu.build": "构建",
+  "menu.check": "检查",
+  "menu.test": "运行测试",
+  "menu.lint": "Lint"
+}
