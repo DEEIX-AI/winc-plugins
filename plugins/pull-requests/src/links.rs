@@ -80,6 +80,86 @@ fn linked(text: &str) -> bool {
     text.rfind("<a ") > text.rfind("</a")
 }
 
+/// Escapes HTML special characters in `text`.
+fn escape_html(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The attributes of an HTML tag before its closing `>`, ignoring `>` inside quotes.
+fn close_tag(text: &str) -> Option<&str> {
+    let mut quote: Option<u8> = None;
+    for (i, &b) in text.as_bytes().iter().enumerate() {
+        match quote {
+            Some(q) if b == q => quote = None,
+            Some(_) => {}
+            None if matches!(b, b'"' | b'\'') => quote = Some(b),
+            None if b == b'>' => return Some(&text[..i]),
+            None => {}
+        }
+    }
+    None
+}
+
+/// The value of HTML attribute `key` in `tag`, matching only complete attribute names separated by
+/// whitespace.
+fn attr<'a>(tag: &'a str, key: &str) -> Option<&'a str> {
+    let mut rest = tag;
+    let mut need_space = false;
+    loop {
+        if need_space && !rest.starts_with(char::is_whitespace) {
+            let next = rest.find(char::is_whitespace)?;
+            rest = &rest[next..];
+        }
+        rest = rest.trim_start();
+        if rest.is_empty() || rest == "/" {
+            return None;
+        }
+        let name_end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '=' | '/'))
+            .unwrap_or(rest.len());
+        if name_end == 0 {
+            let mut chars = rest.chars();
+            chars.next();
+            rest = chars.as_str();
+            need_space = false;
+            continue;
+        }
+        let name = &rest[..name_end];
+        rest = rest[name_end..].trim_start();
+        let Some(after_eq) = rest.strip_prefix('=') else {
+            need_space = false;
+            continue;
+        };
+        rest = after_eq.trim_start();
+        let (val, next) = if let Some(after_q) = rest.strip_prefix('"') {
+            after_q.split_once('"')?
+        } else if let Some(after_q) = rest.strip_prefix('\'') {
+            after_q.split_once('\'')?
+        } else {
+            let end = rest
+                .find(|c: char| c.is_whitespace() || c == '/')
+                .unwrap_or(rest.len());
+            (&rest[..end], &rest[end..])
+        };
+        if name.eq_ignore_ascii_case(key) {
+            return Some(val);
+        }
+        rest = next;
+        need_space = true;
+    }
+}
+
 /// A link to the web image at the start of `rest`, and the length of the image. `before` is the
 /// text before it.
 fn image(before: &str, rest: &str) -> Option<(String, usize)> {
@@ -96,13 +176,14 @@ fn image(before: &str, rest: &str) -> Option<(String, usize)> {
             (format!("[{}]({target})", name(text)), length)
         });
     }
-    let (tag, _) = rest.strip_prefix("<img ")?.split_once('>')?;
-    let value = |key: &str| {
-        let (_, after) = tag.split_once(&format!("{key}=\""))?;
-        Some(after.split_once('"')?.0)
-    };
-    let source = value("src").filter(|source| source.starts_with("https://"))?;
-    let name = name(value("alt").unwrap_or_default());
+    let tag = close_tag(rest.strip_prefix("<img ")?)?;
+    let source = attr(tag, "src").filter(|source| {
+        source.starts_with("https://")
+            && !source
+                .chars()
+                .any(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>'))
+    })?;
+    let name = escape_html(&name(attr(tag, "alt").unwrap_or_default()));
     let link = match linked(before) {
         true => name,
         false => format!("<a href=\"{source}\">{name}</a>"),

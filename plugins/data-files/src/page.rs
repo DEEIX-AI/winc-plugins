@@ -58,6 +58,12 @@ const MAX_COPIED: usize = 20_000;
 /// Different values listed for one field, and places listed for one value.
 const MAX_GROUPS: usize = 50;
 const MAX_PLACES: usize = 20;
+/// Bytes of JSON used as a grouping key for one related value.
+const MAX_GROUP_KEY: usize = 64 * 1024;
+/// Complexity limits for JSONPath queries.
+const MAX_QUERY: usize = 1024;
+const MAX_DESCENT: usize = 2;
+const MAX_WILDCARDS: usize = 4;
 /// Bytes of a file that Winc writes.
 const MAX_FILE: usize = 16 << 20;
 /// How long after an action Winc still opens a file.
@@ -560,6 +566,12 @@ fn is_path(query: &str) -> bool {
 /// Calls `found` with the values that `query` finds. Returns `false` when it cannot be read.
 fn find<'a>(root: &'a Node, query: &str, found: &mut dyn FnMut(&Path, &'a Node)) -> bool {
     if is_path(query) {
+        if query.len() > MAX_QUERY
+            || query.matches("..").count() > MAX_DESCENT
+            || query.matches('*').count() > MAX_WILDCARDS
+        {
+            return false;
+        }
         let Ok(hits) = js_path(query, root) else {
             return false;
         };
@@ -1646,7 +1658,7 @@ fn groups(root: &Node, path: &[Seg]) -> Vec<Group> {
     let mut groups: Vec<Group> = Vec::new();
     let mut index = HashMap::new();
     related(root, path, &mut Path::new(), &mut |place, node| {
-        let key = node.map(|node| write::json(node, false, usize::MAX));
+        let key = node.map(|node| write::json(node, false, MAX_GROUP_KEY));
         let i = *index.entry(key).or_insert_with(|| {
             groups.push(Group {
                 value: node.cloned(),

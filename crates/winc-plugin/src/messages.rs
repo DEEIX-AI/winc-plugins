@@ -46,19 +46,42 @@ impl Messages {
         self.tables[self.current.load(Relaxed)].0
     }
 
-    /// The message `key`, or the key itself when the table has no such entry.
+    /// The message `key`, or the fallback table's entry, or the key itself.
     pub fn text<'a>(&'a self, key: &'a str) -> &'a str {
-        let (_, words) = &self.tables[self.current.load(Relaxed)];
-        words.get(key).map_or(key, String::as_str)
+        let index = self.current.load(Relaxed);
+        self.tables[index]
+            .1
+            .get(key)
+            .or_else(|| (index != 0).then(|| self.tables[0].1.get(key)).flatten())
+            .map_or(key, String::as_str)
     }
 
-    /// The message `key` with each `{name}` replaced by its argument.
+    /// The message `key` with each `{name}` replaced by its argument in a single pass.
     pub fn format(&self, key: &str, args: &[(&str, &str)]) -> String {
-        let mut text = self.text(key).to_owned();
-        for (name, value) in args {
-            text = text.replace(&format!("{{{name}}}"), value);
+        let mut rest = self.text(key);
+        let mut out = String::with_capacity(rest.len());
+        while let Some(open) = rest.find('{') {
+            out.push_str(&rest[..open]);
+            rest = &rest[open..];
+            let Some(close) = rest[1..].find(['{', '}']) else {
+                out.push_str(rest);
+                return out;
+            };
+            if rest.as_bytes()[1 + close] == b'{' {
+                out.push_str(&rest[..1 + close]);
+                rest = &rest[1 + close..];
+                continue;
+            }
+            let name = &rest[1..1 + close];
+            if let Some((_, value)) = args.iter().find(|(k, _)| *k == name) {
+                out.push_str(value);
+            } else {
+                out.push_str(&rest[..close + 2]);
+            }
+            rest = &rest[close + 2..];
         }
-        text
+        out.push_str(rest);
+        out
     }
 
     pub(crate) fn fault_key(&self, fault: Fault) -> &'static str {

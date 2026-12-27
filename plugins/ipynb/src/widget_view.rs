@@ -51,9 +51,9 @@ fn text_kind(kind: &str) -> Option<&'static str> {
 }
 
 /// 状态中的数字，值不是数字时取默认值。
-pub fn number(value: &Value, default: i64) -> Value {
+pub fn number(value: Option<&Value>, default: i64) -> Value {
     match value {
-        Value::Number(_) => value.clone(),
+        Some(v @ Value::Number(_)) => v.clone(),
         _ => Value::from(default),
     }
 }
@@ -292,9 +292,16 @@ pub fn format_number(value: &Value, spec: &str) -> Option<String> {
         zero = true;
         i += 1;
     }
+    const MAX_FORMAT_WIDTH: usize = 256;
+    const MAX_FORMAT_PRECISION: usize = 64;
     let mut width = 0usize;
     while i < chars.len() && chars[i].is_ascii_digit() {
-        width = width * 10 + chars[i].to_digit(10)? as usize;
+        width = width
+            .checked_mul(10)?
+            .checked_add(chars[i].to_digit(10)? as usize)?;
+        if width > MAX_FORMAT_WIDTH {
+            return None;
+        }
         i += 1;
     }
     let mut grouping = None;
@@ -308,7 +315,12 @@ pub fn format_number(value: &Value, spec: &str) -> Option<String> {
         let from = i;
         let mut p = 0usize;
         while i < chars.len() && chars[i].is_ascii_digit() {
-            p = p * 10 + chars[i].to_digit(10)? as usize;
+            p = p
+                .checked_mul(10)?
+                .checked_add(chars[i].to_digit(10)? as usize)?;
+            if p > MAX_FORMAT_PRECISION {
+                return None;
+            }
             i += 1;
         }
         if i == from {
@@ -457,16 +469,20 @@ pub(crate) const MAX_WIDGET_NODES: usize = 10_000;
 /// 绘制控件模型。
 pub struct Renderer<'a> {
     manager: &'a WidgetManager,
-    render_output: &'a dyn Fn(&Value) -> Vec<Node>,
-    remaining: Cell<usize>,
+    render_output: &'a crate::outputs::OutputRenderer<'a>,
+    remaining: &'a Cell<usize>,
 }
 
 impl<'a> Renderer<'a> {
-    pub fn new(manager: &'a WidgetManager, render_output: &'a dyn Fn(&Value) -> Vec<Node>) -> Self {
+    pub fn new(
+        manager: &'a WidgetManager,
+        render_output: &'a crate::outputs::OutputRenderer<'a>,
+        remaining: &'a Cell<usize>,
+    ) -> Self {
         Self {
             manager,
             render_output,
-            remaining: Cell::new(MAX_WIDGET_NODES),
+            remaining,
         }
     }
 
@@ -491,11 +507,11 @@ impl<'a> Renderer<'a> {
             "FloatLogSlider" => self.log_slider(id, s),
             "Play" => Node::Play(Play {
                 model_id: id,
-                value: as_f64(&number(&s["value"], 0)) as i64,
-                min: as_f64(&number(&s["min"], 0)) as i64,
-                max: as_f64(&number(&s["max"], 100)) as i64,
-                step: as_f64(&number(&s["step"], 1)) as i64,
-                interval: as_f64(&number(&s["interval"], 100)) as i64,
+                value: as_f64(&number(s.get("value"), 0)) as i64,
+                min: as_f64(&number(s.get("min"), 0)) as i64,
+                max: as_f64(&number(s.get("max"), 100)) as i64,
+                step: as_f64(&number(s.get("step"), 1)) as i64,
+                interval: as_f64(&number(s.get("interval"), 100)) as i64,
                 playing: flag(s, "playing"),
                 repeat: flag(s, "repeat"),
                 show_repeat: flag_or(s, "show_repeat", true),
@@ -505,9 +521,9 @@ impl<'a> Renderer<'a> {
             "SelectionSlider" | "SelectionRangeSlider" => self.selection_slider(id, &kind, s),
             "IntProgress" | "FloatProgress" => Node::Progress(Progress {
                 model_id: id,
-                value: as_f64(&number(&s["value"], 0)),
-                min: as_f64(&number(&s["min"], 0)),
-                max: as_f64(&number(&s["max"], 100)),
+                value: as_f64(&number(s.get("value"), 0)),
+                min: as_f64(&number(s.get("min"), 0)),
+                max: as_f64(&number(s.get("max"), 100)),
                 description: description(s),
                 style: opt_text(s, "bar_style"),
             }),
@@ -711,7 +727,7 @@ impl<'a> Renderer<'a> {
                         items
                             .iter()
                             .filter(|i| i.is_object())
-                            .flat_map(|i| (self.render_output)(i))
+                            .flat_map(|i| (self.render_output)(i, &seen, self.remaining))
                             .collect()
                     })
                     .unwrap_or_default();
@@ -770,13 +786,13 @@ impl<'a> Renderer<'a> {
                 _ => serde_json::json!([0, 0]),
             }
         } else {
-            number(&s["value"], 0)
+            number(s.get("value"), 0)
         };
         Node::Slider(Slider {
             model_id: id,
             value,
-            min: number(&s["min"], 0),
-            max: number(&s["max"], 100),
+            min: number(s.get("min"), 0),
+            max: number(s.get("max"), 100),
             step: s.get("step").cloned().unwrap_or(Value::Null),
             description: description(s),
             disabled: flag(s, "disabled"),
@@ -788,9 +804,9 @@ impl<'a> Renderer<'a> {
     }
 
     fn log_slider(&self, id: String, s: &Map<String, Value>) -> Node {
-        let base = as_f64(&number(&s["base"], 10));
-        let (lo, hi) = (number(&s["min"], 0), number(&s["max"], 4));
-        let value = number(&s["value"], 1);
+        let base = as_f64(&number(s.get("base"), 10));
+        let (lo, hi) = (number(s.get("min"), 0), number(s.get("max"), 4));
+        let value = number(s.get("value"), 1);
         let v = as_f64(&value);
         let exponent = if v <= 0.0 || base <= 0.0 || base == 1.0 {
             as_f64(&lo)
@@ -868,7 +884,10 @@ impl<'a> Renderer<'a> {
             None => Some(Vec::new()),
             Some(v) => as_bytes(v),
         };
-        let (width, height) = (pixels(&s["width"]), pixels(&s["height"]));
+        let (width, height) = (
+            s.get("width").and_then(pixels),
+            s.get("height").and_then(pixels),
+        );
         let as_text = |raw: &Option<Vec<u8>>| match raw {
             Some(bytes) => String::from_utf8_lossy(bytes).into_owned(),
             None => value.map(show).unwrap_or_default(),
@@ -957,4 +976,61 @@ fn unsupported(id: String, s: &Map<String, Value>) -> Node {
         model_name: name,
         text: parts.join(" · "),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::msg::Msg;
+    use serde_json::json;
+
+    #[test]
+    fn missing_keys_in_numeric_widgets_use_defaults_without_panicking() {
+        let mut wm = WidgetManager::new();
+        for (id, model) in [
+            ("play", "PlayModel"),
+            ("prog", "IntProgressModel"),
+            ("slider", "IntSliderModel"),
+            ("log", "FloatLogSliderModel"),
+            ("img", "ImageModel"),
+        ] {
+            let msg = Msg::new(
+                "comm_open",
+                json!({
+                    "comm_id": id,
+                    "target_name": crate::widgets::WIDGET_TARGET,
+                    "data": {"state": {"_model_name": model}, "buffer_paths": []}
+                }),
+                None,
+            );
+            wm.handle_message(&msg);
+        }
+        let no_outputs = |_: &Value| Vec::new();
+        let Some(Node::Play(play)) = wm.view_node("play", &no_outputs) else {
+            panic!("expected Play")
+        };
+        assert_eq!(
+            (play.value, play.min, play.max, play.step, play.interval),
+            (0, 0, 100, 1, 100)
+        );
+        let Some(Node::Progress(prog)) = wm.view_node("prog", &no_outputs) else {
+            panic!("expected Progress")
+        };
+        assert_eq!((prog.value, prog.min, prog.max), (0.0, 0.0, 100.0));
+        let Some(Node::Slider(slider)) = wm.view_node("slider", &no_outputs) else {
+            panic!("expected Slider")
+        };
+        assert_eq!(
+            (slider.value, slider.min, slider.max),
+            (json!(0), json!(0), json!(100))
+        );
+        assert!(matches!(
+            wm.view_node("log", &no_outputs),
+            Some(Node::Box(_))
+        ));
+        assert!(matches!(
+            wm.view_node("img", &no_outputs),
+            Some(Node::Image(_))
+        ));
+    }
 }

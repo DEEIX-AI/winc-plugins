@@ -1,8 +1,8 @@
 //! Review of editor writes and file changes reported by ACP tools.
 
 use std::fs;
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::io::{ErrorKind, Write};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -134,14 +134,14 @@ impl Report {
         {
             return Some(kept);
         }
-        let existed = matches!(self.before, Some(Before::Text(_) | Before::Unknown));
+        let absent = self.before == Some(Before::Absent);
         let mut text = Some(current.to_owned());
         for edit in self.edits.iter().rev() {
             let now = text?;
             let new = with_line_ends(&edit.new, current);
             text = match &edit.old {
                 Some(old) => Some(replace_once(&now, &new, &with_line_ends(old, current))?),
-                None if now == new && !existed => None,
+                None if now == new && absent => None,
                 None => return None,
             };
         }
@@ -418,29 +418,32 @@ impl State {
         self.changes
             .retain(|c| c.winc_created.is_some() || c.report.is_some());
     }
+
+    fn adopt_changes(&mut self, changes: Vec<Change>) {
+        for mut change in changes {
+            let Some(report) = change.report.take() else {
+                continue;
+            };
+            if let Some(known) = self.changes.iter_mut().find(|c| c.path == change.path) {
+                if let Some(own) = &mut known.report {
+                    own.merge(report);
+                } else {
+                    known.report = Some(report);
+                }
+            } else {
+                self.next_id += 1;
+                change.id = self.next_id;
+                change.report = Some(report);
+                self.changes.push(change);
+            }
+        }
+    }
 }
 
 /// Takes over the reported changes of a chat that was closed. In a file that this chat lists
 /// itself the edits join its own.
 pub fn adopt(ctx: &Ctx, changes: Vec<Change>) {
-    {
-        let mut state = ctx.lock();
-        for mut change in changes {
-            let Some(report) = change.report.take() else {
-                continue;
-            };
-            if let Some(known) = state.changes.iter_mut().find(|c| c.path == change.path) {
-                if let Some(own) = &mut known.report {
-                    own.merge(report);
-                }
-            } else {
-                state.next_id += 1;
-                change.id = state.next_id;
-                change.report = Some(report);
-                state.changes.push(change);
-            }
-        }
-    }
+    ctx.lock().adopt_changes(changes);
     page::touch(ctx, &[Dirty::Review]);
     refresh(ctx);
 }
@@ -517,6 +520,70 @@ pub fn record_remote_write(ctx: &Ctx, path: &str, before: Before, content: &str)
     }
 }
 
+/// Restores a deleted local file after verifying that `path` lies inside `root`, lies outside
+/// `.git`, and has no symlink components along its ancestors or target.
+fn restore_local(root: &str, path: &str, content: &str) -> std::io::Result<()> {
+    let denied = |reason: &str| std::io::Error::new(ErrorKind::PermissionDenied, reason);
+    let file = Path::new(path);
+    if !file.is_absolute() || file.components().any(|part| part == Component::ParentDir) {
+        return Err(denied("path is outside the workspace folder"));
+    }
+    let real_root = fs::canonicalize(root)?;
+    let relative = file
+        .strip_prefix(root)
+        .or_else(|_| file.strip_prefix(&real_root))
+        .map_err(|_| denied("path is outside the workspace folder"))?;
+    let mut walked = real_root.clone();
+    for component in relative.components() {
+        match component {
+            Component::Normal(part) => {
+                if part.eq_ignore_ascii_case(".git") {
+                    return Err(denied("refusing to write inside .git"));
+                }
+                walked.push(part);
+                match fs::symlink_metadata(&walked) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        return Err(denied("refusing to write through a symlink"));
+                    }
+                    Ok(_) => {}
+                    Err(err) if err.kind() == ErrorKind::NotFound => {}
+                    Err(err) => return Err(err),
+                }
+            }
+            Component::CurDir => {}
+            _ => return Err(denied("invalid path component")),
+        }
+    }
+    let parent = file
+        .parent()
+        .ok_or_else(|| denied("path has no parent folder"))?;
+    let name = file
+        .file_name()
+        .ok_or_else(|| denied("path has no file name"))?;
+    if name.eq_ignore_ascii_case(".git") {
+        return Err(denied("refusing to write inside .git"));
+    }
+    let real_parent = fs::canonicalize(parent)?;
+    let rel_parent = real_parent
+        .strip_prefix(&real_root)
+        .map_err(|_| denied("path is outside the workspace folder"))?;
+    if rel_parent
+        .components()
+        .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
+    {
+        return Err(denied("refusing to write inside .git"));
+    }
+    let target = real_parent.join(name);
+    if fs::symlink_metadata(&target).is_ok() {
+        return Err(denied("target path already exists"));
+    }
+    let mut handle = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&target)?;
+    handle.write_all(content.as_bytes())
+}
+
 /// Accepts the text of a file that somebody else changed after the last write of the plugin, so
 /// that Winc allows the next write. Nothing happens while the file has unsaved text.
 pub fn accept_outside_edit(ctx: &Ctx, place: &Workspace, path: &str) -> bool {
@@ -535,7 +602,9 @@ pub fn accept_outside_edit(ctx: &Ctx, place: &Workspace, path: &str) -> bool {
     }
     // A deleted file goes back to the disk first, so that Winc keeps its text again.
     if saved.is_none()
-        && (!missing(place, path) || old.is_some_and(|old| fs::write(path, old).is_err()))
+        && (place.host.is_some()
+            || !missing(place, path)
+            || old.is_some_and(|old| restore_local(&place.path, path, &old).is_err()))
     {
         return false;
     }
@@ -841,6 +910,10 @@ pub fn reject(ctx: &Ctx, id: Option<u64>) {
     settle(ctx, id, true);
 }
 
+fn can_delete_local(root: &str, path: &str, report: &Report, now: &str) -> bool {
+    report.before == Some(Before::Absent) && unchanged(root, path, Some(now), now)
+}
+
 fn apply_remote(
     ctx: &Ctx,
     change: &Change,
@@ -864,7 +937,7 @@ fn apply_remote(
         Some(old) => winc::write_file(&ctx.host, &Cancel::default(), place, path, &old),
         None => {
             let host = place.host.clone().unwrap_or_default();
-            remote::delete(ctx, &host, path).map_err(Failure::new)
+            remote::delete_inside(ctx, &host, &place.path, path).map_err(Failure::new)
         }
     }
 }
@@ -895,7 +968,8 @@ fn apply(ctx: &Ctx, change: &Change, reject: bool) -> Result<(), Failure> {
         if missing(&place, path)
             && let Some(old) = winc::baseline(&ctx.host, &cancel, &place, path)?
         {
-            fs::write(path, old).map_err(|e| Failure::new(format!("{}: {e}", change.shown)))?;
+            restore_local(&place.path, path, &old)
+                .map_err(|e| Failure::new(format!("{}: {e}", change.shown)))?;
         } else {
             winc::reject_changes(&ctx.host, &cancel, paths)
                 .map_err(|error| Failure::new(format!("{}: {}", change.shown, error.message)))?;
@@ -920,7 +994,7 @@ fn apply(ctx: &Ctx, change: &Change, reject: bool) -> Result<(), Failure> {
             })?;
         }
         (None, now) => {
-            if !unchanged(&place.path, path, Some(&now), &now) {
+            if !can_delete_local(&place.path, path, report, &now) {
                 return Err(refused(ctx, change));
             }
             trash(path).map_err(|e| Failure::new(format!("{}: {e}", change.shown)))?;
@@ -1080,8 +1154,56 @@ mod tests {
             one.undo(now),
             Some(Some("line1\nline two\nthird line\n".to_owned()))
         );
-        let created = report(&[(None, "a"), (Some("a"), "ab")]);
+        let mut created = report(&[(None, "a"), (Some("a"), "ab")]);
+        created.before = Some(Before::Absent);
         assert_eq!(created.undo("ab"), Some(None));
+    }
+
+    #[test]
+    fn local_reject_refuses_to_delete_when_before_is_unknown() {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        let disk = fs::read_to_string(path).unwrap();
+
+        let unverified = report(&[(None, "a"), (Some("a"), "ab")]);
+        assert_eq!(unverified.undo("ab"), None);
+
+        let mut single = report(&[(None, &disk)]);
+        assert_eq!(single.undo(&disk), None);
+        assert!(!can_delete_local(root, path, &single, &disk));
+
+        single.before = Some(Before::Unknown);
+        assert_eq!(single.undo(&disk), None);
+        assert!(!can_delete_local(root, path, &single, &disk));
+
+        single.before = Some(Before::Absent);
+        assert_eq!(single.undo(&disk), Some(None));
+        assert!(can_delete_local(root, path, &single, &disk));
+    }
+
+    #[test]
+    fn adopt_keeps_reported_edits_when_existing_change_has_no_report() {
+        let root = env!("CARGO_MANIFEST_DIR");
+        let edited = concat!(env!("CARGO_MANIFEST_DIR"), "/src/review.rs");
+
+        let mut target = State::new();
+        target.workspace = Some(Workspace::local(root));
+        target.set_changes(vec![winc::Change {
+            path: edited.into(),
+            created: false,
+        }]);
+        assert_eq!(target.changes.len(), 1);
+        assert!(target.changes[0].report.is_none());
+
+        let mut closed = State::new();
+        closed.workspace = Some(Workspace::local(root));
+        assert!(closed.record_diff(edited, (Some("old"), "new"), None, false));
+
+        target.adopt_changes(closed.changes);
+        assert_eq!(target.changes.len(), 1);
+        let adopted = target.changes[0].report.as_ref().expect("adopted report");
+        assert_eq!(adopted.original.as_deref(), Some("old"));
+        assert_eq!(&*adopted.last, "new");
     }
 
     #[test]

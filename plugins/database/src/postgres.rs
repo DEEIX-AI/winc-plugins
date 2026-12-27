@@ -58,11 +58,18 @@ impl Db {
     /// Runs `sql` like [`Self::query`] after the statements in `settings`.
     fn query_with(&mut self, settings: &str, sql: &str, params: &[&str]) -> Result<Vec<Row>> {
         self.client
-            .batch_execute(&format!("BEGIN READ ONLY; {settings}"))
+            .batch_execute("BEGIN READ ONLY")
             .map_err(failure)?;
-        let params: Vec<(&(dyn ToSql + Sync), Type)> =
-            params.iter().map(|p| (p as _, Type::TEXT)).collect();
-        let rows = self.client.query_typed(sql, &params).map_err(failure);
+        let setup = if settings.is_empty() {
+            Ok(())
+        } else {
+            self.client.batch_execute(settings).map_err(failure)
+        };
+        let rows = setup.and_then(|()| {
+            let params: Vec<(&(dyn ToSql + Sync), Type)> =
+                params.iter().map(|p| (p as _, Type::TEXT)).collect();
+            self.client.query_typed(sql, &params).map_err(failure)
+        });
         let ended = self.client.batch_execute("ROLLBACK").map_err(failure);
         let rows = rows?;
         ended.map(|()| rows)
@@ -257,11 +264,11 @@ impl Database for Db {
             .take(limit)
             .map(|row| {
                 (0..row.len())
-                    .map(|i| match (row.get(i), &kinds[i]) {
+                    .map(|i| match (row.get(i), kinds.get(i)) {
                         (None, _) => Cell::Null,
-                        (Some(text), &Type::BYTEA) => Cell::Blob(bytes(text)),
-                        (Some("t"), &Type::BOOL) => db::text(b"true"),
-                        (Some("f"), &Type::BOOL) => db::text(b"false"),
+                        (Some(text), Some(&Type::BYTEA)) => Cell::Blob(bytes(text)),
+                        (Some("t"), Some(&Type::BOOL)) => db::text(b"true"),
+                        (Some("f"), Some(&Type::BOOL)) => db::text(b"false"),
                         (Some(text), _) => db::text(text.as_bytes()),
                     })
                     .collect()

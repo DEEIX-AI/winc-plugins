@@ -5,6 +5,7 @@ use crate::host::{Cancel, Host, Id, Incoming, Request};
 use crate::messages::Messages;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::io::{self, BufRead};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -84,8 +85,15 @@ type Credits = Arc<Mutex<HashMap<&'static str, usize>>>;
 /// Notifications and [`Lane::Main`] requests run on the calling thread in arrival order.
 /// Requests answer on the lane's thread. A panic in the handler fails that request only.
 pub fn serve(messages: Messages, handler: impl Handler) {
+    serve_on(
+        Host::stdio(messages),
+        io::BufReader::new(io::stdin()),
+        handler,
+    );
+}
+
+fn serve_on(host: Host, input: impl BufRead + Send + 'static, handler: impl Handler) {
     let handler = Arc::new(handler);
-    let host = Host::stdio(messages);
     let credits = Credits::default();
     let (main_tx, main_rx) = channel();
     let (background_tx, background_rx) = channel();
@@ -103,7 +111,7 @@ pub fn serve(messages: Messages, handler: impl Handler) {
             Incoming::Exit => false,
         }
     };
-    host.spawn_stdin_reader(reader);
+    host.spawn_reader(input, reader);
     let background = {
         let (host, handler, credits) = (host.clone(), handler.clone(), credits.clone());
         thread::spawn(move || run(&host, &*handler, &credits, background_rx))
@@ -147,6 +155,9 @@ fn release(credits: &Credits, group: &'static str) {
 
 fn run(host: &Host, handler: &dyn Handler, credits: &Credits, jobs: Receiver<Job>) {
     for job in jobs {
+        if host.is_closed() {
+            break;
+        }
         match job {
             Job::Notify(method, params) => {
                 let _ = catch_unwind(AssertUnwindSafe(|| handler.notify(host, &method, params)));
@@ -164,12 +175,99 @@ fn run(host: &Host, handler: &dyn Handler, credits: &Credits, jobs: Receiver<Job
                     Ok(()) => catch_unwind(AssertUnwindSafe(|| handler.request(host, &mut call)))
                         .unwrap_or_else(|_| Err(Fault::Failed.into())),
                 };
+                let ok = reply.is_ok();
                 host.respond(&call.id, reply);
-                for (method, params) in call.after {
-                    host.notify(&method, params);
+                if ok {
+                    for (method, params) in call.after {
+                        host.notify(&method, params);
+                    }
                 }
                 release(credits, group);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire;
+    use serde_json::json;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+    #[derive(Clone, Default)]
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+    impl Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct TestHandler {
+        closed: Arc<AtomicBool>,
+    }
+
+    impl Handler for TestHandler {
+        fn notify(&self, _host: &Host, _method: &str, _params: Value) {}
+
+        fn request(&self, _host: &Host, call: &mut Call) -> Reply {
+            match call.method.as_str() {
+                "ok" => {
+                    call.then_notify("after/ok", json!({}));
+                    Ok(json!({"done":true}))
+                }
+                "err" => {
+                    call.then_notify("after/err", json!({}));
+                    Err(Fault::Invalid.into())
+                }
+                "panic" => {
+                    call.then_notify("after/panic", json!({}));
+                    panic!("boom");
+                }
+                _ => Err(Fault::Method.into()),
+            }
+        }
+
+        fn close(&self) {
+            self.closed.store(true, Relaxed);
+        }
+    }
+
+    #[test]
+    fn does_not_send_after_notifications_on_error_or_panic() {
+        let sink = Sink::default();
+        let closed = Arc::new(AtomicBool::new(false));
+        let mut input = Vec::new();
+        for msg in [
+            json!({"jsonrpc":"2.0","id":1,"method":"ok","params":{}}),
+            json!({"jsonrpc":"2.0","id":2,"method":"err","params":{}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"panic","params":{}}),
+            json!({"jsonrpc":"2.0","method":"winc/exit"}),
+        ] {
+            wire::write(&mut input, &msg).unwrap();
+        }
+        let host = Host::new(sink.clone(), Messages::new(&[("en-US", "{}")], |_| "x"));
+        serve_on(
+            host,
+            io::Cursor::new(input),
+            TestHandler {
+                closed: closed.clone(),
+            },
+        );
+        assert!(closed.load(Relaxed));
+        let bytes = sink.0.lock().unwrap().clone();
+        let mut cursor = io::Cursor::new(bytes);
+        let mut methods = Vec::new();
+        while let Some(msg) = wire::read(&mut cursor) {
+            if let Some(method) = msg["method"].as_str() {
+                methods.push(method.to_owned());
+            }
+        }
+        assert_eq!(methods, vec!["after/ok"]);
     }
 }

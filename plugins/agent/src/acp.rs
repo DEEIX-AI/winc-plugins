@@ -4,7 +4,10 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicU64,
+    Ordering::{Acquire, Relaxed, Release},
+};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -22,9 +25,89 @@ pub const INTERNAL: i64 = -32603;
 /// The code of the error of a request that the end of the agent process cut short.
 pub const CLOSED: i64 = -32099;
 const STDERR_TAIL: usize = 4000;
+const MAX_STDOUT_LINE: usize = 64 << 20;
+const MAX_STDERR_LINE: usize = 64 << 10;
 /// How long a stopped agent has to end its commands and leave. Winc waits 2 seconds for the
 /// plugin when it closes.
 const EXIT_GRACE: Duration = Duration::from_millis(1500);
+
+enum ReadLine {
+    Eof,
+    Ok,
+    TooLong,
+}
+
+/// Reads up to `\n` into `buf`, capping stored bytes at `max` and draining any remainder of an
+/// overlong line without growing `buf`.
+fn read_line_capped(
+    reader: &mut impl BufRead,
+    buf: &mut Vec<u8>,
+    max: usize,
+) -> std::io::Result<ReadLine> {
+    buf.clear();
+    let mut read_any = false;
+    let mut overflow = false;
+    loop {
+        let chunk = match reader.fill_buf() {
+            Ok([]) => {
+                return Ok(if !read_any {
+                    ReadLine::Eof
+                } else if overflow {
+                    ReadLine::TooLong
+                } else {
+                    ReadLine::Ok
+                });
+            }
+            Ok(chunk) => chunk,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        read_any = true;
+        let (take, done) = match chunk.iter().position(|&b| b == b'\n') {
+            Some(at) => (at + 1, true),
+            None => (chunk.len(), false),
+        };
+        if !overflow {
+            if buf.len() + take <= max {
+                buf.extend_from_slice(&chunk[..take]);
+            } else {
+                let room = max.saturating_sub(buf.len());
+                buf.extend_from_slice(&chunk[..room]);
+                overflow = true;
+            }
+        }
+        reader.consume(take);
+        if done {
+            return Ok(if overflow {
+                ReadLine::TooLong
+            } else {
+                ReadLine::Ok
+            });
+        }
+    }
+}
+
+#[cfg(unix)]
+fn kill_group(pid: u32) {
+    unsafe extern "C" {
+        fn killpg(pgrp: i32, sig: i32) -> i32;
+    }
+    if let Ok(pgrp) = i32::try_from(pid)
+        && pgrp > 0
+    {
+        // SIGKILL is 9 on every Unix platform.
+        unsafe {
+            killpg(pgrp, 9);
+        }
+    }
+}
+
+fn kill_child(child: &mut Child) {
+    #[cfg(unix)]
+    kill_group(child.id());
+    let _ = child.kill();
+    let _ = child.wait();
+}
 
 /// An error object of a JSON-RPC reply.
 #[derive(Debug, Clone)]
@@ -109,6 +192,11 @@ impl Connection {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            command.process_group(0);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -121,7 +209,7 @@ impl Connection {
         }
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         let (Some(stdout), Some(stderr)) = (stdout, stderr) else {
-            let _ = child.kill();
+            kill_child(&mut child);
             return Err(std::io::Error::other("the process has no output pipes"));
         };
         let conn = Arc::new(Self {
@@ -137,12 +225,18 @@ impl Connection {
             let mut input = BufReader::new(stdout);
             let mut line = Vec::new();
             loop {
-                line.clear();
-                if input.read_until(b'\n', &mut line).unwrap_or(0) == 0 {
-                    break;
+                match read_line_capped(&mut input, &mut line, MAX_STDOUT_LINE) {
+                    Ok(ReadLine::Ok) => {
+                        if let Ok(message) = serde_json::from_slice::<Value>(&line) {
+                            reader.route(message, &sink);
+                        }
+                    }
+                    Ok(ReadLine::TooLong) => {}
+                    Ok(ReadLine::Eof) | Err(_) => break,
                 }
-                if let Ok(message) = serde_json::from_slice::<Value>(&line) {
-                    reader.route(message, &sink);
+                if line.capacity() > 1 << 20 {
+                    line.clear();
+                    line.shrink_to(64 * 1024);
                 }
             }
             reader.finish();
@@ -152,11 +246,9 @@ impl Connection {
         thread::spawn(move || {
             let mut input = BufReader::new(stderr);
             let mut line = Vec::new();
-            loop {
-                line.clear();
-                if input.read_until(b'\n', &mut line).unwrap_or(0) == 0 {
-                    break;
-                }
+            while let Ok(ReadLine::Ok | ReadLine::TooLong) =
+                read_line_capped(&mut input, &mut line, MAX_STDERR_LINE)
+            {
                 let mut errors = tail.errors.lock().unwrap_or_else(PoisonError::into_inner);
                 errors.push_str(&String::from_utf8_lossy(&line));
                 if errors.len() > STDERR_TAIL {
@@ -211,13 +303,17 @@ impl Connection {
         self.pending.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn clear_pending(&self) {
+        let waiters = std::mem::take(&mut *self.lock_pending());
+        drop(waiters);
+    }
+
     fn finish(&self) {
-        self.lock_pending().clear();
+        self.clear_pending();
         if let Ok(mut child) = self.child.lock()
             && child.try_wait().ok().flatten().is_none()
         {
-            let _ = child.kill();
-            let _ = child.wait();
+            kill_child(&mut child);
         }
     }
 
@@ -234,6 +330,9 @@ impl Connection {
 
     /// Sends a request and waits for its reply.
     pub fn request(&self, method: &str, params: Value) -> Result<Value, AcpError> {
+        if self.stopped.load(Acquire) {
+            return Err(AcpError::new(CLOSED, "The agent process has ended."));
+        }
         let id = self.next.fetch_add(1, Relaxed) + 1;
         let (tx, rx) = channel();
         self.lock_pending().insert(id, tx);
@@ -241,6 +340,9 @@ impl Connection {
         if let Err(error) = self.write(&message) {
             self.lock_pending().remove(&id);
             return Err(error);
+        }
+        if self.stopped.load(Acquire) {
+            self.clear_pending();
         }
         rx.recv()
             .unwrap_or_else(|_| Err(AcpError::new(CLOSED, "The agent process has ended.")))
@@ -263,7 +365,7 @@ impl Connection {
     /// and the input closed, so that the agent can end the commands it started. It is killed
     /// when it is still there after [`EXIT_GRACE`].
     pub fn end(self: &Arc<Self>, turn: Option<String>) {
-        self.stopped.store(true, Relaxed);
+        self.stopped.store(true, Release);
         // A write blocks while the agent does not read its input, until the process is killed.
         let conn = self.clone();
         thread::spawn(move || {
@@ -280,24 +382,25 @@ impl Connection {
             && child.try_wait().ok().flatten().is_none()
         {
             if Instant::now() >= deadline {
-                let _ = child.kill();
-                return;
+                kill_child(&mut child);
+                break;
             }
             drop(child);
             thread::sleep(Duration::from_millis(20));
         }
+        self.clear_pending();
     }
 
     /// [`Connection::end`] on a thread of its own.
     pub fn stop(self: &Arc<Self>, turn: Option<String>) {
-        self.stopped.store(true, Relaxed);
+        self.stopped.store(true, Release);
         let conn = self.clone();
         thread::spawn(move || conn.end(turn));
     }
 
     /// Whether [`Connection::end`] or [`Connection::stop`] ended the process.
     pub fn was_stopped(&self) -> bool {
-        self.stopped.load(Relaxed)
+        self.stopped.load(Acquire)
     }
 
     /// The end of what the agent wrote to its error output.

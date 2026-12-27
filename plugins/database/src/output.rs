@@ -2,30 +2,104 @@
 
 use crate::link::{BUTTON, Link, Shown, Size, alarm, beside, fitted, lock, muted, row, space};
 use serde_json::{Value, json};
-use std::fs::File;
+use std::collections::hash_map::RandomState;
+use std::fs::{DirBuilder, File};
+use std::hash::{BuildHasher, Hasher};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use winc_plugin::Host;
 
 /// The page of a query result.
 pub const RESULT: &str = "result";
+
+/// The private directory holding this process's result marker files, both as created and
+/// canonicalized so comparisons stay valid across symlinked temp folders and Windows `\\?\` paths.
+#[derive(Clone)]
+struct MarkerDir {
+    raw: PathBuf,
+    real: PathBuf,
+}
+
+static DIR: Mutex<Option<MarkerDir>> = Mutex::new(None);
 
 /// The start of the names of the files of this process.
 fn prefix() -> String {
     format!("winc-database-{}-", std::process::id())
 }
 
+fn nonce() -> u64 {
+    RandomState::new().build_hasher().finish()
+}
+
+/// Creates a private directory for this process under the system temporary directory.
+fn create_dir() -> std::io::Result<MarkerDir> {
+    let base = std::env::temp_dir();
+    let pid = std::process::id();
+    let mut builder = DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    for _ in 0..32 {
+        let raw = base.join(format!("winc-database-{pid}-{:016x}", nonce()));
+        match builder.create(&raw) {
+            Ok(()) => {
+                let real = raw.canonicalize().unwrap_or_else(|_| raw.clone());
+                return Ok(MarkerDir { raw, real });
+            }
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::new(
+        ErrorKind::AlreadyExists,
+        "could not create private directory",
+    ))
+}
+
+/// Returns this process's private marker directory, creating it on first use.
+fn dir() -> std::io::Result<MarkerDir> {
+    let mut guard = lock(&DIR);
+    if let Some(path) = guard.as_ref() {
+        return Ok(path.clone());
+    }
+    let created = create_dir()?;
+    *guard = Some(created.clone());
+    Ok(created)
+}
+
 /// The file that stands for the result page of tab `tab`. Winc opens a further tab of a plugin
 /// only for a file.
-fn marker(tab: u64) -> PathBuf {
-    std::env::temp_dir().join(format!("{}{tab}.winc-result", prefix()))
+fn marker_in(dir: &Path, tab: u64) -> PathBuf {
+    dir.join(format!("{}{tab}.winc-result", prefix()))
 }
 
 /// The tab whose result page the file at `path` stands for, if this process made it.
 pub fn source(path: &Value) -> Option<u64> {
-    let name = Path::new(path.as_str()?).file_stem()?.to_str()?;
+    let dir = lock(&DIR).clone()?;
+    let path = Path::new(path.as_str()?);
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return None;
+    }
+    let parent = path.parent()?;
+    let same_dir = parent == dir.raw.as_path()
+        || parent == dir.real.as_path()
+        || parent
+            .canonicalize()
+            .is_ok_and(|real_parent| real_parent == dir.real);
+    if !same_dir {
+        return None;
+    }
+    if path.extension()?.to_str()? != "winc-result" {
+        return None;
+    }
+    let name = path.file_stem()?.to_str()?;
     name.strip_prefix(&prefix())?.parse().ok()
 }
 
@@ -63,15 +137,27 @@ impl Link {
             return;
         }
         self.typing.store(typing, Ordering::Relaxed);
-        let path = marker(self.tab);
-        if let Err(e) = File::create_new(&path)
-            && e.kind() != ErrorKind::AlreadyExists
-        {
-            self.arranging.store(false, Ordering::Relaxed);
-            let reason = e.to_string();
-            let text = (self.host.messages()).format("result.failed", &[("reason", &reason)]);
-            return alarm(&self.host, &text);
-        }
+        let path = match dir().and_then(|dir| {
+            let path = marker_in(&dir.raw, self.tab);
+            match File::create_new(&path) {
+                Ok(_) => Ok(path),
+                Err(e)
+                    if e.kind() == ErrorKind::AlreadyExists
+                        && path.symlink_metadata().is_ok_and(|m| m.is_file()) =>
+                {
+                    Ok(path)
+                }
+                Err(e) => Err(e),
+            }
+        }) {
+            Ok(path) => path,
+            Err(e) => {
+                self.arranging.store(false, Ordering::Relaxed);
+                let reason = e.to_string();
+                let text = (self.host.messages()).format("result.failed", &[("reason", &reason)]);
+                return alarm(&self.host, &text);
+            }
+        };
         self.command("nextPane", move |link, split| {
             let params = json!({"path":path.to_string_lossy()});
             link.host.notify("winc/openFile", params);
@@ -114,7 +200,9 @@ impl Link {
 
     /// Deletes the file of the result page, so that Winc does not open it in a later session.
     pub fn forget_result(&self) {
-        let _ = std::fs::remove_file(marker(self.tab));
+        if let Some(dir) = lock(&DIR).as_ref() {
+            let _ = std::fs::remove_file(marker_in(&dir.raw, self.tab));
+        }
     }
 
     /// Fills the result page that has opened as `tab` with the parameters `p`.
@@ -147,5 +235,40 @@ impl Link {
         send(&self.host, tab, "winc/setTitle", json!({"title":title}));
         let params = json!({"width":"wide","nodes":nodes});
         send(&self.host, tab, "winc/render", params);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn source_rejects_files_outside_private_dir() {
+        let private = dir().unwrap();
+        let valid_raw = marker_in(&private.raw, 7);
+        assert_eq!(source(&json!(valid_raw.to_str().unwrap())), Some(7));
+        let valid_real = marker_in(&private.real, 7);
+        assert_eq!(source(&json!(valid_real.to_str().unwrap())), Some(7));
+
+        let shared_tmp = std::env::temp_dir().join(format!("{}7.winc-result", prefix()));
+        assert_eq!(source(&json!(shared_tmp.to_str().unwrap())), None);
+
+        let nested = private
+            .raw
+            .join("sub")
+            .join(format!("{}7.winc-result", prefix()));
+        assert_eq!(source(&json!(nested.to_str().unwrap())), None);
+
+        let traversal = private
+            .raw
+            .join("..")
+            .join(format!("{}7.winc-result", prefix()));
+        assert_eq!(source(&json!(traversal.to_str().unwrap())), None);
+
+        let wrong_ext = private.raw.join(format!("{}7.txt", prefix()));
+        assert_eq!(source(&json!(wrong_ext.to_str().unwrap())), None);
+
+        *lock(&DIR) = None;
+        let _ = std::fs::remove_dir(&private.raw);
     }
 }

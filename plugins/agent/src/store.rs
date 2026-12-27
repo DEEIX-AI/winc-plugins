@@ -3,9 +3,21 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
+
+/// A suffix that keeps temporary files of concurrent windows and threads apart.
+pub(crate) fn temp_suffix() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!("{}.{}.{}", std::process::id(), nanos, seq)
+}
 
 /// The folder for downloaded agents, the registry cache and the remembered choices. It belongs
 /// to the user, because an update of the plugin replaces the plugin folder.
@@ -132,9 +144,13 @@ impl Memory {
             })).collect::<Vec<_>>(),
         });
         let dir = data_dir();
-        let part = dir.join("state.json.part");
+        let part = dir.join(format!("state.json.{}.part", temp_suffix()));
         if fs::create_dir_all(&dir).is_ok() && fs::write(&part, value.to_string()).is_ok() {
-            let _ = fs::rename(&part, dir.join("state.json"));
+            if fs::rename(&part, dir.join("state.json")).is_err() {
+                let _ = fs::remove_file(&part);
+            }
+        } else {
+            let _ = fs::remove_file(&part);
         }
     }
 

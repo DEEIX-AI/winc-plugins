@@ -6,10 +6,27 @@ use roxmltree::{Document, Error, Node as Element, ParsingOptions};
 
 /// The key of a text beside attributes or elements.
 const TEXT: &str = "#text";
+/// Maximum XML nodes parsed from one document.
+const MAX_NODES: u32 = 500_000;
+
+fn find_entity_decl(text: &str) -> Option<usize> {
+    const NEEDLE: &[u8] = b"<!entity";
+    text.as_bytes()
+        .windows(NEEDLE.len())
+        .position(|window| window.eq_ignore_ascii_case(NEEDLE))
+}
 
 pub fn xml(text: &str) -> Read<Node> {
+    if let Some(pos) = find_entity_decl(text) {
+        return Err(Problem {
+            key: "problem.syntax",
+            detail: "DTD entity declarations are not supported".to_owned(),
+            at: Places::new(text).at(pos),
+        });
+    }
     let options = ParsingOptions {
         allow_dtd: true,
+        nodes_limit: MAX_NODES,
         ..Default::default()
     };
     let document = Document::parse_with_options(text, options).map_err(|e| Problem {
@@ -171,4 +188,24 @@ impl Reader<'_> {
         };
         Ok(Node { kind, at })
     }
+}
+
+#[test]
+fn rejects_dtd_entity_declarations() {
+    let bomb = r#"<!DOCTYPE lolz [<!ENTITY lol "lol">]><root>&lol;</root>"#;
+    match xml(bomb) {
+        Err(err) => assert_eq!(err.key, "problem.syntax"),
+        Ok(_) => panic!("expected DTD entity declaration to be rejected"),
+    }
+    let lower = r#"<!doctype x [<!entity a "b">]><root/>"#;
+    match xml(lower) {
+        Err(err) => assert_eq!(err.key, "problem.syntax"),
+        Ok(_) => panic!("expected lowercase DTD entity declaration to be rejected"),
+    }
+    let plist = concat!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+        r#"<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">"#,
+        r#"<plist version="1.0"><dict><key>a</key><integer>1</integer></dict></plist>"#,
+    );
+    assert!(xml(plist).is_ok());
 }

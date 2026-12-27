@@ -32,10 +32,20 @@ const NO_NPM: i32 = 16;
 /// The exit code of `ssh` when it fails itself.
 const SSH_FAILED: i32 = 255;
 
-/// `word` as one word of a POSIX shell or of fish, where a backslash escapes a single quote also
-/// inside single quotes.
+/// `word` as one word of a POSIX shell or of fish. Backslashes stay outside single quotes
+/// because fish treats `\'` and `\\` as escapes even inside single quotes.
 pub fn sq(word: &str) -> String {
-    format!("'{}'", word.replace('\'', r#"'"'"'"#))
+    let mut out = String::with_capacity(word.len() + 2);
+    out.push('\'');
+    for c in word.chars() {
+        match c {
+            '\'' => out.push_str(r#"'"'"'"#),
+            '\\' => out.push_str(r#"'"\\"'"#),
+            other => out.push(other),
+        }
+    }
+    out.push('\'');
+    out
 }
 
 /// The local folder where `ssh` terminals start.
@@ -97,6 +107,12 @@ fn hide_console(command: &mut Command) {
     let _ = command;
 }
 
+fn valid_host(host: &str) -> bool {
+    !host.is_empty()
+        && !host.starts_with('-')
+        && !host.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 /// The options for `target` that the settings of the user leave unset, read with `ssh -G` once
 /// for each target. These are a probe interval, a connect timeout and the control socket that
 /// Winc keeps for its own connection, which is used when it exists.
@@ -107,12 +123,15 @@ fn filled_options(target: &str) -> Vec<String> {
         return options.clone();
     }
     let (host, port) = split_target(target);
+    if !valid_host(&host) {
+        return Vec::new();
+    }
     let mut command = Command::new("ssh");
     hide_console(&mut command);
     if let Some(port) = port {
         command.arg("-p").arg(port.to_string());
     }
-    command.arg("-G").arg(&host);
+    command.arg("-G").arg("--").arg(&host);
     let mut options = Vec::new();
     if let Some(config) = output_within(&mut command, CONFIG_WAIT) {
         let value = |name: &str| {
@@ -175,8 +194,8 @@ fn ssh_args(target: &str, tty: bool, script: &str) -> Vec<String> {
         args.push("-p".to_owned());
         args.push(port.to_string());
     }
-    args.push(host);
     args.push("--".to_owned());
+    args.push(host);
     args.push(login_command(script));
     args
 }
@@ -278,6 +297,10 @@ struct Ended {
 /// Runs the script on `target` and waits for it. What the login profile prints before the script
 /// starts is left out of the output.
 fn exec(target: &str, script: &str) -> Result<Ended, String> {
+    let (host, _) = split_target(target);
+    if !valid_host(&host) {
+        return Err("Invalid SSH host.".to_owned());
+    }
     let mut command = Command::new("ssh");
     hide_console(&mut command);
     let output = command
@@ -385,14 +408,33 @@ pub fn absent(host: &str, path: &str) -> bool {
     .is_ok_and(|ended| ended.code == 0 && ended.out.trim() == "absent")
 }
 
-/// Removes the file `path` on the host.
-pub fn delete(ctx: &Ctx, host: &str, path: &str) -> Result<(), String> {
-    let ended = exec(host, &format!("rm -f -- {}", sq(path)))
-        .map_err(|error| failure(ctx, host, &error))?;
+/// Removes the regular file `path` on the host after verifying in the same remote command that
+/// it is not a symlink, resolves inside `root`, and lies outside `.git`.
+pub fn delete_inside(ctx: &Ctx, host: &str, root: &str, path: &str) -> Result<(), String> {
+    let script = format!(
+        "root={}; p={}\n\
+         case $p in /*) ;; *) exit 1 ;; esac\n\
+         [ ! -L \"$p\" ] && [ -f \"$p\" ] || exit 1\n\
+         {INSIDE}\
+         case $p in */.[gG][iI][tT]/*) exit 1 ;; esac\n\
+         rel=${{p#/}}; rel=${{rel%/}}\n\
+         [ -n \"$rel\" ] || exit 1\n\
+         target=\"${{root%/}}/$rel\"\n\
+         [ ! -L \"$target\" ] && [ -f \"$target\" ] || exit 1\n\
+         rm -f -- \"$target\"",
+        sq(root),
+        sq(path),
+    );
+    let ended = exec(host, &script).map_err(|error| failure(ctx, host, &error))?;
     if ended.code == 0 {
         Ok(())
     } else {
-        Err(failure(ctx, host, &ended.err))
+        let detail = if ended.err.is_empty() {
+            "The file is outside the workspace folder or in .git."
+        } else {
+            &ended.err
+        };
+        Err(failure(ctx, host, detail))
     }
 }
 
@@ -444,7 +486,7 @@ fn install_binary(
          if [ -f \"$prog\" ]; then printf '%s\\n' \"$prog\"; exit 0; fi\n\
          command -v curl >/dev/null 2>&1 || exit {NO_CURL}\n\
          mkdir -p \"$HOME/{CACHE}\"\n\
-         part=\"$dir.partial\"; file=\"$dir.download\"\n\
+         part=\"$dir.$$.partial\"; file=\"$dir.$$.download\"\n\
          rm -rf \"$part\" \"$file\"; mkdir -p \"$part\"\n\
          trap 'rm -rf \"$part\" \"$file\"' EXIT\n\
          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
@@ -455,7 +497,7 @@ fn install_binary(
          [ \"$sum\" = {sum} ] || exit {BAD_SUM}\n\
          {unpack}\n\
          chmod +x \"$part\"/{cmd}\n\
-         rm -rf \"$dir\"; mv \"$part\" \"$dir\"\n\
+         if [ ! -d \"$dir\" ]; then mv \"$part\" \"$dir\" 2>/dev/null || [ -f \"$prog\" ] || {{ rm -rf \"$dir\"; mv \"$part\" \"$dir\"; }}; elif [ ! -f \"$prog\" ]; then rm -rf \"$dir\"; mv \"$part\" \"$dir\"; fi\n\
          printf '%s\\n' \"$prog\"\n",
         cmd = sq(cmd),
         url = sq(url),
@@ -532,7 +574,7 @@ fn install_npm(
         Some(program) => program,
         None => {
             report(ctx.format(STEP_NPM, &[("name", name)]));
-            let partial = cache_dir(&format!("{label}.partial"));
+            let partial = cache_dir(&format!("{label}.{}.partial", crate::store::temp_suffix()));
             let script = format!(
                 "set -e\n\
                  command -v npm >/dev/null 2>&1 || exit {NO_NPM}\n\
@@ -547,13 +589,17 @@ fn install_npm(
                 0 => {}
                 SSH_FAILED => return Err(failure(ctx, host, &ended.err)),
                 NO_NPM => return Err(ctx.format(ERROR_REMOTE_NO_NPM, &[("host", host)])),
-                _ => return Err(fail(agents::tail(&ended.err, 600).trim())),
+                _ => {
+                    let _ = exec(host, &format!("rm -rf -- {partial}"));
+                    return Err(fail(agents::tail(&ended.err, 600).trim()));
+                }
             }
             if program(&partial)?.is_none() {
+                let _ = exec(host, &format!("rm -rf -- {partial}"));
                 return Err(ctx.format(ERROR_NO_BIN, &[("name", name)]));
             }
             let finish = format!(
-                "set -e\ndir={dir}\npart={partial}\nrm -rf \"$dir\"; mv \"$part\" \"$dir\"\n"
+                "set -e\ndir={dir}\npart={partial}\ntrap 'rm -rf -- \"$part\"' EXIT\nif [ ! -d \"$dir\" ]; then mv \"$part\" \"$dir\" 2>/dev/null || [ -d \"$dir/node_modules\" ] || {{ rm -rf \"$dir\"; mv \"$part\" \"$dir\"; }}; elif [ ! -d \"$dir/node_modules\" ]; then rm -rf \"$dir\"; mv \"$part\" \"$dir\"; fi\n"
             );
             let ended = exec(host, &finish).map_err(|error| failure(ctx, host, &error))?;
             if ended.code != 0 {
@@ -610,4 +656,75 @@ pub fn prepare(
         .env
         .extend(agents::key_env(ctx, agent.family, settings)?);
     Ok(launch)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Evaluates a single quoted shell word under either POSIX `sh` or `fish` quoting rules.
+    fn eval_word(word: &str, fish: bool) -> String {
+        let mut out = String::new();
+        let mut chars = word.chars();
+        enum Mode {
+            Plain,
+            Single,
+            Double,
+        }
+        let mut mode = Mode::Plain;
+        while let Some(c) = chars.next() {
+            match mode {
+                Mode::Plain => match c {
+                    '\'' => mode = Mode::Single,
+                    '"' => mode = Mode::Double,
+                    '\\' => out.push(chars.next().expect("dangling escape")),
+                    _ => panic!("unexpected unquoted char {c:?} in {word}"),
+                },
+                Mode::Single => match c {
+                    '\'' => mode = Mode::Plain,
+                    '\\' if fish => {
+                        panic!("backslash inside single quotes is unsafe in fish: {word}");
+                    }
+                    other => out.push(other),
+                },
+                Mode::Double => match c {
+                    '"' => mode = Mode::Plain,
+                    '\\' => {
+                        let next = chars.next().expect("dangling double-quote escape");
+                        assert!(matches!(next, '\\' | '"' | '$' | '`'));
+                        out.push(next);
+                    }
+                    '$' | '`' => panic!("unexpected expansion in double quotes: {word}"),
+                    other => out.push(other),
+                },
+            }
+        }
+        assert!(matches!(mode, Mode::Plain), "unterminated quote in {word}");
+        out
+    }
+
+    #[test]
+    fn sq_is_safe_for_both_posix_sh_and_fish() {
+        let samples = [
+            "",
+            "plain",
+            r#"a\'";id;#"#,
+            r"a\",
+            r"a\b",
+            r"a\'b",
+            "it's $HOME `id` $(id)",
+            "line1\nline2",
+        ];
+        for sample in samples {
+            let once = sq(sample);
+            assert_eq!(eval_word(&once, false), sample);
+            assert_eq!(eval_word(&once, true), sample);
+
+            let twice = sq(&once);
+            assert_eq!(eval_word(&eval_word(&twice, true), false), sample);
+            assert_eq!(eval_word(&eval_word(&twice, false), true), sample);
+        }
+        assert_eq!(sq(r"a\"), r#"'a'"\\"''"#);
+        assert_eq!(sq(r#"a\'";id;#"#), r#"'a'"\\"''"'"'";id;#'"#);
+    }
 }

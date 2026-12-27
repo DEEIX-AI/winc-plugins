@@ -11,8 +11,7 @@
   "categories": ["viewers"],
   "permissions": [
     { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-pdfium" },
-    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-pdfium.exe" },
-    "file"
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-pdfium.exe" }
   ],
   "main": {
     "command": {

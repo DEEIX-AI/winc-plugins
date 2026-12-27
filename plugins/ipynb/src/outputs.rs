@@ -3,6 +3,7 @@
 //! 每个输出按下列形式中第一个适用的显示：ipywidgets 控件的视图、图表、静态内容（图片、SVG、公式、
 //! Markdown、简单 HTML、JSON、文本），最后是需要网页引擎的网页卡片。
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
@@ -74,10 +75,19 @@ static ATTACHMENT: LazyLock<Regex> = LazyLock::new(|| regex(r#"attachment:([^\s)
 /// 存储附件中的图片并返回它的 key。
 pub type ImageStore<'a> = dyn FnMut(&str, &str) -> Result<String, ()> + 'a;
 
+/// 渲染嵌套在 `Output` 控件中的单条输出。
+pub type OutputRenderer<'a> = dyn Fn(&Value, &[String], &Cell<usize>) -> Vec<Node> + 'a;
+
 /// 控件视图的来源。
 pub trait WidgetView {
     /// 控件视图的节点树，模型未知时返回 `None`。
-    fn view(&self, model_id: &str, render_output: &dyn Fn(&Value) -> Vec<Node>) -> Option<Node>;
+    fn view(
+        &self,
+        model_id: &str,
+        seen: &[String],
+        remaining: &Cell<usize>,
+        render_output: &OutputRenderer<'_>,
+    ) -> Option<Node>;
 }
 
 /// 一次转换的环境。`widgets` 是控件管理器，没有内核时不存在。`trusted` 允许网页卡片运行脚本。图表按
@@ -105,6 +115,16 @@ impl Default for RenderContext<'_> {
 
 /// 转换一个 nbformat 输出。没有可显示的内容时得到空列表。
 pub fn render_output(output: &Value, ctx: &RenderContext) -> Vec<Node> {
+    let remaining = Cell::new(crate::widget_view::MAX_WIDGET_NODES);
+    render_output_in(output, ctx, &[], &remaining)
+}
+
+fn render_output_in(
+    output: &Value,
+    ctx: &RenderContext,
+    seen: &[String],
+    remaining: &Cell<usize>,
+) -> Vec<Node> {
     match output["output_type"].as_str() {
         Some("stream") => {
             let text = apply_control(&join(&output["text"]));
@@ -124,7 +144,9 @@ pub fn render_output(output: &Value, ctx: &RenderContext) -> Vec<Node> {
             let empty = Value::Object(Map::new());
             let data = non_empty(&output["data"]).unwrap_or(&empty);
             let metadata = non_empty(&output["metadata"]).unwrap_or(&empty);
-            render_bundle(data, metadata, ctx).into_iter().collect()
+            render_bundle(data, metadata, ctx, seen, remaining)
+                .into_iter()
+                .collect()
         }
         Some("error") => {
             let lines: Vec<String> = output["traceback"]
@@ -260,7 +282,13 @@ fn has(data: &Value, mime: &str) -> bool {
     data.get(mime).is_some()
 }
 
-fn render_bundle(data: &Value, metadata: &Value, ctx: &RenderContext) -> Option<Node> {
+fn render_bundle(
+    data: &Value,
+    metadata: &Value,
+    ctx: &RenderContext,
+    seen: &[String],
+    remaining: &Cell<usize>,
+) -> Option<Node> {
     if LOADER_MIMES.iter().any(|m| has(data, m)) {
         return None;
     }
@@ -276,7 +304,7 @@ fn render_bundle(data: &Value, metadata: &Value, ctx: &RenderContext) -> Option<
             data = &owned;
         }
     }
-    if let Some(node) = widget_view(data, ctx).or_else(|| chart(data, ctx)) {
+    if let Some(node) = widget_view(data, ctx, seen, remaining).or_else(|| chart(data, ctx)) {
         return Some(node);
     }
 
@@ -323,11 +351,18 @@ fn render_bundle(data: &Value, metadata: &Value, ctx: &RenderContext) -> Option<
     static_node(data, metadata, html_node, false)
 }
 
-fn widget_view(data: &Value, ctx: &RenderContext) -> Option<Node> {
+fn widget_view(
+    data: &Value,
+    ctx: &RenderContext,
+    seen: &[String],
+    remaining: &Cell<usize>,
+) -> Option<Node> {
     let widgets = ctx.widgets?;
     let spec = json_value(data.get(WIDGET_VIEW_MIME)?);
     let model_id = spec["model_id"].as_str().filter(|m| !m.is_empty())?;
-    widgets.view(model_id, &|output| render_output(output, ctx))
+    widgets.view(model_id, seen, remaining, &|output, seen, remaining| {
+        render_output_in(output, ctx, seen, remaining)
+    })
 }
 
 /// 绘制图表数据，有帧时绘制成动画。图表无法绘制时返回 `None`。
@@ -636,5 +671,48 @@ mod tests {
             rendered.source,
             "![plot](data:image/png;base64,iVBORw0K) and ![x](attachment:missing.png)"
         );
+    }
+
+    #[test]
+    fn cyclic_output_widgets_do_not_overflow_the_stack() {
+        let mut wm = crate::widgets::WidgetManager::new();
+        let open_output = |id: &str| {
+            crate::msg::Msg::new(
+                "comm_open",
+                json!({
+                    "comm_id": id,
+                    "target_name": crate::widgets::WIDGET_TARGET,
+                    "data": {
+                        "state": {"_model_name": "OutputModel", "outputs": []},
+                        "buffer_paths": [],
+                    }
+                }),
+                None,
+            )
+        };
+        let view_of = |id: &str| display(json!({WIDGET_VIEW_MIME: {"model_id": id}}));
+        wm.handle_message(&open_output("self_out"));
+        wm.append_output("self_out", &view_of("self_out"));
+        wm.handle_message(&open_output("a"));
+        wm.handle_message(&open_output("b"));
+        wm.append_output("a", &view_of("b"));
+        wm.append_output("b", &view_of("a"));
+
+        let ctx = RenderContext {
+            widgets: Some(&wm),
+            ..RenderContext::default()
+        };
+        let nodes = render_output(&view_of("self_out"), &ctx);
+        assert!(matches!(
+            nodes.as_slice(),
+            [Node::OutputArea(area)] if area.model_id == "self_out" && area.outputs.is_empty()
+        ));
+
+        let nodes = render_output(&view_of("a"), &ctx);
+        assert!(matches!(
+            nodes.as_slice(),
+            [Node::OutputArea(a)] if a.model_id == "a"
+                && matches!(a.outputs.as_slice(), [Node::OutputArea(b)] if b.model_id == "b" && b.outputs.is_empty())
+        ));
     }
 }

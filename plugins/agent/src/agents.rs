@@ -2,7 +2,7 @@
 //! and started.
 
 use std::fs;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -16,7 +16,7 @@ use crate::chats;
 use crate::page;
 use crate::remote;
 use crate::state::{Ctx, Dirty, Settings};
-use crate::store::{data_dir, icon_dir};
+use crate::store::{data_dir, icon_dir, temp_suffix};
 use crate::text::*;
 
 const REGISTRY_URL: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
@@ -42,6 +42,7 @@ pub const DEFAULT_AGENT: &str = "claude-acp";
 /// The icon of an agent that has no downloaded one.
 pub const FALLBACK_ICON: &str = "winc:cpu";
 const MAX_ICON_BYTES: u64 = 64 * 1024;
+const MAX_KEY_BYTES: u64 = 64 * 1024;
 
 /// Registry ids in picker order, ahead of the alphabetical entries.
 const POPULAR: &[&str] = &[
@@ -366,12 +367,34 @@ pub fn key_env(
             Vec::new()
         });
     }
-    let text = fs::read_to_string(file).map_err(|error| {
-        ctx.format(
-            ERROR_KEY_UNREADABLE,
-            &[("path", file), ("error", &error.to_string())],
-        )
-    })?;
+    let unreadable =
+        |error: &str| ctx.format(ERROR_KEY_UNREADABLE, &[("path", file), ("error", error)]);
+    let meta = fs::metadata(file).map_err(|error| unreadable(&error.to_string()))?;
+    if !meta.is_file() {
+        return Err(unreadable("not a regular file"));
+    }
+    if meta.len() > MAX_KEY_BYTES {
+        return Err(unreadable("file is too large"));
+    }
+    let handle = fs::File::open(file).map_err(|error| unreadable(&error.to_string()))?;
+    let meta = handle
+        .metadata()
+        .map_err(|error| unreadable(&error.to_string()))?;
+    if !meta.is_file() {
+        return Err(unreadable("not a regular file"));
+    }
+    if meta.len() > MAX_KEY_BYTES {
+        return Err(unreadable("file is too large"));
+    }
+    let mut bytes = Vec::new();
+    handle
+        .take(MAX_KEY_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| unreadable(&error.to_string()))?;
+    if bytes.len() as u64 > MAX_KEY_BYTES {
+        return Err(unreadable("file is too large"));
+    }
+    let text = String::from_utf8(bytes).map_err(|error| unreadable(&error.to_string()))?;
     let key = text.trim();
     if key.is_empty() || key.contains(char::is_whitespace) {
         return Err(ctx.format(ERROR_KEY_EMPTY, &[("path", file)]));
@@ -528,7 +551,7 @@ fn registry_is_fresh(path: &Path) -> bool {
 /// Downloads the registry into the cache. The cache is replaced only by a valid registry.
 fn fetch_registry(ctx: &Ctx) -> Result<(), String> {
     let dir = data_dir();
-    let part = dir.join("registry.json.part");
+    let part = dir.join(format!("registry.json.{}.part", temp_suffix()));
     let fetched = fs::create_dir_all(&dir)
         .map_err(|error| error.to_string())
         .and_then(|()| curl(ctx, REGISTRY_URL, &part, "60", REGISTRY_MAX_BYTES))
@@ -567,7 +590,7 @@ fn fetch_icon(ctx: &Ctx, url: &str, id: &str) -> bool {
     let Some(dir) = path.parent() else {
         return false;
     };
-    let part = dir.join(format!("{id}.part"));
+    let part = dir.join(format!("{id}.{}.part", temp_suffix()));
     let kept = fs::create_dir_all(dir).is_ok()
         && curl(ctx, url, &part, "30", &MAX_ICON_BYTES.to_string()).is_ok()
         && fs::metadata(&part).is_ok_and(|meta| meta.len() <= MAX_ICON_BYTES)
@@ -724,8 +747,9 @@ fn install(
         return Ok(launch);
     }
     let fail = |error: String| ctx.format(ERROR_DOWNLOAD, &[("name", name), ("error", &error)]);
-    let partial = agents.join(format!("{label}.partial"));
-    let archive = agents.join(format!("{label}.download"));
+    let tag = temp_suffix();
+    let partial = agents.join(format!("{label}.{tag}.partial"));
+    let archive = agents.join(format!("{label}.{tag}.download"));
     let _ = fs::remove_dir_all(&partial);
     let result = (|| {
         fs::create_dir_all(&partial).map_err(|error| fail(error.to_string()))?;
@@ -739,8 +763,13 @@ fn install(
         unpack(ctx, &archive, url, &partial, cmd)
             .map_err(|error| ctx.format(ERROR_UNPACK, &[("name", name), ("error", &error)]))?;
         make_executable(&partial.join(cmd.trim_start_matches("./")));
-        let _ = fs::remove_dir_all(&folder);
-        fs::rename(&partial, &folder).map_err(|error| fail(error.to_string()))?;
+        if fs::rename(&partial, &folder).is_err() {
+            if let Some(existing) = launch(&folder) {
+                return Ok(existing);
+            }
+            let _ = fs::remove_dir_all(&folder);
+            fs::rename(&partial, &folder).map_err(|error| fail(error.to_string()))?;
+        }
         launch(&folder).ok_or_else(|| ctx.format(ERROR_NO_BIN, &[("name", name)]))
     })();
     let _ = fs::remove_file(&archive);
@@ -828,7 +857,7 @@ fn install_npm(
         return Ok(launch);
     }
     let fail = |error: String| ctx.format(ERROR_DOWNLOAD, &[("name", name), ("error", &error)]);
-    let partial = agents.join(format!("{label}.partial"));
+    let partial = agents.join(format!("{label}.{}.partial", temp_suffix()));
     let _ = fs::remove_dir_all(&partial);
     let result = (|| {
         fs::create_dir_all(&partial).map_err(|error| fail(error.to_string()))?;
@@ -856,8 +885,13 @@ fn install_npm(
         }
         let no_bin = || ctx.format(ERROR_NO_BIN, &[("name", name)]);
         launch(&partial).ok_or_else(no_bin)?;
-        let _ = fs::remove_dir_all(&folder);
-        fs::rename(&partial, &folder).map_err(|error| fail(error.to_string()))?;
+        if fs::rename(&partial, &folder).is_err() {
+            if let Some(existing) = launch(&folder) {
+                return Ok(existing);
+            }
+            let _ = fs::remove_dir_all(&folder);
+            fs::rename(&partial, &folder).map_err(|error| fail(error.to_string()))?;
+        }
         launch(&folder).ok_or_else(no_bin)
     })();
     let _ = fs::remove_dir_all(&partial);
@@ -912,6 +946,8 @@ fn settle(
         .filter(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
             name != label
+                && !name.ends_with(".partial")
+                && !name.ends_with(".download")
                 && name
                     .strip_prefix(&prefix)
                     .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))

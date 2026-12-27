@@ -348,6 +348,8 @@ const IDLE_LIMIT: usize = 200 << 20;
 fn trim(limit: usize) {
     if crate::memory::used() > limit {
         FILES.lock().unwrap().clear();
+        crate::world::clear();
+        parts::clear();
         typst::comemo::evict(0);
     }
 }
@@ -365,6 +367,8 @@ pub fn worker() {
         if let Some(keep) = m["retain"].as_array() {
             views.retain(|id, _| keep.iter().any(|v| v == id));
             if views.is_empty() {
+                crate::world::clear();
+                parts::clear();
                 trim(IDLE_LIMIT);
                 pages = Value::Null;
             }

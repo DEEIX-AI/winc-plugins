@@ -25,6 +25,8 @@ TARGETS = [
     "windows-arm64",
     "windows-x64",
 ]
+PLATFORMS = {"macos", "linux", "windows"}
+MAX_ASSET_BYTES = 256 * 1024 * 1024
 ROOT = Path(__file__).resolve().parent.parent
 TAG = re.compile(r"native-v[0-9A-Za-z._-]+")
 DIGEST = re.compile(r"sha256:([0-9a-f]{64})")
@@ -62,10 +64,29 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
+def plugin_targets(plugin, manifest):
+    main = manifest.get("main")
+    if not isinstance(main, dict):
+        fail(f"plugins/{plugin}/plugin.json has no main object")
+    platforms = main.get("platforms")
+    if (
+        not isinstance(platforms, list)
+        or not platforms
+        or not all(isinstance(p, str) and p in PLATFORMS for p in platforms)
+    ):
+        fail(f"plugins/{plugin}/plugin.json has invalid main.platforms")
+    wanted = [t for t in TARGETS if t.split("-", 1)[0] in platforms]
+    if not wanted:
+        fail(f"plugins/{plugin}/plugin.json matches no target")
+    return wanted
+
+
 def describe(tag, asset, scratch):
     """Return the manifest entry of one release asset."""
     name = asset["name"]
     size = asset["size"]
+    if not isinstance(size, int) or isinstance(size, bool) or not (1 <= size <= MAX_ASSET_BYTES):
+        fail(f"{name} has invalid size {size}")
     match = DIGEST.fullmatch(asset.get("digest") or "")
     if match:
         sha256 = match.group(1)
@@ -136,10 +157,11 @@ def members(text, start):
 
 
 def render(entries, indent):
+    targets = [target for target in TARGETS if target in entries]
     lines = ["{"]
-    for n, target in enumerate(TARGETS):
+    for n, target in enumerate(targets):
         entry = entries[target]
-        comma = "," if n < len(TARGETS) - 1 else ""
+        comma = "," if n < len(targets) - 1 else ""
         lines += [
             f'{indent}  "{target}": {{',
             f'{indent}    "url": {json.dumps(entry["url"])},',
@@ -158,15 +180,18 @@ def rewrite(text, entries):
     if main is None or text[main[2]] != "{":
         fail("plugin.json has no main object")
     inner = members(text, main[2])
-    last = inner[-1]
-    line = text.rfind("\n", 0, last[1]) + 1
-    indent = text[line : last[1]]
+    if not inner:
+        fail("plugin.json has an empty main object")
+    existing = next((m for m in inner if m[0] == "binaries"), None)
+    anchor = existing or inner[-1]
+    line = text.rfind("\n", 0, anchor[1]) + 1
+    indent = text[line : anchor[1]]
     if indent.strip():
         indent = "    "
     block = render(entries, indent)
-    existing = next((m for m in inner if m[0] == "binaries"), None)
     if existing:
         return text[: existing[2]] + block + text[existing[3] :]
+    last = inner[-1]
     return text[: last[3]] + f',\n{indent}"binaries": {block}' + text[last[3] :]
 
 
@@ -174,19 +199,27 @@ def main():
     if len(sys.argv) != 2 or not TAG.fullmatch(sys.argv[1]):
         fail("usage: python3 -I scripts/binaries.py native-v<version>")
     tag = sys.argv[1]
-    assets = {
-        a["name"]: a
-        for a in json.loads(
-            gh("release", "view", tag, "--repo", REPO, "--json", "assets")
-        )["assets"]
-    }
+    release = json.loads(
+        gh("release", "view", tag, "--repo", REPO, "--json", "assets,isDraft")
+    )
+    if release.get("isDraft"):
+        fail(f"release {tag} is still a draft")
+    assets = {a["name"]: a for a in release["assets"]}
     plugins = native_plugins()
     if not plugins:
         fail("no native plugin found")
+    manifests = []
+    for plugin in plugins:
+        path = ROOT / "plugins" / plugin / "plugin.json"
+        text = path.read_text(encoding="utf-8")
+        manifest = json.loads(text)
+        targets = plugin_targets(plugin, manifest)
+        manifests.append((plugin, path, text, manifest, targets))
+
     missing = [
         f"{plugin}-{target}.zip"
-        for plugin in plugins
-        for target in TARGETS
+        for plugin, _, _, _, targets in manifests
+        for target in targets
         if f"{plugin}-{target}.zip" not in assets
     ]
     if missing:
@@ -194,26 +227,24 @@ def main():
 
     updates = []
     with tempfile.TemporaryDirectory() as scratch:
-        for plugin in plugins:
-            path = ROOT / "plugins" / plugin / "plugin.json"
-            text = path.read_text(encoding="utf-8")
-            old = json.loads(text).get("main", {}).get("binaries", {})
+        for plugin, path, text, manifest, targets in manifests:
+            old = manifest.get("main", {}).get("binaries", {})
             entries = {
                 target: describe(tag, assets[f"{plugin}-{target}.zip"], scratch)
-                for target in TARGETS
+                for target in targets
             }
             updated = rewrite(text, entries)
             if json.loads(updated)["main"]["binaries"] != entries:
                 fail(f"plugins/{plugin}/plugin.json would not hold the new entries")
-            updates.append((plugin, path, text, updated, old, entries))
+            updates.append((plugin, path, text, updated, old, entries, targets))
 
-    for plugin, path, text, updated, old, entries in updates:
+    for plugin, path, text, updated, old, entries, targets in updates:
         if updated == text:
             print(f"{plugin}: unchanged")
             continue
         path.write_text(updated, encoding="utf-8")
         print(f"{plugin}: wrote {path.relative_to(ROOT)}")
-        for target in TARGETS:
+        for target in targets:
             state = "unchanged" if old.get(target) == entries[target] else (
                 "updated" if target in old else "added"
             )

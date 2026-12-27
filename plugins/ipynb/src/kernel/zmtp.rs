@@ -6,6 +6,7 @@ use std::net::TcpStream;
 #[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// 套接字连接的位置。
 #[derive(Clone, Debug)]
@@ -41,6 +42,22 @@ impl Stream {
             Self::Unix(s) => Self::Unix(s.try_clone()?),
             Self::Tcp(s) => Self::Tcp(s.try_clone()?),
         })
+    }
+
+    pub fn set_read_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match self {
+            #[cfg(unix)]
+            Self::Unix(s) => s.set_read_timeout(timeout),
+            Self::Tcp(s) => s.set_read_timeout(timeout),
+        }
+    }
+
+    pub fn set_write_timeout(&self, timeout: Option<Duration>) -> io::Result<()> {
+        match self {
+            #[cfg(unix)]
+            Self::Unix(s) => s.set_write_timeout(timeout),
+            Self::Tcp(s) => s.set_write_timeout(timeout),
+        }
     }
 
     /// 结束连接，唤醒正在等待它的读取方。
@@ -136,10 +153,16 @@ fn ready(kind: Kind, identity: &[u8]) -> Vec<u8> {
 }
 
 /// 一条消息所有帧的字节数上限。
-const MAX_MESSAGE_BYTES: u64 = 1 << 30;
+const MAX_MESSAGE_BYTES: u64 = 64 << 20;
+
+/// 握手期间 READY 帧的字节数上限。
+const MAX_READY_BYTES: u64 = 64 << 10;
 
 /// 一条消息的帧数上限。
 const MAX_MESSAGE_FRAMES: usize = 4096;
+
+/// 读取消息时允许连续跳过的命令帧上限。
+const MAX_SKIPPED_COMMANDS: usize = 64;
 
 /// 读取一帧，帧体超过 `max` 字节时报错。返回后面是否还有帧、它是否为命令和帧体。
 fn read_frame(stream: &mut impl Read, max: u64) -> io::Result<(bool, bool, Vec<u8>)> {
@@ -158,13 +181,39 @@ fn read_frame(stream: &mut impl Read, max: u64) -> io::Result<(bool, bool, Vec<u
     if size > max {
         return Err(io::Error::other("frame too large"));
     }
-    let mut body = vec![0u8; size as usize];
-    stream.read_exact(&mut body)?;
+    let size_usize = usize::try_from(size).map_err(|_| io::Error::other("frame too large"))?;
+    let mut body = Vec::with_capacity(size_usize.min(64 << 10));
+    let mut remaining = size;
+    let mut chunk = [0u8; 8192];
+    while remaining > 0 {
+        let want = (remaining as usize).min(chunk.len());
+        let n = match stream.read(&mut chunk[..want]) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "unexpected eof while reading frame",
+                ));
+            }
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        body.extend_from_slice(&chunk[..n]);
+        remaining -= n as u64;
+    }
     Ok((flags & MORE != 0, flags & COMMAND != 0, body))
 }
 
 /// 作为连接方交换问候并完成握手。SUB 套接字订阅所有内容。
-pub fn handshake(stream: &mut Stream, kind: Kind, identity: &[u8]) -> io::Result<()> {
+pub fn handshake(
+    stream: &mut Stream,
+    kind: Kind,
+    identity: &[u8],
+    timeout: Duration,
+) -> io::Result<()> {
+    let timeout = timeout.max(Duration::from_millis(1));
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))?;
     stream.write_all(&greeting())?;
     let mut peer = [0u8; 64];
     stream.read_exact(&mut peer)?;
@@ -172,7 +221,7 @@ pub fn handshake(stream: &mut Stream, kind: Kind, identity: &[u8]) -> io::Result
         return Err(io::Error::other("not a ZeroMQ peer"));
     }
     stream.write_all(&ready(kind, identity))?;
-    let (_, command, body) = read_frame(stream, MAX_MESSAGE_BYTES)?;
+    let (_, command, body) = read_frame(stream, MAX_READY_BYTES)?;
     if !command || !body.starts_with(b"\x05READY") {
         return Err(io::Error::other("the peer did not answer READY"));
     }
@@ -187,11 +236,17 @@ pub fn handshake(stream: &mut Stream, kind: Kind, identity: &[u8]) -> io::Result
 pub fn read_message(stream: &mut impl Read) -> io::Result<Vec<Vec<u8>>> {
     let mut frames: Vec<Vec<u8>> = Vec::new();
     let mut total = 0u64;
+    let mut skipped_commands = 0usize;
     loop {
         let (more, command, body) = read_frame(stream, MAX_MESSAGE_BYTES - total)?;
         if command {
+            skipped_commands += 1;
+            if skipped_commands > MAX_SKIPPED_COMMANDS {
+                return Err(io::Error::other("too many command frames"));
+            }
             continue;
         }
+        skipped_commands = 0;
         total += body.len() as u64;
         frames.push(body);
         if more && frames.len() >= MAX_MESSAGE_FRAMES {

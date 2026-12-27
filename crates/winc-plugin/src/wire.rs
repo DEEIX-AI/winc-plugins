@@ -22,7 +22,7 @@ pub fn read_limited(mut input: impl BufRead, max: usize) -> Option<Value> {
             return None;
         }
         remaining -= count as u64;
-        if line.trim().is_empty() {
+        if line == "\r\n" || line == "\n" {
             break;
         }
         let (name, value) = line.trim().split_once(':')?;
@@ -34,17 +34,29 @@ pub fn read_limited(mut input: impl BufRead, max: usize) -> Option<Value> {
         }
     }
     let length = length.filter(|n| *n <= max)?;
-    let mut body = vec![0; length];
-    input.read_exact(&mut body).ok()?;
+    let mut body = Vec::with_capacity(length.min(64 << 10));
+    input
+        .by_ref()
+        .take(length as u64)
+        .read_to_end(&mut body)
+        .ok()?;
+    if body.len() != length {
+        return None;
+    }
     serde_json::from_slice(&body).ok()
 }
 
-/// Writes one frame and flushes.
-pub fn write(mut out: impl Write, value: &Value) -> io::Result<()> {
-    let body = serde_json::to_vec(value)?;
+/// Writes one frame with an already-serialized JSON body and flushes.
+pub fn write_bytes(mut out: impl Write, body: &[u8]) -> io::Result<()> {
     write!(out, "Content-Length: {}\r\n\r\n", body.len())?;
-    out.write_all(&body)?;
+    out.write_all(body)?;
     out.flush()
+}
+
+/// Writes one frame and flushes.
+pub fn write(out: impl Write, value: &Value) -> io::Result<()> {
+    let body = serde_json::to_vec(value)?;
+    write_bytes(out, &body)
 }
 
 const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

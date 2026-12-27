@@ -44,9 +44,176 @@ fn identity(meta: &Metadata) -> Option<(u64, u64)> {
     Some((meta.dev(), meta.ino()))
 }
 
-#[cfg(not(unix))]
-fn identity(_: &Metadata) -> Option<(u64, u64)> {
-    None
+#[cfg(unix)]
+fn open_flags() -> i32 {
+    #[cfg(target_os = "macos")]
+    {
+        const O_NOFOLLOW: i32 = 0x0100;
+        const O_NONBLOCK: i32 = 0x0004;
+        O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        const O_NOFOLLOW: i32 = 0o400_000;
+        const O_NONBLOCK: i32 = 0o4_000;
+        O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+    {
+        const O_NOFOLLOW: i32 = 0o100_000;
+        const O_NONBLOCK: i32 = 0o4_000;
+        O_NOFOLLOW | O_NONBLOCK
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        all(
+            target_os = "linux",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )
+    )))]
+    {
+        0
+    }
+}
+
+#[cfg(unix)]
+unsafe extern "C" {
+    fn geteuid() -> u32;
+}
+
+#[cfg(windows)]
+mod win {
+    use std::ffi::c_void;
+    use std::fs::File;
+    use std::mem::MaybeUninit;
+    use std::os::windows::io::AsRawHandle;
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct ByHandleFileInformation {
+        file_attributes: u32,
+        creation_time: FileTime,
+        last_access_time: FileTime,
+        last_write_time: FileTime,
+        volume_serial_number: u32,
+        file_size_high: u32,
+        file_size_low: u32,
+        number_of_links: u32,
+        file_index_high: u32,
+        file_index_low: u32,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetFileInformationByHandle(file: *mut c_void, info: *mut ByHandleFileInformation)
+        -> i32;
+    }
+
+    fn info(file: &File) -> Option<ByHandleFileInformation> {
+        let mut out = MaybeUninit::<ByHandleFileInformation>::zeroed();
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), out.as_mut_ptr()) };
+        (ok != 0).then(|| unsafe { out.assume_init() })
+    }
+
+    pub fn file_identity(file: &File) -> Option<(u64, u64)> {
+        let info = info(file)?;
+        let index = (u64::from(info.file_index_high) << 32) | u64::from(info.file_index_low);
+        Some((u64::from(info.volume_serial_number), index))
+    }
+
+    pub fn file_single_link(file: &File) -> bool {
+        info(file).is_some_and(|info| info.number_of_links == 1)
+    }
+}
+
+fn file_identity(file: &File, meta: &Metadata) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        let _ = file;
+        identity(meta)
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        win::file_identity(file)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (file, meta);
+        None
+    }
+}
+
+fn file_single_link(file: &File, meta: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        let _ = file;
+        single_link(meta)
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        win::file_single_link(file)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (file, meta);
+        true
+    }
+}
+
+fn path_identity(path: &Path, meta: &Metadata) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        let _ = path;
+        identity(meta)
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        File::open(path)
+            .ok()
+            .and_then(|file| win::file_identity(&file))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, meta);
+        None
+    }
+}
+
+fn same_before(open: &Metadata, before: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        identity(open) == identity(before)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (open, before);
+        true
+    }
+}
+
+fn open_file(path: &Path, write: bool) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    if write {
+        options.write(true);
+    } else {
+        options.read(true);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(open_flags());
+    }
+    options.open(path)
 }
 
 fn single_link(meta: &Metadata) -> bool {
@@ -98,9 +265,18 @@ impl Lease {
         {
             return Err(target());
         }
-        let mut file = File::open(&self.path).map_err(|_| target())?;
+        let mut file = open_file(&self.path, false).map_err(|_| target())?;
         let open = file.metadata().map_err(|_| target())?;
-        if open.len() != len || identity(&open) != identity(&before) {
+        if !open.is_file()
+            || open.len() != len
+            || !file_single_link(&file, &open)
+            || !same_before(&open, &before)
+        {
+            return Err(target());
+        }
+        let opened_id = file_identity(&file, &open);
+        #[cfg(any(unix, windows))]
+        if opened_id.is_none() {
             return Err(target());
         }
         let len = len as usize;
@@ -114,8 +290,10 @@ impl Lease {
             done = end;
         }
         let after = fs::symlink_metadata(&self.path).map_err(|_| target())?;
-        if file.metadata().map_err(|_| target())?.len() as usize != len
-            || identity(&after) != identity(&before)
+        if !after.is_file()
+            || reparse_point(&after)
+            || file.metadata().map_err(|_| target())?.len() as usize != len
+            || path_identity(&self.path, &after) != opened_id
         {
             return Err(target());
         }
@@ -170,34 +348,47 @@ impl Lease {
                 return Err(target());
             }
         }
-        let file = OpenOptions::new()
-            .write(true)
-            .open(&real)
-            .map_err(|_| target())?;
+        let file = open_file(&real, true).map_err(|_| target())?;
         let after = file.metadata().map_err(|_| target())?;
         if !after.is_file()
             || after.len() != 0
-            || !single_link(&after)
-            || identity(&before) != identity(&after)
+            || !file_single_link(&file, &after)
+            || !same_before(&after, &before)
         {
             return Err(target());
+        }
+        let opened_id = file_identity(&file, &after);
+        #[cfg(any(unix, windows))]
+        if opened_id.is_none() {
+            return Err(target());
+        }
+        #[cfg(windows)]
+        for source in protected {
+            if File::open(source)
+                .ok()
+                .and_then(|other| win::file_identity(&other))
+                == opened_id
+            {
+                return Err(target());
+            }
         }
         #[cfg(unix)]
         if private {
             use std::os::unix::fs::MetadataExt;
+            let euid = unsafe { geteuid() };
             let directory = real
                 .parent()
                 .ok_or_else(target)?
                 .metadata()
                 .map_err(|_| target())?;
-            if directory.mode() & 0o077 != 0 || directory.uid() != after.uid() {
+            if directory.mode() & 0o077 != 0 || directory.uid() != euid || after.uid() != euid {
                 return Err(target());
             }
         }
         Ok(Output {
             file,
             real,
-            before,
+            identity: opened_id,
             limit,
             written: 0,
             cancel: cancel.clone(),
@@ -260,7 +451,7 @@ pub fn io_fault(error: &io::Error) -> RpcError {
 pub struct Output {
     file: File,
     real: PathBuf,
-    before: Metadata,
+    identity: Option<(u64, u64)>,
     limit: u64,
     written: u64,
     cancel: Cancel,
@@ -290,7 +481,11 @@ impl Output {
         self.file.flush().map_err(|e| io_fault(&e))?;
         let now = self.file.metadata().map_err(|_| target())?;
         let path = self.real.symlink_metadata().map_err(|_| target())?;
-        if now.len() != self.written || identity(&path) != identity(&self.before) {
+        if now.len() != self.written
+            || !path.is_file()
+            || reparse_point(&path)
+            || path_identity(&self.real, &path) != self.identity
+        {
             return Err(target());
         }
         Ok(self.written)

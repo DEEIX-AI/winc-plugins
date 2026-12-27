@@ -280,7 +280,7 @@ impl Document {
             })
             .collect();
         let order = book.keys().map(str::to_owned).collect();
-        let (mut left, mut right) = root.field("cells").unwrap_or((0, 0));
+        let (mut left, mut right) = root.field("cells").ok_or(OpenError::InvalidJson)?;
         let mut gap = Vec::new();
         if let (Some(first), Some(last)) = (records.first(), records.last()) {
             left = first.start;
@@ -422,7 +422,10 @@ fn changes(
     if original.rec.fields.is_empty() {
         let (start, end) = (original.rec.start, original.rec.end);
         let mut reader = Reader::new(&raw[start..end]);
-        let (_, _, local) = reader.object(false)?;
+        let Ok((_, _, local)) = reader.object(false) else {
+            let json = Value::Object(book.cell_json(cell));
+            return Ok(vec![(start, end, encode(book, &json, 2))]);
+        };
         let fields = local
             .fields
             .into_iter()
@@ -495,5 +498,30 @@ fn same_attachments(
         (None, None) => true,
         (Some(a), Some(b)) => Rc::ptr_eq(a, b),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn document_new_rejects_missing_cells_field() {
+        let raw = br#"{"nbformat": 4, "nbformat_minor": 5, "metadata": {}}"#.to_vec();
+        assert!(matches!(Document::new(raw), Err(OpenError::InvalidJson)));
+    }
+
+    #[test]
+    fn duplicate_key_cell_falls_back_to_full_cell_encode_on_save() {
+        let raw = br#"{"nbformat": 4, "nbformat_minor": 5, "metadata": {}, "cells": [{"cell_type": "code", "id": "c1", "metadata": {}, "execution_count": null, "outputs": [], "source": "a", "source": "b"}]}"#.to_vec();
+        let mut doc = Document::new(raw).unwrap();
+        let key = doc.book.cells[0].key.clone();
+        doc.book.set_source(&key, "updated");
+        let saved = doc.snapshot().unwrap().to_vec();
+        let parsed: Value = serde_json::from_slice(&saved).unwrap();
+        assert_eq!(
+            parsed["cells"][0]["source"],
+            Value::String("updated".into())
+        );
     }
 }

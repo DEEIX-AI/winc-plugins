@@ -1,11 +1,12 @@
 //! 控件状态、用户事件以及与内核的往来消息。
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
-use crate::collector::{MAX_OUTPUTS, append_stream};
+use crate::collector::{MAX_OUTPUTS, append_stream, json_len};
 use crate::msg::Msg;
 use crate::nodes::Node;
 use crate::outputs::WidgetView;
@@ -17,6 +18,12 @@ pub const WIDGET_VIEW_MIME: &str = crate::outputs::WIDGET_VIEW_MIME;
 
 /// 为等待回显而保留的发给内核的值的最大数量。
 const MAX_PENDING: usize = 64;
+
+/// 控件模型的数量上限。
+const MAX_MODELS: usize = 2048;
+
+/// 单个 Output 控件保留的输出字节数上限。
+const MAX_OUTPUT_BYTES: usize = 4 << 20;
 
 /// 要在 comm 上发给内核的一条消息。
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +53,8 @@ pub struct Model {
     capture_seq: u64,
     /// `clear_output(wait=True)` 之后，下一个追加的输出会先清除。
     clear_on_append: bool,
+    /// Output 控件已保留输出的序列化字节总数。
+    output_bytes: usize,
 }
 
 impl Model {
@@ -111,6 +120,9 @@ impl WidgetManager {
                 if content["target_name"] != WIDGET_TARGET {
                     return BTreeSet::new();
                 }
+                if !self.models.contains_key(&comm_id) && self.models.len() >= MAX_MODELS {
+                    return BTreeSet::new();
+                }
                 let data = &content["data"];
                 let mut state = object(&data["state"]);
                 put_buffers(&mut state, &data["buffer_paths"], &msg.buffers);
@@ -126,7 +138,13 @@ impl WidgetManager {
                     pending: HashMap::new(),
                     capture_seq: 0,
                     clear_on_append: false,
+                    output_bytes: 0,
                 };
+                if model.kind() == "Output"
+                    && let Some(Value::Array(items)) = model.state.get_mut("outputs")
+                {
+                    model.output_bytes = cap_outputs(items);
+                }
                 self.note_capture(&mut model);
                 let state = model.state.clone();
                 self.models.insert(comm_id.clone(), model);
@@ -162,6 +180,12 @@ impl WidgetManager {
                 if let Some(model) = self.models.get_mut(&comm_id) {
                     for (k, v) in &state {
                         model.state.insert(k.clone(), v.clone());
+                    }
+                    if model.kind() == "Output" && state.contains_key("outputs") {
+                        model.output_bytes = match model.state.get_mut("outputs") {
+                            Some(Value::Array(items)) => cap_outputs(items),
+                            _ => 0,
+                        };
                     }
                 }
                 self.note_capture_of(&comm_id, &state);
@@ -345,6 +369,7 @@ impl WidgetManager {
             return;
         };
         let mut outputs: Vec<Value> = if model.clear_on_append {
+            model.output_bytes = 0;
             Vec::new()
         } else {
             model
@@ -362,16 +387,31 @@ impl WidgetManager {
             });
         if joins {
             let last = outputs.last_mut().expect("the list has a last item");
+            let old_len = json_len(last);
             let text = append_stream(&text_of(&last["text"]), &text_of(&output["text"]));
             last["text"] = Value::String(text);
+            let new_len = json_len(last);
+            model.output_bytes = model
+                .output_bytes
+                .saturating_sub(old_len)
+                .saturating_add(new_len);
+            while outputs.len() > 1 && model.output_bytes > MAX_OUTPUT_BYTES {
+                let removed = outputs.remove(0);
+                model.output_bytes = model.output_bytes.saturating_sub(json_len(&removed));
+            }
         } else {
             let mut output = output.clone();
             if is_stream {
                 output["text"] = Value::String(append_stream("", &text_of(&output["text"])));
             }
-            outputs.push(output);
-            if outputs.len() > MAX_OUTPUTS {
-                outputs.drain(..outputs.len() - MAX_OUTPUTS);
+            let item_len = json_len(&output);
+            if item_len <= MAX_OUTPUT_BYTES {
+                outputs.push(output);
+                model.output_bytes = model.output_bytes.saturating_add(item_len);
+                while outputs.len() > MAX_OUTPUTS || model.output_bytes > MAX_OUTPUT_BYTES {
+                    let removed = outputs.remove(0);
+                    model.output_bytes = model.output_bytes.saturating_sub(json_len(&removed));
+                }
             }
         }
         model
@@ -386,6 +426,7 @@ impl WidgetManager {
         };
         model.clear_on_append = wait;
         if !wait {
+            model.output_bytes = 0;
             model
                 .state
                 .insert("outputs".to_owned(), Value::Array(Vec::new()));
@@ -421,19 +462,60 @@ impl WidgetManager {
     }
 
     /// 控件视图的节点树，模型未知时返回 `None`。
+    #[cfg(test)]
     pub fn view_node(
         &self,
         model_id: &str,
         render_output: &dyn Fn(&Value) -> Vec<Node>,
     ) -> Option<Node> {
-        Renderer::new(self, render_output).render(model_id, &[])
+        let remaining = Cell::new(crate::widget_view::MAX_WIDGET_NODES);
+        self.view_node_in(model_id, &[], &remaining, &|output, _, _| {
+            render_output(output)
+        })
+    }
+
+    pub(crate) fn view_node_in(
+        &self,
+        model_id: &str,
+        seen: &[String],
+        remaining: &Cell<usize>,
+        render_output: &crate::outputs::OutputRenderer<'_>,
+    ) -> Option<Node> {
+        Renderer::new(self, render_output, remaining).render(model_id, seen)
     }
 }
 
 impl WidgetView for WidgetManager {
-    fn view(&self, model_id: &str, render_output: &dyn Fn(&Value) -> Vec<Node>) -> Option<Node> {
-        self.view_node(model_id, render_output)
+    fn view(
+        &self,
+        model_id: &str,
+        seen: &[String],
+        remaining: &Cell<usize>,
+        render_output: &crate::outputs::OutputRenderer<'_>,
+    ) -> Option<Node> {
+        self.view_node_in(model_id, seen, remaining, render_output)
     }
+}
+
+/// 保留末尾不超过条数和字节上限的输出，返回保留项的总字节数。
+fn cap_outputs(outputs: &mut Vec<Value>) -> usize {
+    let mut total = 0usize;
+    let mut keep = 0usize;
+    for item in outputs.iter().rev() {
+        if keep >= MAX_OUTPUTS {
+            break;
+        }
+        let len = json_len(item);
+        if total.saturating_add(len) > MAX_OUTPUT_BYTES {
+            break;
+        }
+        total += len;
+        keep += 1;
+    }
+    if keep < outputs.len() {
+        outputs.drain(..outputs.len() - keep);
+    }
+    total
 }
 
 fn object(value: &Value) -> Map<String, Value> {

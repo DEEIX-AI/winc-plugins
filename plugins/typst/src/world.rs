@@ -25,6 +25,10 @@ pub type Version = (SystemTime, u64);
 // a compile reuses the results of the one before.
 static LATEST: LazyLock<Mutex<HashMap<FileId, Source>>> = LazyLock::new(Mutex::default);
 
+pub fn clear() {
+    LATEST.lock().unwrap().clear();
+}
+
 fn source(id: FileId, text: &str) -> Source {
     let mut latest = LATEST.lock().unwrap();
     let source = latest
@@ -72,18 +76,22 @@ impl Project {
         let main = main.or(path);
         let (document, main, folders) = match path.zip(main.and_then(|m| Some((m, m.parent()?)))) {
             Some((path, (main, folder))) => {
-                // Without an open folder the root is the closest one with both files.
-                let root = root
-                    .into_iter()
-                    .chain(folder.ancestors())
-                    .find(|root| path.starts_with(root) && main.starts_with(root))
+                let allowed = root
+                    .or_else(|| path.parent())
                     .ok_or(FileError::AccessDenied)?;
+                if !path.starts_with(allowed)
+                    || !main.starts_with(allowed)
+                    || (main != path && !crate::parts::within_root(allowed, main, true))
+                {
+                    return Err(FileError::AccessDenied);
+                }
                 let folders = Folders {
-                    root: root.to_owned(),
+                    root: allowed.to_owned(),
                     main: folder.to_owned(),
                 };
-                let name =
-                    |path| VirtualPath::virtualize(root, path).map_err(|_| FileError::AccessDenied);
+                let name = |path| {
+                    VirtualPath::virtualize(allowed, path).map_err(|_| FileError::AccessDenied)
+                };
                 (id(name(path)?), id(name(main)?), Some(folders))
             }
             None => {
@@ -120,14 +128,14 @@ impl Project {
         let folders = self.folders.as_ref().ok_or_else(|| other("unsaved"))?;
         let load = |folder: &Path| {
             let path = id.vpath().realize(folder)?;
-            if path.to_str().is_none() {
+            if !crate::parts::within_root(&folders.root, &path, folders.root.exists()) {
                 return Err(FileError::AccessDenied);
             }
             let bytes = (self.read)(&path)?;
             Ok((path, bytes))
         };
         load(&folders.root).or_else(|error| {
-            if folders.main == folders.root {
+            if folders.main == folders.root || matches!(error, FileError::AccessDenied) {
                 return Err(error);
             }
             load(&folders.main).map_err(|_| error)
@@ -259,5 +267,79 @@ impl World for Project {
 impl typst_ide::IdeWorld for Project {
     fn upcast(&self) -> &dyn World {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn project_rejects_main_outside_root_and_symlink_reads() {
+        let folder =
+            std::env::temp_dir().join(format!("winc-typst-world-sec-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let at = |path: &str| path.split('/').fold(folder.clone(), |a, b| a.join(b));
+        std::fs::create_dir_all(at("book/parts")).unwrap();
+        std::fs::write(at("outside.typ"), "secret").unwrap();
+        std::fs::write(at("book/main.typ"), "ok").unwrap();
+        std::fs::write(at("book/parts/two.typ"), "two").unwrap();
+        let root = at("book");
+
+        let denied_read: ReadFile = |_| Ok(Bytes::new(b"secret".to_vec()));
+        assert!(matches!(
+            Project::new(
+                Some(&at("book/parts/two.typ")),
+                Some(&at("outside.typ")),
+                Some(&root),
+                String::new(),
+                denied_read,
+            ),
+            Err(FileError::AccessDenied)
+        ));
+        assert!(matches!(
+            Project::new(
+                Some(&at("book/parts/two.typ")),
+                Some(&at("book/main.typ")),
+                None,
+                String::new(),
+                denied_read,
+            ),
+            Err(FileError::AccessDenied)
+        ));
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(at("outside.typ"), at("book/escape.typ")).unwrap();
+            assert!(matches!(
+                Project::new(
+                    Some(&at("book/parts/two.typ")),
+                    Some(&at("book/escape.typ")),
+                    Some(&root),
+                    String::new(),
+                    denied_read,
+                ),
+                Err(FileError::AccessDenied)
+            ));
+            let project = Project::new(
+                Some(&at("book/parts/two.typ")),
+                Some(&at("book/main.typ")),
+                Some(&root),
+                String::new(),
+                denied_read,
+            )
+            .unwrap();
+            let id = RootedPath::new(
+                VirtualRoot::Project,
+                VirtualPath::new("escape.typ").unwrap(),
+            )
+            .intern();
+            assert!(matches!(
+                World::file(&project, id),
+                Err(FileError::AccessDenied)
+            ));
+        }
+
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

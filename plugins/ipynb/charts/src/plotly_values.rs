@@ -14,6 +14,7 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 pub(crate) const MAX_CELLS: usize = 10000;
+pub(crate) const MAX_TYPED_ELEMENTS: usize = 200_000;
 
 pub(crate) type Obj = Map<String, Value>;
 pub(crate) type Arr<'a> = Cow<'a, [Value]>;
@@ -209,8 +210,11 @@ fn typed(spec: &Obj) -> Option<Vec<Value>> {
     let Value::String(data) = spec.get("bdata").unwrap_or(&empty) else {
         return None;
     };
+    if (data.len() / 4).saturating_mul(3) > MAX_TYPED_ELEMENTS * size + 2 {
+        return None;
+    }
     let raw = decode_base64(data)?;
-    if raw.len() % size != 0 {
+    if raw.len() % size != 0 || raw.len() / size > MAX_TYPED_ELEMENTS {
         return None;
     }
     let flat: Vec<Value> = raw
@@ -1016,5 +1020,7 @@ mod tests {
         assert_eq!(decoded(&json!({"dtype": "c16", "bdata": ""})), None);
         assert_eq!(decoded(&json!({"dtype": "i1", "bdata": "!!!!"})), None);
         assert_eq!(decoded(&json!({"dtype": "i4", "bdata": "AAA="})), None);
+        let too_many = vec![0u8; MAX_TYPED_ELEMENTS + 1];
+        assert_eq!(decoded(&typed_of("u1", &too_many, None)), None);
     }
 }

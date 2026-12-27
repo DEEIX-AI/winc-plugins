@@ -6,7 +6,7 @@ use crate::lease::Lease;
 use crate::value::{has, number};
 use crate::wire;
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::path::Path;
 use std::sync::Mutex;
 
@@ -37,7 +37,11 @@ impl ReleaseView {
     pub fn parse(params: &Value) -> Result<Self, RpcError> {
         Ok(Self {
             view: number(&params["view"])?,
-            snapshot: params.get("snapshot").map(number).transpose()?,
+            snapshot: params
+                .get("snapshot")
+                .filter(|v| !v.is_null())
+                .map(number)
+                .transpose()?,
         })
     }
 
@@ -194,10 +198,46 @@ impl TileRequest {
     }
 }
 
+const MAX_TILE_TOKENS: usize = 100_000;
+
+struct TokenRing {
+    seen: HashSet<u64>,
+    order: VecDeque<u64>,
+    cap: usize,
+}
+
+impl Default for TokenRing {
+    fn default() -> Self {
+        Self::new(MAX_TILE_TOKENS)
+    }
+}
+
+impl TokenRing {
+    fn new(cap: usize) -> Self {
+        Self {
+            seen: HashSet::new(),
+            order: VecDeque::new(),
+            cap,
+        }
+    }
+
+    fn insert(&mut self, token: u64) -> bool {
+        if !self.seen.insert(token) {
+            return false;
+        }
+        if self.order.len() >= self.cap {
+            let oldest = self.order.pop_front().unwrap();
+            self.seen.remove(&oldest);
+        }
+        self.order.push_back(token);
+        true
+    }
+}
+
 /// Delivers tile pixels. A lease token is accepted once.
 #[derive(Default)]
 pub struct Tiles {
-    tokens: Mutex<HashSet<u64>>,
+    tokens: Mutex<TokenRing>,
 }
 
 impl Tiles {
@@ -213,8 +253,7 @@ impl Tiles {
         let [_, _, w, h] = request.rect;
         let target = match (&request.target, request.format) {
             (Some(target), TileFormat::RgbaFile) => {
-                let mut tokens = self.tokens.lock().unwrap();
-                if tokens.len() >= 1_000_000 || !tokens.insert(target.token) {
+                if !self.tokens.lock().unwrap().insert(target.token) {
                     return Err(Fault::Invalid.into());
                 }
                 Some(target)

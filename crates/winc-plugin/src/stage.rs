@@ -59,7 +59,8 @@ pub struct Revert {
 
 impl Revert {
     pub fn parse(params: &Value) -> Result<Self, RpcError> {
-        let named = params.get("path").is_some() || params.get("remote").is_some();
+        let named = params.get("path").is_some_and(|v| !v.is_null())
+            || params.get("remote").is_some_and(|v| !v.is_null());
         Ok(Self {
             key: ViewKey::parse(params)?,
             page: text(&params["page"])?,

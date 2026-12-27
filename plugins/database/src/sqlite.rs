@@ -14,6 +14,8 @@ use std::time::Duration;
 const HEADER: &[u8; 16] = b"SQLite format 3\0";
 /// How long a statement waits for a program that has locked the file.
 const LOCK_TIMEOUT: Duration = Duration::from_secs(1);
+/// Maximum size of a database copy loaded into memory (256 MiB).
+pub const MAX_BYTES: u64 = 256 << 20;
 
 /// Why a database could not be opened.
 #[derive(Debug)]
@@ -92,6 +94,12 @@ impl Db {
 
     /// Opens a copy of a database file held in memory, read-only.
     pub fn from_bytes(mut bytes: Vec<u8>) -> std::result::Result<Self, OpenError> {
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(OpenError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("database exceeds {MAX_BYTES} bytes"),
+            )));
+        }
         if !bytes.starts_with(HEADER) {
             return Err(OpenError::NotSqlite);
         }
@@ -232,6 +240,9 @@ impl Database for Db {
     fn run(&mut self, sql: &str, limit: usize) -> Result<Option<Output>> {
         let run = || {
             let mut stmt = self.conn.prepare(sql)?;
+            if !stmt.readonly() {
+                return Ok(None);
+            }
             let columns: Vec<String> = stmt.column_names().map(str::to_owned).collect();
             let count = columns.len();
             if count == 0 {
@@ -312,6 +323,17 @@ mod tests {
         };
         assert_eq!(db.count(&query).unwrap(), 1);
         assert!(db.conn.execute("INSERT INTO t VALUES ('b')", []).is_err());
+        assert!(
+            db.run("INSERT INTO t VALUES ('b') RETURNING x", 10)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            db.run("PRAGMA journal_mode = DELETE", 10)
+                .unwrap()
+                .is_none()
+        );
+        assert!(db.run("SELECT x FROM t", 10).unwrap().is_some());
         drop(db);
         let names: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()

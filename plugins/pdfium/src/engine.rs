@@ -24,7 +24,15 @@ pub struct Layout {
 }
 
 /// Counts the objects of a page or form, with the images among them, against the limits.
-fn scan(page: &Page, form: Option<FPDF_PAGEOBJECT>, level: usize, seen: &mut usize) -> Res<()> {
+fn scan(
+    page: &Page,
+    form: Option<FPDF_PAGEOBJECT>,
+    level: usize,
+    seen: &mut usize,
+    pixels: &mut u64,
+) -> Res<()> {
+    const MAX_IMAGE_PIXELS: u64 = 64 << 20;
+    const MAX_PAGE_PIXELS: u64 = 256 << 20;
     let count = unsafe {
         match form {
             None => lib().FPDFPage_CountObjects(page.raw()),
@@ -52,16 +60,20 @@ fn scan(page: &Page, form: Option<FPDF_PAGEOBJECT>, level: usize, seen: &mut usi
             let (mut w, mut h) = (0u32, 0u32);
             ok(unsafe { lib().FPDFImageObj_GetImagePixelSize(object, &mut w, &mut h) })?;
             bound(w.max(h) <= 131072)?;
+            let area = u64::from(w) * u64::from(h);
+            bound(area <= MAX_IMAGE_PIXELS)?;
+            *pixels = pixels.saturating_add(area);
+            bound(*pixels <= MAX_PAGE_PIXELS)?;
         }
         if kind == OBJECT_FORM {
-            scan(page, Some(object), level + 1, seen)?;
+            scan(page, Some(object), level + 1, seen, pixels)?;
         }
     }
     Ok(())
 }
 
 fn guard_images(page: &Page) -> Res<()> {
-    scan(page, None, 0, &mut 0)
+    scan(page, None, 0, &mut 0, &mut 0)
 }
 
 /// The pixels drawn to the left of a tile and cut off. PDFium misplaces glyphs that start left
@@ -74,7 +86,7 @@ fn raster(page: &Page, form: Option<&Form>, size: [u32; 2], rect: [u32; 4]) -> R
     let [x, y, w, h] = rect;
     bound(0 < w && w <= 512 && 0 < h && h <= 512)?;
     let margin = x.min(MARGIN);
-    let mut bitmap = Bitmap::new(margin + w, h)?;
+    let bitmap = Bitmap::new(margin + w, h)?;
     bitmap.fill(margin + w, h, 0xffff_ffff);
     bitmap.render(
         page,
@@ -83,7 +95,7 @@ fn raster(page: &Page, form: Option<&Form>, size: [u32; 2], rect: [u32; 4]) -> R
         [size[0] as i32, size[1] as i32],
         RENDER_ANNOT | RENDER_REVERSE_BYTE_ORDER | RENDER_LIMITED_IMAGE_CACHE,
     );
-    let mut pixels = std::mem::take(&mut bitmap.pixels);
+    let mut pixels = bitmap.into_pixels();
     let (cut, row) = (margin as usize * 4, w as usize * 4);
     for y in 0..h as usize {
         let start = y * (cut + row) + cut;

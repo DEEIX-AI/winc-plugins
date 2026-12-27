@@ -127,13 +127,20 @@ pub enum Incoming {
 
 type Callback = Box<dyn FnOnce(u64, Reply) + Send>;
 
+#[derive(Default)]
+struct Pending {
+    closed: bool,
+    map: HashMap<u64, Callback>,
+}
+
 struct Shared {
     out: Mutex<Box<dyn Write + Send>>,
     next: AtomicU64,
-    pending: Mutex<HashMap<u64, Callback>>,
+    pending: Mutex<Pending>,
     running: Mutex<HashMap<Id, Cancel>>,
     init: RwLock<Arc<Init>>,
     reply_limit: AtomicUsize,
+    closed: AtomicBool,
     messages: Messages,
 }
 
@@ -150,6 +157,7 @@ impl Host {
             running: Mutex::default(),
             init: RwLock::default(),
             reply_limit: AtomicUsize::new(REPLY_CEILING),
+            closed: AtomicBool::new(false),
             messages,
         }))
     }
@@ -178,12 +186,32 @@ impl Host {
         self.0.reply_limit.store(bytes.max(256), Relaxed);
     }
 
-    /// Writes a message. The process ends when the output is closed, since Winc is gone.
-    pub fn send(&self, message: &Value) {
-        let mut out = self.0.out.lock().unwrap();
-        if wire::write(&mut *out, message).is_err() {
-            std::process::exit(0);
+    pub(crate) fn is_closed(&self) -> bool {
+        self.0.closed.load(Relaxed)
+    }
+
+    fn send_bytes(&self, bytes: &[u8]) {
+        if self.0.closed.load(Relaxed) {
+            return;
         }
+        let failed = {
+            let mut out = self.0.out.lock().unwrap();
+            wire::write_bytes(&mut *out, bytes).is_err()
+        };
+        if failed {
+            self.shutdown();
+        }
+    }
+
+    /// Writes a message. Shuts the connection down when the output is closed.
+    pub fn send(&self, message: &Value) {
+        if self.0.closed.load(Relaxed) {
+            return;
+        }
+        let Ok(bytes) = serde_json::to_vec(message) else {
+            return;
+        };
+        self.send_bytes(&bytes);
     }
 
     pub fn notify(&self, method: &str, params: Value) {
@@ -198,12 +226,15 @@ impl Host {
             Ok(result) => message["result"] = result,
             Err(e) => message["error"] = e.to_value(&self.0.messages),
         }
-        if serde_json::to_vec(&message).unwrap().len() > self.0.reply_limit.load(Relaxed) {
+        let bytes = serde_json::to_vec(&message).unwrap();
+        if bytes.len() > self.0.reply_limit.load(Relaxed) {
             let e = RpcError::from(Fault::Limit);
-            message =
+            let fallback =
                 json!({"jsonrpc":"2.0","id":id.to_value(),"error":e.to_value(&self.0.messages)});
+            self.send(&fallback);
+        } else {
+            self.send_bytes(&bytes);
         }
-        self.send(&message);
     }
 
     /// Sends a request to Winc and returns its id. `then` runs on the reader thread
@@ -216,7 +247,16 @@ impl Host {
         then: impl FnOnce(u64, Reply) + Send + 'static,
     ) -> u64 {
         let id = self.0.next.fetch_add(1, Relaxed) + 1;
-        self.0.pending.lock().unwrap().insert(id, Box::new(then));
+        let then: Callback = Box::new(then);
+        {
+            let mut pending = self.0.pending.lock().unwrap();
+            if pending.closed {
+                drop(pending);
+                drop(then);
+                return id;
+            }
+            pending.map.insert(id, then);
+        }
         self.send(&json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}));
         id
     }
@@ -259,7 +299,8 @@ impl Host {
 
     /// Withdraws a request sent with [`Host::request_then`] and tells Winc.
     pub fn cancel_request(&self, id: u64) {
-        self.0.pending.lock().unwrap().remove(&id);
+        let removed = self.0.pending.lock().unwrap().map.remove(&id);
+        drop(removed);
         self.notify("$/cancelRequest", json!({"id":id}));
     }
 
@@ -272,7 +313,10 @@ impl Host {
     ) -> thread::JoinHandle<()> {
         let host = self.clone();
         thread::spawn(move || {
-            while let Some(message) = wire::read(&mut input) {
+            while !host.is_closed() {
+                let Some(message) = wire::read(&mut input) else {
+                    break;
+                };
                 if !host.route(message, &mut forward) {
                     return;
                 }
@@ -291,10 +335,16 @@ impl Host {
     }
 
     fn shutdown(&self) {
+        self.0.closed.store(true, Relaxed);
         for cancel in self.0.running.lock().unwrap().values() {
             cancel.cancel();
         }
-        self.0.pending.lock().unwrap().clear();
+        let dropped = {
+            let mut pending = self.0.pending.lock().unwrap();
+            pending.closed = true;
+            std::mem::take(&mut pending.map)
+        };
+        drop(dropped);
     }
 
     fn route(&self, mut message: Value, forward: &mut impl FnMut(Incoming) -> bool) -> bool {
@@ -370,12 +420,12 @@ impl Host {
         let Ok(id) = u64::try_from(id) else {
             return;
         };
-        let Some(then) = self.0.pending.lock().unwrap().remove(&id) else {
+        let Some(then) = self.0.pending.lock().unwrap().map.remove(&id) else {
             return;
         };
         let reply = match message.get_mut("error") {
-            Some(e) => Err(RpcError::from_value(e.take())),
-            None => Ok(message["result"].take()),
+            Some(e) if !e.is_null() => Err(RpcError::from_value(e.take())),
+            _ => Ok(message["result"].take()),
         };
         then(id, reply);
     }
@@ -436,5 +486,48 @@ mod tests {
         assert!(matches!(seen[3], Incoming::Exit));
         assert_eq!(rx.try_recv().unwrap(), (id, json!({"text":"a"})));
         assert_eq!(host.init().locale(), "zh-CN");
+    }
+
+    struct BrokenSink;
+    impl Write for BrokenSink {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed"))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn send_write_error_shuts_down_without_exiting() {
+        let host = Host::new(BrokenSink, Messages::new(&[("en-US", "{}")], |_| "x"));
+        let (tx, rx) = channel();
+        host.request_then("winc/readFile", json!({}), move |_, reply| {
+            let _ = tx.send(reply);
+        });
+        assert!(host.is_closed());
+        assert!(matches!(
+            rx.try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        ));
+    }
+
+    #[test]
+    fn request_after_shutdown_returns_immediately() {
+        let sink = Sink::default();
+        let host = Host::new(sink.clone(), Messages::new(&[("en-US", "{}")], |_| "x"));
+        host.shutdown();
+        let start = Instant::now();
+        let err = host
+            .request(
+                "winc/readFile",
+                json!({}),
+                Duration::from_secs(30),
+                &Cancel::default(),
+            )
+            .unwrap_err();
+        assert_eq!(err.code(), Fault::Failed.code());
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(sink.0.lock().unwrap().is_empty());
     }
 }

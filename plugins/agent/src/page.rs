@@ -463,14 +463,23 @@ fn relative(state: &State, text: &str) -> String {
     let mut shown = String::new();
     let mut from = 0;
     for (at, _) in text.match_indices(root) {
+        if at < from {
+            continue;
+        }
         let end = at + root.len();
         let boundary = text[..at]
             .chars()
             .next_back()
             .is_none_or(|c| c.is_whitespace() || "\'\"([=:".contains(c));
-        if boundary && text[end..].starts_with(std::path::is_separator) {
+        if boundary
+            && end < text.len()
+            && let Some(sep) = text[end..]
+                .chars()
+                .next()
+                .filter(|&c| std::path::is_separator(c))
+        {
             shown.push_str(&text[from..at]);
-            from = end + 1;
+            from = end + sep.len_utf8();
         }
     }
     shown.push_str(&text[from..]);

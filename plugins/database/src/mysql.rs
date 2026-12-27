@@ -33,6 +33,8 @@ impl Db {
         let opts = OptsBuilder::from_opts(opts)
             .prefer_socket(false)
             .tcp_connect_timeout(Some(TIMEOUT))
+            .tcp_keepalive_time_ms(Some(TIMEOUT.as_millis() as u32))
+            .write_timeout(Some(TIMEOUT))
             .init(vec!["SET SESSION TRANSACTION READ ONLY"]);
         let tls = server.tls()?;
         let loose = tls != Tls::Verify;
@@ -258,7 +260,7 @@ impl Database for Db {
     fn alive(&mut self) -> bool {
         let (reply, answer) = mpsc::channel();
         if let Some(mut conn) = self.conn.take() {
-            // The ping itself has no time limit.
+            // Keep queries unbounded by read_timeout while bounding liveness probes.
             thread::spawn(move || {
                 if conn.ping().is_ok() {
                     let _ = reply.send(conn);
@@ -276,16 +278,27 @@ fn first_word(sql: &str) -> String {
     let mut rest = sql;
     loop {
         rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
-        let after = if rest.starts_with("/*!") || rest.starts_with("/*M!") {
-            None
-        } else if rest.starts_with("/*") {
-            rest.split_once("*/")
-        } else if rest.starts_with('#') || rest.starts_with("--") {
-            rest.split_once('\n')
-        } else {
-            let end = rest.find(|c: char| !c.is_ascii_alphabetic());
-            return rest[..end.unwrap_or(rest.len())].to_ascii_uppercase();
-        };
+        let after =
+            if rest.starts_with("/*!") || rest.starts_with("/*M!") || rest.starts_with("/*m!") {
+                None
+            } else if let Some(body) = rest.strip_prefix("/*") {
+                body.split_once("*/")
+            } else if rest.starts_with('#') {
+                rest.split_once('\n')
+            } else if let Some(tail) = rest.strip_prefix("--") {
+                if tail
+                    .chars()
+                    .next()
+                    .is_none_or(|c| c.is_whitespace() || c.is_control())
+                {
+                    tail.split_once('\n')
+                } else {
+                    None
+                }
+            } else {
+                let end = rest.find(|c: char| !c.is_ascii_alphabetic());
+                return rest[..end.unwrap_or(rest.len())].to_ascii_uppercase();
+            };
         let Some((_, after)) = after else {
             return String::new();
         };
@@ -307,4 +320,23 @@ fn raw(kind: ColumnType) -> bool {
             | ColumnType::MYSQL_TYPE_VARCHAR
             | ColumnType::MYSQL_TYPE_GEOMETRY
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_word_handles_tricky_comments() {
+        assert_eq!(first_word("/*/ SHOW */ DROP TABLE users"), "DROP");
+        assert_eq!(first_word("/* unclosed"), "");
+        assert_eq!(first_word("/*/"), "");
+        assert_eq!(first_word("/*!50000 DROP TABLE users */ SELECT 1"), "");
+        assert_eq!(first_word("/*M!100000 DROP TABLE users */ SELECT 1"), "");
+        assert_eq!(first_word("/**/ SELECT 1"), "SELECT");
+        assert_eq!(first_word("-- note\nSELECT 1"), "SELECT");
+        assert_eq!(first_word("--nospace\nSELECT 1"), "");
+        assert_eq!(first_word("# note\nSHOW TABLES"), "SHOW");
+        assert_eq!(first_word("((SELECT 1))"), "SELECT");
+    }
 }

@@ -13,6 +13,8 @@ use url::Url;
 const UNIX: std::ops::Range<i64> = 1_000_000_000..4_102_444_800;
 /// Characters of an embedded image, so that it fits in one message.
 const MAX_IMAGE: usize = 2_500_000;
+/// Bytes of a text inspected as a JWT or embedded JSON.
+const MAX_EMBEDDED: usize = 64 * 1024;
 
 pub enum Hint {
     Time(Timestamp),
@@ -55,22 +57,24 @@ pub fn hint(node: &Node) -> Option<Hint> {
             data: data.to_owned(),
         });
     }
-    if text.starts_with("eyJ")
-        && let [header, payload, _] = text.split('.').collect::<Vec<_>>()[..]
-    {
-        let part = |text: &str| {
-            let bytes = BASE64_URL_SAFE_NO_PAD.decode(text).ok()?;
-            read::json(std::str::from_utf8(&bytes).ok()?, false).ok()
-        };
-        if let (Some(header), Some(payload)) = (part(header), part(payload)) {
-            return Some(Hint::Token { header, payload });
+    if text.len() <= MAX_EMBEDDED {
+        if text.starts_with("eyJ")
+            && let [header, payload, _] = text.split('.').collect::<Vec<_>>()[..]
+        {
+            let part = |text: &str| {
+                let bytes = BASE64_URL_SAFE_NO_PAD.decode(text).ok()?;
+                read::json(std::str::from_utf8(&bytes).ok()?, false).ok()
+            };
+            if let (Some(header), Some(payload)) = (part(header), part(payload)) {
+                return Some(Hint::Token { header, payload });
+            }
         }
-    }
-    if text.starts_with(['{', '['])
-        && let Ok(node) = read::json(text, false)
-        && node.len() > 0
-    {
-        return Some(Hint::Json(node));
+        if text.starts_with(['{', '['])
+            && let Ok(node) = read::json(text, false)
+            && node.len() > 0
+        {
+            return Some(Hint::Json(node));
+        }
     }
     if let Some(time) = time(text) {
         return Some(Hint::Time(time));

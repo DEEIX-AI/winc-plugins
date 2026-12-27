@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -57,9 +58,21 @@ impl Plugin {
     }
 }
 
+/// Maximum size of a marker file, in bytes.
+const MAX_MARKER: u64 = 4096;
+
+/// Whether `segment` is a single normal path component.
+fn normal_segment(segment: &str) -> bool {
+    if segment.is_empty() || segment.contains(['/', '\\', '\0']) {
+        return false;
+    }
+    let mut components = Path::new(segment).components();
+    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
+}
+
 /// The file that stands for the page of `goal` in a tab of its own. Its extension names the
 /// platform.
-fn marker(repo: &Repo, platform: &str, goal: Goal) -> PathBuf {
+fn marker(repo: &Repo, platform: &str, goal: Goal) -> Option<PathBuf> {
     let folder = |key: &str| {
         let value = std::env::var_os(key).filter(|value| !value.is_empty());
         value.map(PathBuf::from)
@@ -75,16 +88,45 @@ fn marker(repo: &Repo, platform: &str, goal: Goal) -> PathBuf {
         Goal::Issue(number) => ("issue", number),
         Goal::Merge(number) => ("merge", number),
     };
-    let mut path = cache.unwrap_or_else(std::env::temp_dir);
-    path.push("winc-pull-requests");
-    path.push(repo.host.replace(':', "_"));
-    path.extend(repo.path.split('/'));
-    path.join(format!("{kind}-{number}.winc-{platform}"))
+    let base = cache
+        .unwrap_or_else(std::env::temp_dir)
+        .join("winc-pull-requests");
+    let host = repo.host.replace(':', "_");
+    if !normal_segment(&host) {
+        return None;
+    }
+    let mut path = base.join(&host);
+    let mut segments = 0usize;
+    for segment in repo.path.split('/') {
+        if !normal_segment(segment) {
+            return None;
+        }
+        path.push(segment);
+        segments += 1;
+    }
+    if segments < 2 {
+        return None;
+    }
+    let file = format!("{kind}-{number}.winc-{platform}");
+    if !normal_segment(&file) {
+        return None;
+    }
+    path.push(file);
+    path.starts_with(&base).then_some(path)
 }
 
 /// Reads the repository and the goal from the file at `path`.
 fn read_marker(path: &str) -> Option<(Repo, Goal)> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let file = std::fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > MAX_MARKER {
+        return None;
+    }
+    let mut text = String::new();
+    file.take(MAX_MARKER + 1).read_to_string(&mut text).ok()?;
+    if text.len() as u64 > MAX_MARKER {
+        return None;
+    }
     let (address, goal) = text.trim().split_once(' ')?;
     Some((Repo::parse(address)?, Goal::read(goal)?))
 }
@@ -712,7 +754,8 @@ impl View {
             Goal::Issue(number) => ("issue", number),
             Goal::Merge(number) => ("merge", number),
         };
-        let path = marker(repo, platform, goal);
+        let path = marker(repo, platform, goal)
+            .ok_or_else(|| self.link.host.tr("badaddress").to_owned())?;
         let text = format!("https://{}/{} {kind}:{number}\n", repo.host, repo.path);
         path.parent()
             .map_or(Ok(()), std::fs::create_dir_all)

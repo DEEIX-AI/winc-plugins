@@ -14,6 +14,46 @@ WINC_VAR_RE = re.compile(
 )
 
 SHELLS = {"sh", "bash", "zsh", "powershell", "pwsh"}
+PLATFORMS = {"macos", "linux", "windows"}
+
+
+def check_main(main: object, errors: list[str], name: str) -> None:
+    if not isinstance(main, dict):
+        errors.append(f"[{name}] main must be an object")
+        return
+
+    platforms = main.get("platforms")
+    valid_platforms = (
+        isinstance(platforms, list)
+        and bool(platforms)
+        and all(isinstance(p, str) and p in PLATFORMS for p in platforms)
+    )
+    if not valid_platforms:
+        errors.append(
+            f"[{name}] main.platforms must be a non-empty array of {sorted(PLATFORMS)}"
+        )
+
+    command = main.get("command")
+    if isinstance(command, str):
+        if not command.strip():
+            errors.append(f"[{name}] main.command must be non-empty")
+    elif isinstance(command, dict):
+        if not command or not all(
+            isinstance(k, str)
+            and k in PLATFORMS
+            and isinstance(v, str)
+            and v.strip()
+            for k, v in command.items()
+        ):
+            errors.append(
+                f"[{name}] main.command must map valid platforms to non-empty strings"
+            )
+        elif valid_platforms:
+            missing = [p for p in platforms if p not in command]
+            if missing:
+                errors.append(f"[{name}] main.command missing platforms {missing}")
+    else:
+        errors.append(f"[{name}] main.command must be a non-empty string or platform map")
 
 
 def check_command(command: dict, errors: list[str], name: str) -> None:
@@ -83,6 +123,8 @@ def main() -> int:
         expected_type = "code" if "main" in manifest else "declarative"
         if manifest.get("type") != expected_type:
             errors.append(f"[{name}] type must be '{expected_type}'")
+        if manifest.get("type") == "code":
+            check_main(manifest.get("main"), errors, name)
         if not isinstance(manifest.get("license"), str) or not manifest["license"].strip():
             errors.append(f"[{name}] missing license declaration")
         if not (pdir / "LICENSE").is_file():
@@ -113,11 +155,14 @@ def main() -> int:
 
         # Icons check
         icons_dir = pdir / "icons"
+        icons_root = icons_dir.resolve()
         sources = [raw_json, *(f.read_text(encoding="utf-8") for f in pdir.rglob("*.rs"))]
         referenced_icons = set(re.findall(r'"icons/([^"]+)"', "\n".join(sources)))
         for icon in sorted(referenced_icons):
             icon_path = icons_dir / icon
-            if not icon_path.exists():
+            if not icon_path.resolve().is_relative_to(icons_root):
+                errors.append(f"[{name}] referenced icon escapes icons/: icons/{icon}")
+            elif not icon_path.exists():
                 errors.append(f"[{name}] missing referenced icon: icons/{icon}")
 
         locales_dir = pdir / "locales"

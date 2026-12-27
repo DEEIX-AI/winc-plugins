@@ -522,6 +522,8 @@ fn blank() -> Cell {
     (" ".to_owned(), State::default(), None)
 }
 
+const MAX_LINE_CELLS: usize = 16_384;
+
 /// 终端的一行。每个单元格保存一个字符和写入时的样式。
 #[derive(Default)]
 struct Line {
@@ -540,7 +542,7 @@ impl Line {
 
     fn write(&mut self, c: char, style: &Style) {
         let width = column_width(c);
-        let pos = self.cursor.min(self.cells.len() + 10000);
+        let pos = self.cursor;
         if width == 0 && pos > 0 && pos <= self.cells.len() {
             let index = if self.cells[pos - 1].0.is_empty() {
                 pos.saturating_sub(2)
@@ -551,6 +553,10 @@ impl Line {
             return;
         }
         let width = width.max(1);
+        if pos.saturating_add(width) > MAX_LINE_CELLS {
+            self.cursor = self.cursor.min(MAX_LINE_CELLS);
+            return;
+        }
         self.split_at(pos);
         self.split_at(pos + width);
         if pos > self.cells.len() {
@@ -567,7 +573,7 @@ impl Line {
 
     fn control(&mut self, params: &str, last: char) {
         let count = number(params.split(';').next().unwrap_or(""));
-        let step = count.max(1) as usize;
+        let step = usize::try_from(count.max(1)).unwrap_or(usize::MAX);
         match last {
             'K' => match count {
                 0 => {
@@ -575,7 +581,7 @@ impl Line {
                     self.cells.truncate(self.cursor);
                 }
                 1 => {
-                    let end = (self.cursor + 1).min(self.cells.len());
+                    let end = self.cursor.saturating_add(1).min(self.cells.len());
                     self.split_at(end);
                     for cell in &mut self.cells[..end] {
                         *cell = blank();
@@ -585,7 +591,7 @@ impl Line {
                 _ => {}
             },
             'G' => self.cursor = step - 1,
-            'C' => self.cursor += step,
+            'C' => self.cursor = self.cursor.saturating_add(step),
             'D' => self.cursor = self.cursor.saturating_sub(step),
             _ => {}
         }

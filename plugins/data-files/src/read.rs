@@ -441,7 +441,7 @@ struct Open {
 fn yaml(text: &str) -> Read<Node> {
     let mut documents = Vec::new();
     let mut open: Vec<Open> = Vec::new();
-    let mut anchors: HashMap<usize, Node> = HashMap::new();
+    let mut anchors: HashMap<usize, (Node, usize)> = HashMap::new();
     let mut aliased = 0;
     for event in Parser::new_from_str(text) {
         let (event, span) = event.map_err(|e| Problem {
@@ -491,9 +491,12 @@ fn yaml(text: &str) -> Read<Node> {
                 (done.node, done.anchor)
             }
             Event::Alias(id) => {
-                let Some(node) = anchors.get(&id) else {
+                let Some((node, anchor_depth)) = anchors.get(&id) else {
                     return fail("problem.alias");
                 };
+                if open.len() + *anchor_depth > MAX_DEPTH {
+                    return fail("problem.deep");
+                }
                 aliased += size(node);
                 if aliased > MAX_ALIASED {
                     return fail("problem.aliases");
@@ -508,7 +511,8 @@ fn yaml(text: &str) -> Read<Node> {
             if aliased > MAX_ALIASED {
                 return fail("problem.aliases");
             }
-            anchors.insert(anchor, node.clone());
+            let d = depth(&node);
+            anchors.insert(anchor, (node.clone(), d));
         }
         match open.last_mut() {
             None => documents.push(node),
@@ -546,6 +550,15 @@ fn yaml(text: &str) -> Read<Node> {
 /// The number of values in `node`, itself included.
 pub fn size(node: &Node) -> usize {
     1 + node.children().map(|(_, child)| size(child)).sum::<usize>()
+}
+
+/// The nesting depth of containers in `node`.
+fn depth(node: &Node) -> usize {
+    match &node.kind {
+        Kind::List(items) => 1 + items.iter().map(depth).max().unwrap_or(0),
+        Kind::Map(members) => 1 + members.iter().map(|(_, v)| depth(v)).max().unwrap_or(0),
+        _ => 0,
+    }
 }
 
 /// Adds the members of the mappings in `merged` that `node` lacks.
@@ -657,4 +670,17 @@ impl<'a> Places<'a> {
         }
         (line as u32, column.unwrap_or(1) as u32)
     }
+}
+
+#[test]
+fn yaml_rejects_chained_alias_depth() {
+    let mut text = String::from("a0: &a0 [1]\n");
+    for i in 1..=MAX_DEPTH + 5 {
+        text.push_str(&format!("a{i}: &a{i} [*a{}]\n", i - 1));
+    }
+    match yaml(&text) {
+        Err(err) => assert_eq!(err.key, "problem.deep"),
+        Ok(_) => panic!("expected chained YAML alias depth to be rejected"),
+    }
+    assert!(yaml("a0: &a0 [1]\na1: [*a0]\n").is_ok());
 }

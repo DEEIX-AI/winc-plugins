@@ -854,7 +854,7 @@ pub fn open_browser(env: &mut Env, card: &WebCard) {
                 std::process::id(),
                 util::random_hex(8)
             ));
-            if std::fs::create_dir_all(&dir).is_err() {
+            if crate::kernel::create_private_dir(&dir).is_err() {
                 env.notice("browserError");
                 return;
             }
@@ -875,7 +875,7 @@ fn write_and_open(dir: &Path, body: &str) -> bool {
     let file = dir.join(format!("{}.html", util::random_hex(12)));
     let mut content = b"<meta charset=\"utf-8\">".to_vec();
     content.extend_from_slice(body.as_bytes());
-    if std::fs::write(&file, content).is_err() {
+    if crate::kernel::write_private(&file, &content).is_err() {
         return false;
     }
     use std::process::{Command, Stdio};

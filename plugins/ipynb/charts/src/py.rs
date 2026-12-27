@@ -889,7 +889,8 @@ pub(crate) fn strftime(dt: Dt, fmt: &str) -> String {
 // 格式说明
 
 /// 格式说明中宽度与精度的上限，超出时视为无效。
-const MAX_SPEC_NUMBER: usize = 1 << 20;
+const MAX_SPEC_WIDTH: usize = 256;
+const MAX_SPEC_PRECISION: usize = 64;
 
 struct Spec {
     fill: char,
@@ -970,7 +971,8 @@ fn parse_spec(spec: &str) -> Option<Spec> {
         s.ty = Some(chars[i]);
         i += 1;
     }
-    if i < chars.len() || s.width > MAX_SPEC_NUMBER || s.prec.is_some_and(|p| p > MAX_SPEC_NUMBER) {
+    if i < chars.len() || s.width > MAX_SPEC_WIDTH || s.prec.is_some_and(|p| p > MAX_SPEC_PRECISION)
+    {
         return None;
     }
     if s.zero && s.align.is_none() {
@@ -981,24 +983,27 @@ fn parse_spec(spec: &str) -> Option<Spec> {
 }
 
 fn group_digits(digits: &str, sep: char, min_len: usize) -> String {
-    let group = |d: &str| {
-        let n = d.len();
-        let mut out = String::new();
-        for (i, c) in d.chars().enumerate() {
-            if i > 0 && (n - i).is_multiple_of(3) {
-                out.push(sep);
-            }
-            out.push(c);
-        }
-        out
+    let min_digits = if min_len == 0 {
+        0
+    } else {
+        let q = min_len / 4;
+        let r = min_len % 4;
+        3 * q + if r == 0 { 1 } else { r }
     };
-    let mut d = digits.to_string();
-    let mut g = group(&d);
-    while g.len() < min_len {
-        d.insert(0, '0');
-        g = group(&d);
+    let n = digits.len().max(min_digits);
+    let zeros = n - digits.len();
+    let seps = n.saturating_sub(1) / 3;
+    let mut out = String::with_capacity(n + seps * sep.len_utf8());
+    for (i, c) in std::iter::repeat_n('0', zeros)
+        .chain(digits.chars())
+        .enumerate()
+    {
+        if i > 0 && (n - i).is_multiple_of(3) {
+            out.push(sep);
+        }
+        out.push(c);
     }
-    g
+    out
 }
 
 /// 按宽度、填充与对齐排版，`body` 为不含符号的数字文本。
@@ -1205,5 +1210,24 @@ mod tests {
         for (spec, v, want) in ints {
             assert_eq!(format_int(v, spec).as_deref(), Some(want), "{spec}");
         }
+    }
+
+    #[test]
+    fn group_digits_and_huge_specs() {
+        assert_eq!(group_digits("", ',', 0), "");
+        assert_eq!(group_digits("", ',', 1), "0");
+        assert_eq!(group_digits("1", ',', 0), "1");
+        assert_eq!(group_digits("1234", ',', 0), "1,234");
+        assert_eq!(group_digits("1", ',', 4), "0,001");
+        assert_eq!(group_digits("1", ',', 5), "0,001");
+        assert_eq!(group_digits("1", ',', 8), "0,000,001");
+        assert_eq!(group_digits("1234", ',', 7), "001,234");
+        assert_eq!(group_digits("1234", ',', 10), "00,001,234");
+
+        assert_eq!(format_float(1.0, "257.2f"), None);
+        assert_eq!(format_float(1.0, "0257,.2f"), None);
+        assert_eq!(format_float(1.0, ".65f"), None);
+        assert_eq!(format_int(1.0, "0257,d"), None);
+        assert!(format_float(1.0, "0256,.2f").is_some());
     }
 }

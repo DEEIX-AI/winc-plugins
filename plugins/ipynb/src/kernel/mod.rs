@@ -13,7 +13,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -288,6 +288,9 @@ impl Drop for Kernel {
 // 进程及其通道
 
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
+const WRITE_TIMEOUT: Duration = Duration::from_secs(3);
+const CONTROL_TIMEOUT: Duration = Duration::from_secs(2);
 const PROBE_INTERVAL: Duration = Duration::from_secs(1);
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(3);
 const LIVENESS_INTERVAL: Duration = Duration::from_secs(1);
@@ -358,7 +361,7 @@ impl Process {
             generation: 0,
             child: None,
             conn: None,
-            readers: Vec::new(),
+            close_handles: Vec::new(),
             pending: VecDeque::new(),
         };
         let handle = thread::Builder::new()
@@ -440,7 +443,8 @@ struct Supervisor {
     generation: u64,
     child: Option<Child>,
     conn: Option<Connection>,
-    readers: Vec<Stream>,
+    /// 各通道的句柄副本，关闭时无需等待 `writers` 锁即可唤醒阻塞的读写方。
+    close_handles: Vec<Stream>,
     /// 启动期间收到的中断和重启请求，启动结束后按顺序处理。
     pending: VecDeque<Internal>,
 }
@@ -551,8 +555,49 @@ impl Supervisor {
             loop {
                 match Stream::connect(&endpoints[index]) {
                     Ok(mut stream) => {
-                        zmtp::handshake(&mut stream, kind, &identity).map_err(|e| failed(&e))?;
-                        return Ok(stream);
+                        let remaining = deadline.saturating_duration_since(Instant::now());
+                        if remaining.is_zero() {
+                            stream.close();
+                            return Err(failed(&"the kernel did not become ready"));
+                        }
+                        let timeout = remaining.min(HANDSHAKE_TIMEOUT);
+                        match zmtp::handshake(&mut stream, kind, &identity, timeout) {
+                            Ok(()) => {
+                                stream.set_read_timeout(None).map_err(|e| failed(&e))?;
+                                stream
+                                    .set_write_timeout(Some(WRITE_TIMEOUT))
+                                    .map_err(|e| failed(&e))?;
+                                return Ok(stream);
+                            }
+                            Err(e) => {
+                                stream.close();
+                                loop {
+                                    match this.rx.try_recv() {
+                                        Ok(Internal::Shutdown)
+                                        | Err(TryRecvError::Disconnected) => {
+                                            return Err(Stop::Shutdown);
+                                        }
+                                        Ok(command @ (Internal::Interrupt | Internal::Restart)) => {
+                                            this.pending.push_back(command);
+                                        }
+                                        Ok(_) => {}
+                                        Err(TryRecvError::Empty) => break,
+                                    }
+                                }
+                                if !this.alive() {
+                                    return Err(failed(&"the kernel stopped while starting"));
+                                }
+                                if Instant::now() >= deadline {
+                                    return Err(failed(&e));
+                                }
+                                if !matches!(
+                                    e.kind(),
+                                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                                ) {
+                                    return Err(failed(&e));
+                                }
+                            }
+                        }
                     }
                     Err(e) => {
                         if !this.alive() {
@@ -562,7 +607,9 @@ impl Supervisor {
                             return Err(failed(&e));
                         }
                         match this.rx.recv_timeout(Duration::from_millis(50)) {
-                            Ok(Internal::Shutdown) => return Err(Stop::Shutdown),
+                            Ok(Internal::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
+                                return Err(Stop::Shutdown);
+                            }
                             Ok(command @ (Internal::Interrupt | Internal::Restart)) => {
                                 this.pending.push_back(command);
                             }
@@ -578,7 +625,7 @@ impl Supervisor {
         for (stream, which) in [(&shell, SHELL), (&iopub, IOPUB), (&stdin, STDIN)] {
             self.read_channel(stream.try_clone().map_err(|e| failed(&e))?, which);
         }
-        self.readers = vec![
+        self.close_handles = vec![
             shell.try_clone().map_err(|e| failed(&e))?,
             iopub,
             stdin.try_clone().map_err(|e| failed(&e))?,
@@ -747,7 +794,14 @@ impl Supervisor {
             return;
         };
         let _ = (|| -> io::Result<()> {
-            zmtp::handshake(&mut stream, Kind::Dealer, self.shared.session.as_bytes())?;
+            stream.set_read_timeout(Some(CONTROL_TIMEOUT))?;
+            stream.set_write_timeout(Some(CONTROL_TIMEOUT))?;
+            zmtp::handshake(
+                &mut stream,
+                Kind::Dealer,
+                self.shared.session.as_bytes(),
+                CONTROL_TIMEOUT,
+            )?;
             let (_, frames) = proto::pack(
                 &self.shared.key,
                 &self.shared.session,
@@ -813,21 +867,16 @@ impl Supervisor {
     }
 
     fn close_channels(&mut self) {
-        {
-            let mut writers = self
-                .shared
-                .writers
-                .lock()
-                .expect("the writers lock is not poisoned");
+        for stream in self.close_handles.drain(..) {
+            stream.close();
+        }
+        if let Ok(mut writers) = self.shared.writers.try_lock() {
             for stream in [writers.shell.take(), writers.stdin.take()]
                 .into_iter()
                 .flatten()
             {
                 stream.close();
             }
-        }
-        for stream in self.readers.drain(..) {
-            stream.close();
         }
     }
 
@@ -885,7 +934,7 @@ fn endpoints(_: &Path, _: &str) -> io::Result<(String, &'static str, [u16; 5], [
     Ok(("127.0.0.1".to_owned(), "tcp", ports, paths))
 }
 
-fn create_private_dir(path: &Path) -> io::Result<()> {
+pub(crate) fn create_private_dir(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
@@ -900,7 +949,7 @@ fn create_private_dir(path: &Path) -> io::Result<()> {
     }
 }
 
-fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

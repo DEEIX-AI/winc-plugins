@@ -7,7 +7,7 @@ use crate::model::{Failure, Held};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
-use std::sync::mpsc::{self, TrySendError};
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -180,7 +180,7 @@ pub fn serve() {
         sessions: Mutex::new(()),
         pending: AtomicUsize::new(0),
     });
-    let (inbox, entries) = mpsc::sync_channel::<Entry>(PENDING);
+    let (inbox, entries) = mpsc::channel::<Entry>();
     let (render, draws) = mpsc::channel::<Draw>();
     let mut layouts: HashMap<Option<i64>, Arc<Latch>> = HashMap::new();
     let mut drawing: Option<Arc<Latch>> = None;
@@ -214,17 +214,8 @@ pub fn serve() {
                     drawing: drawing.clone(),
                     ready: ready.clone(),
                 };
-                match inbox.try_send(entry) {
-                    Ok(()) => {}
-                    Err(TrySendError::Full(Entry {
-                        item: Item::Request(request),
-                        ..
-                    })) => {
-                        app.host.respond(&request.id, Err(Fault::Busy.into()));
-                        app.pending.fetch_sub(1, SeqCst);
-                        return true;
-                    }
-                    Err(_) => return false,
+                if inbox.send(entry).is_err() {
+                    return false;
                 }
                 if let Some(ready) = ready {
                     layouts.retain(|_, latch| !latch.is_set());

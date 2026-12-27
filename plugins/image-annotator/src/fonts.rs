@@ -2,10 +2,9 @@
 
 use crate::draw::Mask;
 use ab_glyph_rasterizer::{Point, Rasterizer, point};
-use memmap2::Mmap;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use ttf_parser::{Face as Parsed, GlyphId, OutlineBuilder, name_id};
 use winc_plugin::{Cancel, RpcError};
 
@@ -36,8 +35,10 @@ pub struct Face {
     pub index: u32,
 }
 
+const MAX_FONT_BYTES: u64 = 64 * 1024 * 1024;
+
 enum Data {
-    Mapped(Mmap),
+    Owned(Vec<u8>),
     Embedded(&'static [u8]),
 }
 
@@ -46,17 +47,22 @@ impl std::ops::Deref for Data {
 
     fn deref(&self) -> &[u8] {
         match self {
-            Self::Mapped(map) => map,
+            Self::Owned(bytes) => bytes,
             Self::Embedded(bytes) => bytes,
         }
     }
 }
 
-fn map(path: &Path) -> Option<Data> {
-    let file = std::fs::File::open(path).ok()?;
-    // SAFETY: the map is only read.
-    let map = unsafe { Mmap::map(&file) }.ok()?;
-    Some(Data::Mapped(map))
+fn load(path: &Path) -> Option<Data> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() || meta.len() > MAX_FONT_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    if bytes.len() as u64 > MAX_FONT_BYTES {
+        return None;
+    }
+    Some(Data::Owned(bytes))
 }
 
 /// A face at a pixel size.
@@ -99,7 +105,7 @@ impl Font {
     pub fn open(face: Option<&Face>, size: u32) -> Option<Arc<Font>> {
         let (data, index) = match face {
             None => (Data::Embedded(BUILT_IN), 0),
-            Some(face) => (map(&face.path)?, face.index),
+            Some(face) => (load(&face.path)?, face.index),
         };
         let parsed = Parsed::parse(&data, index).ok()?;
         let scale = size as f32 / f32::from(parsed.units_per_em());
@@ -130,7 +136,7 @@ impl Font {
 
     /// The advance of `c` in whole pixels, or `None` when the face has no glyph for it.
     pub fn advance(&self, c: char) -> Option<i32> {
-        let mut cache = self.advances.lock().unwrap();
+        let mut cache = self.advances.lock().unwrap_or_else(PoisonError::into_inner);
         if cache.len() > 2048 {
             cache.clear();
         }
@@ -412,7 +418,7 @@ impl Catalogue {
     }
 
     fn scan(&mut self, path: PathBuf) {
-        let Some(data) = map(&path) else { return };
+        let Some(data) = load(&path) else { return };
         let collection = path
             .extension()
             .and_then(|e| e.to_str())
@@ -463,7 +469,10 @@ pub fn candidate(position: usize, cancel: &Cancel) -> Result<Option<Candidate>, 
     let Some(family) = FAMILIES.get(position) else {
         return Ok(None);
     };
-    let face = catalogue().lock().unwrap().family(family, cancel)?;
+    let face = catalogue()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .family(family, cancel)?;
     Ok(Some(face.map_or(Candidate::Skip, Candidate::Installed)))
 }
 
@@ -472,7 +481,10 @@ type Cache = Vec<((Option<Face>, u32), Arc<Font>)>;
 /// The font of a face at `size`, from a cache of the four most recent.
 pub fn font(face: Option<&Face>, size: u32) -> Option<Arc<Font>> {
     static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
-    let mut cache = CACHE.get_or_init(|| Mutex::new(Vec::new())).lock().unwrap();
+    let mut cache = CACHE
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     let key = (face.cloned(), size);
     if let Some(at) = cache.iter().position(|(k, _)| *k == key) {
         let entry = cache.remove(at);

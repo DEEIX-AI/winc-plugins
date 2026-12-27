@@ -12,6 +12,8 @@ use crate::util;
 pub const STREAM: usize = 262_144;
 pub const MAX_OUTPUTS: usize = 1000;
 pub const MAX_CELL_BYTES: usize = 12 << 20;
+const MAX_ERROR_OUTPUTS: usize = 8;
+const MAX_ERROR_BYTES: usize = 1 << 20;
 
 pub type CollectorId = u64;
 
@@ -89,7 +91,7 @@ pub fn append_stream(prev: &str, new: &str) -> String {
     merge_stream(prev, new).0
 }
 
-fn json_len(value: &Value) -> usize {
+pub(crate) fn json_len(value: &Value) -> usize {
     serde_json::to_vec(value).map_or(0, |v| v.len())
 }
 
@@ -109,6 +111,8 @@ pub struct OutputCollector {
     bound: BTreeSet<String>,
     pub truncated: bool,
     pub size: usize,
+    error_outputs: usize,
+    error_bytes: usize,
     clear_pending: bool,
 }
 
@@ -306,19 +310,35 @@ impl Collectors {
         self.flush(id);
         let c = self.items.get_mut(&id).expect("the collector exists");
         let error = output["output_type"] == "error";
-        if c.outputs.len() >= MAX_OUTPUTS && !error {
-            c.truncated = true;
-            return changed;
-        }
         let size = if is_stream {
             output["text"].as_str().map_or(0, str::len)
         } else {
             json_len(&output)
         };
         let index = c.outputs.len();
-        if !accept(c, index, size) && !error {
-            changed.insert(id);
-            return changed;
+        if error {
+            if c.error_outputs >= MAX_ERROR_OUTPUTS
+                || c.error_bytes.saturating_add(size) > MAX_ERROR_BYTES
+            {
+                c.truncated = true;
+                changed.insert(id);
+                return changed;
+            }
+            c.error_outputs += 1;
+            c.error_bytes += size;
+            if c.size.saturating_add(size) <= MAX_CELL_BYTES {
+                c.size += size;
+                c.sizes.insert(index, size);
+            }
+        } else {
+            if c.outputs.len() >= MAX_OUTPUTS {
+                c.truncated = true;
+                return changed;
+            }
+            if !accept(c, index, size) {
+                changed.insert(id);
+                return changed;
+            }
         }
         c.outputs.push(output);
         if let Some(display_id) = display_id_of(msg) {
@@ -394,6 +414,8 @@ impl Collectors {
             return changed;
         }
         c.size = 0;
+        c.error_outputs = 0;
+        c.error_bytes = 0;
         c.truncated = false;
         c.fragments.clear();
         c.length = 0;
@@ -410,6 +432,8 @@ impl Collectors {
             return;
         };
         c.size = 0;
+        c.error_outputs = 0;
+        c.error_bytes = 0;
         c.truncated = false;
         c.fragments.clear();
         c.length = 0;
@@ -432,7 +456,7 @@ impl Collectors {
 /// 把 `index` 处输出的 `size` 字节计入限额。
 fn accept(c: &mut OutputCollector, index: usize, size: usize) -> bool {
     let old = c.sizes.get(&index).copied().unwrap_or(0);
-    let total = c.size + size - old;
+    let total = c.size.saturating_sub(old).saturating_add(size);
     if total > MAX_CELL_BYTES {
         c.truncated = true;
         return false;

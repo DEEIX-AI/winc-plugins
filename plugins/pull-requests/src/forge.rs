@@ -84,8 +84,22 @@ impl Repo {
                 && !text.starts_with('-')
                 && (text.chars()).all(|c| c.is_ascii_alphanumeric() || more.contains(c))
         };
-        let valid = plain(host, "-.:") && plain(path, "-._/~+") && path.contains('/');
-        valid.then(|| Self {
+        let host_name = host.split(':').next().unwrap_or_default();
+        let valid_host = plain(host, "-.:")
+            && !host_name.is_empty()
+            && !host_name.starts_with('.')
+            && !host_name.ends_with('.')
+            && !host.starts_with('.')
+            && !host.ends_with('.')
+            && !host.contains("..");
+        let mut segment_count = 0usize;
+        let valid_path = plain(path, "-._/~+")
+            && path.split('/').all(|segment| {
+                segment_count += 1;
+                !segment.is_empty() && segment != "." && segment != ".."
+            })
+            && segment_count >= 2;
+        (valid_host && valid_path).then(|| Self {
             host: host.to_owned(),
             path: path.to_owned(),
         })
@@ -543,5 +557,29 @@ impl Client {
             Self::GitHub(client) => client.view(pull, path, viewed),
             Self::GitLab(_) => Ok(()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_rejects_path_traversal_and_invalid_segments() {
+        assert!(Repo::parse("https://github.com/owner/repo").is_some());
+        assert!(Repo::parse("git@github.com:owner/repo.git").is_some());
+        assert!(Repo::parse("https://gitlab.com/group/sub/repo/-/merge_requests/1").is_some());
+
+        assert!(Repo::parse("https://../owner/repo").is_none());
+        assert!(Repo::parse("https://./owner/repo").is_none());
+        assert!(Repo::parse("https://.example.com/owner/repo").is_none());
+        assert!(Repo::parse("https://example.com./owner/repo").is_none());
+        assert!(Repo::parse("https://a..b/owner/repo").is_none());
+        assert!(Repo::parse("https://github.com/owner/..").is_none());
+        assert!(Repo::parse("https://github.com/../repo").is_none());
+        assert!(Repo::parse("https://github.com/owner/.").is_none());
+        assert!(Repo::parse("https://github.com/owner//repo").is_none());
+        assert!(Repo::parse("https://gitlab.com/group/../repo").is_none());
+        assert!(Repo::parse("https://github.com/owner/...git").is_none());
     }
 }

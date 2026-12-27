@@ -8,6 +8,9 @@ use winc_plugin::{Cancel, Fault, RpcError};
 const PIXELS: u64 = 32 * MIB;
 const SIDE: u32 = 32768;
 const FILTER_BITS: u32 = 22;
+const RAW_PROFILE_LIMIT: usize = 256 * 1024;
+const MAX_ICC_COMPRESSED: u64 = 2 * MIB;
+const MAX_ICC_BYTES: usize = 4 * MIB as usize;
 
 pub fn malformed() -> RpcError {
     RpcError::new(Fault::Failed.code(), "malformed")
@@ -39,6 +42,7 @@ impl Image {
 
     pub fn pixels(&self) -> u64 {
         u64::from(self.width) * u64::from(self.height)
+            + self.icc.as_ref().map_or(0, |p| p.len().div_ceil(4) as u64)
     }
 }
 
@@ -81,6 +85,9 @@ fn inspect(data: &[u8], available: u64, cancel: &Cancel) -> Result<Layout, RpcEr
             return Err(malformed());
         }
         if u64::from(length) > 72 * MIB {
+            return Err(Fault::Limit.into());
+        }
+        if kind == b"iCCP" && u64::from(length) > MAX_ICC_COMPRESSED {
             return Err(Fault::Limit.into());
         }
         if kind != b"IDAT" {
@@ -170,25 +177,42 @@ fn orientation(block: &[u8]) -> Result<u32, RpcError> {
 }
 
 /// The Exif block of a raw profile held in a text chunk.
-fn raw_profile(info: &png::Info) -> Result<Option<Vec<u8>>, RpcError> {
+fn raw_profile(info: &png::Info, cancel: &Cancel) -> Result<Option<Vec<u8>>, RpcError> {
     const KEY: &str = "Raw profile type exif";
-    let mut text = None;
-    for chunk in &info.uncompressed_latin1_text {
-        if chunk.keyword == KEY {
-            text = Some(chunk.text.clone());
+    cancel.check()?;
+    let text = if let Some(chunk) = info.utf8_text.iter().rfind(|c| c.keyword == KEY) {
+        let mut chunk = chunk.clone();
+        chunk
+            .decompress_text_with_limit(RAW_PROFILE_LIMIT)
+            .map_err(|_| malformed())?;
+        Some(chunk.get_text().map_err(|_| malformed())?)
+    } else if let Some(chunk) = info
+        .compressed_latin1_text
+        .iter()
+        .rfind(|c| c.keyword == KEY)
+    {
+        let mut chunk = chunk.clone();
+        chunk
+            .decompress_text_with_limit(RAW_PROFILE_LIMIT)
+            .map_err(|_| malformed())?;
+        Some(chunk.get_text().map_err(|_| malformed())?)
+    } else if let Some(chunk) = info
+        .uncompressed_latin1_text
+        .iter()
+        .rfind(|c| c.keyword == KEY)
+    {
+        if chunk.text.len() > RAW_PROFILE_LIMIT {
+            return Err(malformed());
         }
-    }
-    for chunk in &info.compressed_latin1_text {
-        if chunk.keyword == KEY {
-            text = Some(chunk.get_text().map_err(|_| malformed())?);
-        }
-    }
-    for chunk in &info.utf8_text {
-        if chunk.keyword == KEY {
-            text = Some(chunk.get_text().map_err(|_| malformed())?);
-        }
-    }
+        Some(chunk.text.clone())
+    } else {
+        None
+    };
     let Some(text) = text else { return Ok(None) };
+    if text.len() > RAW_PROFILE_LIMIT {
+        return Err(malformed());
+    }
+    cancel.check()?;
     let digits: String = text.split('\n').skip(3).collect();
     if !digits.len().is_multiple_of(2) {
         return Err(malformed());
@@ -263,7 +287,7 @@ pub fn decode(data: &[u8], available: u64, cancel: &Cancel) -> Result<Image, Rpc
     let info = reader.info();
     let block = match layout.exif {
         Some(block) => Some(block),
-        None => raw_profile(info)?,
+        None => raw_profile(info, cancel)?,
     };
     let orient = block.map_or(1, |block| orientation(&block).unwrap_or(1));
     let density = info
@@ -273,7 +297,7 @@ pub fn decode(data: &[u8], available: u64, cancel: &Cancel) -> Result<Image, Rpc
     let icc = info
         .icc_profile
         .as_ref()
-        .filter(|p| p.get(16..20) == Some(b"RGB "))
+        .filter(|p| p.len() <= MAX_ICC_BYTES && p.get(16..20) == Some(b"RGB "))
         .map(|p| p.to_vec());
     let cicp = info.coding_independent_code_points.map(|c| {
         [
@@ -760,5 +784,86 @@ mod tests {
             ]
         );
         assert_eq!(large[large.len() - 4..], [59, 59, 59, 255]);
+    }
+
+    fn raw_exif_text(orientation: u16) -> String {
+        let bytes = tiff(orientation);
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        format!("\nexif\n{}\n{hex}\n", bytes.len())
+    }
+
+    fn ztxt(keyword: &[u8], compressed: &[u8]) -> Vec<u8> {
+        let mut body = keyword.to_vec();
+        body.push(0);
+        body.push(0);
+        body.extend_from_slice(compressed);
+        chunk(b"zTXt", &body)
+    }
+
+    #[test]
+    fn multiple_ztxt_chunks_use_only_last_and_bound_decompression() {
+        let rows: [&[u8]; 2] = [
+            &[1, 1, 1, 255, 2, 2, 2, 255, 3, 3, 3, 255],
+            &[4, 4, 4, 255, 5, 5, 5, 255, 6, 6, 6, 255],
+        ];
+        let key = b"Raw profile type exif";
+        let broken = ztxt(key, b"not-valid-zlib");
+        let valid = ztxt(key, &deflate(raw_exif_text(6).as_bytes()));
+        let image = open(&png(3, 2, 8, 6, &rows, &[], &[broken.clone(), valid])).unwrap();
+        assert_eq!(image.size(), (2, 3));
+
+        let mut itxt_body = key.to_vec();
+        itxt_body.extend_from_slice(&[0, 0, 0, 0, 0]);
+        itxt_body.extend_from_slice(raw_exif_text(6).as_bytes());
+        let itxt = chunk(b"iTXt", &itxt_body);
+        let image = open(&png(3, 2, 8, 6, &rows, &[], &[broken, itxt])).unwrap();
+        assert_eq!(image.size(), (2, 3));
+
+        let oversized = ztxt(key, &deflate(&vec![b'0'; RAW_PROFILE_LIMIT + 1024]));
+        let row: &[u8] = &[1, 2, 3, 255];
+        assert_eq!(
+            open(&png(1, 1, 8, 6, &[row], &[], &[oversized]))
+                .err()
+                .unwrap()
+                .code(),
+            Fault::Failed.code()
+        );
+    }
+
+    #[test]
+    fn oversized_iccp_chunks_are_bounded() {
+        let row: &[u8] = &[1, 2, 3, 255];
+        let mut raw_body = b"p\0\0".to_vec();
+        raw_body.resize(MAX_ICC_COMPRESSED as usize + 16, 0);
+        let raw_oversized = png(1, 1, 8, 6, &[row], &[chunk(b"iCCP", &raw_body)], &[]);
+        assert_eq!(
+            open(&raw_oversized).err().unwrap().code(),
+            Fault::Limit.code()
+        );
+
+        let encode_with_icc = |profile: Vec<u8>| {
+            let mut info = png::Info::with_size(1, 1);
+            info.color_type = ColorType::Rgba;
+            info.bit_depth = BitDepth::Eight;
+            info.icc_profile = Some(std::borrow::Cow::Owned(profile));
+            let mut encoded = Vec::new();
+            let encoder = png::Encoder::with_info(&mut encoded, info).unwrap();
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(row).unwrap();
+            writer.finish().unwrap();
+            encoded
+        };
+
+        let mut huge = vec![0u8; MAX_ICC_BYTES + 64];
+        huge[16..20].copy_from_slice(b"RGB ");
+        let image = open(&encode_with_icc(huge)).unwrap();
+        assert!(image.icc.is_none());
+        assert_eq!(image.pixels(), 1);
+
+        let mut small = vec![0u8; 400];
+        small[16..20].copy_from_slice(b"RGB ");
+        let image = open(&encode_with_icc(small.clone())).unwrap();
+        assert_eq!(image.icc.as_deref(), Some(small.as_slice()));
+        assert_eq!(image.pixels(), 1 + 100);
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::fonts::{Face, choose, font_data};
 use crate::model::{Failure, Mark, Res};
-use crate::native::{Doc, FONT_TRUETYPE, Font, SUBSET_NEW_FONTS, TextObject, lib, ok, wide};
+use crate::native::{Doc, FONT_TRUETYPE, Font, Page, SUBSET_NEW_FONTS, TextObject, lib, ok, wide};
 use pdfium_render::prelude::*;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -260,6 +260,7 @@ fn subset(face: &Face, glyphs: &BTreeMap<char, u32>) -> Res<Vec<u8>> {
 struct Embedded {
     doc: Doc,
     index: usize,
+    page: Option<Page>,
     font: FPDF_FONT,
 }
 
@@ -271,35 +272,35 @@ impl Embedded {
         let mut embedded = Self {
             doc: doc.clone(),
             index,
+            page: None,
             font: std::ptr::null_mut(),
         };
-        embedded.font = {
-            let page = doc.page(index)?;
-            let count = unsafe { lib().FPDFPage_CountObjects(page.raw()) };
-            let mut found = None;
-            for i in 0..count.max(0) {
-                let object = unsafe { lib().FPDFPage_GetObject(page.raw(), i) };
-                if !object.is_null()
-                    && unsafe { lib().FPDFPageObj_GetType(object) } == crate::native::OBJECT_TEXT
-                {
-                    found = Some(object);
-                    break;
-                }
+        let page = embedded.page.insert(doc.page(index)?);
+        let count = unsafe { lib().FPDFPage_CountObjects(page.raw()) };
+        let mut found = None;
+        for i in 0..count.max(0) {
+            let object = unsafe { lib().FPDFPage_GetObject(page.raw(), i) };
+            if !object.is_null()
+                && unsafe { lib().FPDFPageObj_GetType(object) } == crate::native::OBJECT_TEXT
+            {
+                found = Some(object);
+                break;
             }
-            let object = found.ok_or(Failure::Failed)?;
-            let font = unsafe { lib().FPDFTextObj_GetFont(object) };
-            if font.is_null() {
-                return Err(Failure::Failed);
-            }
-            ok(unsafe { lib().FPDFFont_GetIsEmbedded(font) })?;
-            font
-        };
+        }
+        let object = found.ok_or(Failure::Failed)?;
+        let font = unsafe { lib().FPDFTextObj_GetFont(object) };
+        if font.is_null() {
+            return Err(Failure::Failed);
+        }
+        ok(unsafe { lib().FPDFFont_GetIsEmbedded(font) })?;
+        embedded.font = font;
         Ok(embedded)
     }
 }
 
 impl Drop for Embedded {
     fn drop(&mut self) {
+        self.page.take();
         self.doc.delete_page(self.index);
     }
 }

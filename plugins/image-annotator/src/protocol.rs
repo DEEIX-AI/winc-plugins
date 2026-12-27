@@ -184,11 +184,11 @@ fn is_colour(text: &str) -> bool {
     text.len() == 7 && text.starts_with('#') && text[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Reads a mark for an image of `height` pixels. A text box grows to the height of its text.
+/// Reads a mark for an image of `size` pixels. A text box grows to the height of its text.
 fn parse_mark(
     obj: &Value,
     limits: &Limits,
-    height: u32,
+    size: (u32, u32),
     cancel: &Cancel,
 ) -> Result<Mark, RpcError> {
     let kind_name = obj["kind"].as_str().ok_or_else(invalid)?;
@@ -263,8 +263,9 @@ fn parse_mark(
         return Err(limit());
     }
     if mark.kind == Kind::Text {
+        mark.check_bounds(size)?;
         let laid = lettering::layout(&mark, cancel)?;
-        let height = f64::from(height);
+        let height = f64::from(size.1);
         if laid.height > height {
             return Err(lettering::text_error());
         }
@@ -276,6 +277,9 @@ fn parse_mark(
         {
             rect[3] = needed;
             rect[1] = rect[1].min(height - needed);
+        }
+        if byte_count(&encode(&mark)) + 128 > limits.layer_bytes {
+            return Err(limit());
         }
     }
     Ok(mark)
@@ -456,7 +460,8 @@ impl State {
         let data = content.read(limits.file_bytes, cancel)?;
         let image = raster::decode(&data, available, cancel)?;
         drop(data);
-        if u64::from(image.width.max(image.height)) > limits.page_side {
+        if image.pixels() > available || u64::from(image.width.max(image.height)) > limits.page_side
+        {
             return Err(limit());
         }
         cancel.check()?;
@@ -534,7 +539,7 @@ impl State {
             _ => {
                 require(number(&op["index"])? == 0)?;
                 if kind == "add" || kind == "replace" {
-                    let mark = parse_mark(&op["object"], &limits, m.image.height, cancel)?;
+                    let mark = parse_mark(&op["object"], &limits, m.image.size(), cancel)?;
                     cancel.check()?;
                     if kind == "add" {
                         if m.history.current().marks.len() as u64 >= limits.page_objects {
@@ -556,6 +561,15 @@ impl State {
                     require(list.as_array().is_some_and(|a| a.len() == names.len()))?;
                     if kind == "move" {
                         let (dx, dy) = (any_real(&op["dx"])?, any_real(&op["dy"])?);
+                        for item in &m.history.current().marks {
+                            if names.contains(&item.identifier) {
+                                cancel.check()?;
+                                let shifted = item.moved(dx, dy);
+                                if byte_count(&encode(&shifted)) + 128 > limits.layer_bytes {
+                                    return Err(limit());
+                                }
+                            }
+                        }
                         let shift = |item: &Mark| item.moved(dx, dy);
                         changed = m.history.modify(&names, Some(&shift))?;
                     } else {
@@ -729,7 +743,7 @@ mod tests {
     use super::*;
 
     fn parse(value: Value) -> Result<Mark, RpcError> {
-        parse_mark(&value, &LIMITS, 100, &Cancel::default())
+        parse_mark(&value, &LIMITS, (100, 100), &Cancel::default())
     }
 
     fn code(result: Result<Mark, RpcError>) -> i32 {
@@ -756,5 +770,95 @@ mod tests {
         assert_eq!(code(parse(pen)), Fault::Limit.code());
         let unknown = json!({"kind":"star","color":"#000000","opacity":1,"width":2});
         assert_eq!(code(parse(unknown)), Fault::Invalid.code());
+    }
+
+    #[test]
+    fn move_rejects_marks_exceeding_layer_bytes() {
+        let host = Host::new(
+            std::io::sink(),
+            winc_plugin::Messages::new(&[("en-US", "{}")], fault_key),
+        );
+        let mut state = State {
+            caps: Some(ViewCaps::from_value(&json!({
+                "formats": FORMATS,
+                "features": ["annotations"],
+                "limits": {"layerBytes": 460},
+            }))),
+            ..State::default()
+        };
+        let image = Image {
+            width: 100,
+            height: 100,
+            rgba: vec![0; 100 * 100 * 4],
+            icc: None,
+            density: None,
+            srgb: None,
+            gamma: None,
+            chromaticities: None,
+            cicp: None,
+        };
+        state.views.insert(
+            1,
+            Mount {
+                tab: 1,
+                snapshot: 1,
+                image,
+                history: History::new((100, 100), 0),
+                pending: None,
+            },
+        );
+        let points: Vec<Value> = (0..20).map(|_| json!([1, 1, null])).collect();
+        let add = json!({
+            "sequence": 1,
+            "operation": {
+                "kind": "add",
+                "index": 0,
+                "object": {
+                    "kind": "pen",
+                    "color": "#000000",
+                    "opacity": 1,
+                    "width": 2,
+                    "points": points,
+                },
+            },
+        });
+        state.edit(&host, 1, &add, &Cancel::default()).unwrap();
+
+        let expand = json!({
+            "sequence": 2,
+            "operation": {
+                "kind": "move",
+                "index": 0,
+                "ids": ["a1"],
+                "dx": 0.123456789,
+                "dy": 0.123456789,
+            },
+        });
+        let err = state
+            .edit(&host, 1, &expand, &Cancel::default())
+            .err()
+            .unwrap();
+        assert_eq!(err.code(), Fault::Limit.code());
+        assert_eq!(state.views[&1].history.version, 1);
+        assert_eq!(
+            state.views[&1].history.current().marks[0].points[0],
+            (1.0, 1.0, None)
+        );
+
+        let compact = json!({
+            "sequence": 3,
+            "operation": {
+                "kind": "move",
+                "index": 0,
+                "ids": ["a1"],
+                "dx": 1,
+                "dy": 1,
+            },
+        });
+        state.edit(&host, 1, &compact, &Cancel::default()).unwrap();
+        assert_eq!(
+            state.views[&1].history.current().marks[0].points[0],
+            (2.0, 2.0, None)
+        );
     }
 }

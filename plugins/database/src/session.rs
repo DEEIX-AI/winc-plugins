@@ -103,17 +103,34 @@ fn open(link: &Link, p: &Value) -> Result<(Db, bool)> {
     if !remote.is_object() {
         return Err(host.tr("nofile").to_owned());
     }
-    let reply = host.request(
-        "winc/readFile",
-        json!({"tab":link.tab,"remote":remote,"staged":true}),
-        READ_TIMEOUT,
-        &Default::default(),
-    );
-    let bytes = reply
-        .and_then(|r| {
-            let lease = Lease::parse(&r["content"])?;
-            lease.read(number(&r["content"]["bytes"])?, &Default::default())
-        })
+    let reply = host
+        .request(
+            "winc/readFile",
+            json!({"tab":link.tab,"remote":remote,"staged":true}),
+            READ_TIMEOUT,
+            &Default::default(),
+        )
+        .map_err(|e| {
+            let message = e.to_value(host.messages())["message"].take();
+            reason(host, "unreadable", message.as_str().unwrap_or_default())
+        })?;
+    let size = number(&reply["content"]["bytes"]).map_err(|e| {
+        let message = e.to_value(host.messages())["message"].take();
+        reason(host, "unreadable", message.as_str().unwrap_or_default())
+    })?;
+    if size > sqlite::MAX_BYTES {
+        return Err(reason(
+            host,
+            "unreadable",
+            format!(
+                "file is too large ({} bytes, maximum {} bytes)",
+                grouped(size),
+                grouped(sqlite::MAX_BYTES)
+            ),
+        ));
+    }
+    let bytes = Lease::parse(&reply["content"])
+        .and_then(|lease| lease.read(size, &Default::default()))
         .map_err(|e| {
             let message = e.to_value(host.messages())["message"].take();
             reason(host, "unreadable", message.as_str().unwrap_or_default())
@@ -157,10 +174,10 @@ fn align(table: &mut Value, index: usize, side: &str) {
 fn records(head: Vec<String>, rows: Vec<Vec<Cell>>, max: usize, host: &Host) -> Value {
     let numbers: Vec<bool> = (0..head.len())
         .map(|i| {
-            let mut texts = (rows.iter().filter_map(|row| match &row[i] {
-                Cell::Null => None,
-                Cell::Text(text) => Some(text.parse::<f64>().is_ok()),
-                Cell::Blob(_) => Some(false),
+            let mut texts = (rows.iter().filter_map(|row| match row.get(i) {
+                None | Some(Cell::Null) => None,
+                Some(Cell::Text(text)) => Some(text.parse::<f64>().is_ok()),
+                Some(Cell::Blob(_)) => Some(false),
             }))
             .peekable();
             texts.peek().is_some() && texts.all(|number| number)

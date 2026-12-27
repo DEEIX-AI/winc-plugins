@@ -135,8 +135,10 @@ fn decimate(px: &Pts, py: &Pts) -> (Pts, Pts) {
                 flush(&mut ox, &mut oy, first, last, lo, hi);
             }
             col = None;
-            ox.push(None);
-            oy.push(None);
+            if ox.last().is_some_and(Option::is_some) {
+                ox.push(None);
+                oy.push(None);
+            }
             continue;
         };
         let c = trunc(x);
@@ -161,12 +163,34 @@ fn decimate(px: &Pts, py: &Pts) -> (Pts, Pts) {
     (ox, oy)
 }
 
+fn sample_index(k: usize, n: usize, cap: usize) -> usize {
+    ((k as u128) * ((n - 1) as u128) / ((cap - 1) as u128)) as usize
+}
+
+fn cap_points(px: &Pts, py: &Pts, cap: usize) -> (Pts, Pts) {
+    let n = px.len().min(py.len());
+    if n <= cap || cap < 2 {
+        return (px[..n].to_vec(), py[..n].to_vec());
+    }
+    let mut ox = Vec::with_capacity(cap);
+    let mut oy = Vec::with_capacity(cap);
+    for k in 0..cap {
+        let i = sample_index(k, n, cap);
+        ox.push(px[i]);
+        oy.push(py[i]);
+    }
+    (ox, oy)
+}
+
 fn project(xs: &[Val], ys: &[Val], mx: &Map, my: &Map, bx: BBox) -> (Pts, Pts) {
     let px = mx.many(xs);
     let py = my.many(ys);
     let width = bx.2 - bx.0;
     if px.len() as f64 > 4.0 * width && mx.kind != Kind::Category && monotone(xs) {
         return decimate(&px, &py);
+    }
+    if px.len() > MARK_CAP {
+        return cap_points(&px, &py, MARK_CAP);
     }
     (px, py)
 }
@@ -419,7 +443,7 @@ fn draw_points(
 ) {
     let px = mx.many(&lay.xs);
     let py = my.many(&lay.ys);
-    let n = px.len();
+    let n = px.len().min(py.len());
     let op = if lay.opacity < 1.0 {
         let g = fmt_g(lay.opacity, 6);
         format!(" fill-opacity=\"{g}\" stroke-opacity=\"{g}\"")
@@ -437,7 +461,7 @@ fn draw_points(
             None => &lay.color,
         }
     };
-    if n > MARK_CAP && lay.sizes.is_none() {
+    if n > MARK_CAP && sizes.is_none() {
         let mut order: Vec<String> = Vec::new();
         let mut groups: HashMap<String, Vec<String>> = HashMap::new();
         let mut seen: HashSet<(String, i64, i64)> = HashSet::new();
@@ -469,7 +493,13 @@ fn draw_points(
         }
     } else {
         out.push_str(&format!("<g class=\"points\"{op}>"));
-        for i in 0..n {
+        let count = n.min(MARK_CAP);
+        for k in 0..count {
+            let i = if n > MARK_CAP {
+                sample_index(k, n, MARK_CAP)
+            } else {
+                k
+            };
             let (Some(x), Some(y)) = (px[i], py[i]) else {
                 continue;
             };
@@ -542,7 +572,26 @@ fn draw_area(
             let pb = px.iter().map(|x| x.map(|_| base_px)).collect();
             (px, py, pb)
         }
-        Some(bases) => (mx.many(&lay.xs), my.many(&lay.ys), my.many(bases)),
+        Some(bases) => {
+            let px = mx.many(&lay.xs);
+            let py = my.many(&lay.ys);
+            let pb = my.many(bases);
+            let n = px.len().min(py.len()).min(pb.len());
+            if n > MARK_CAP {
+                let mut ox = Vec::with_capacity(MARK_CAP);
+                let mut oy = Vec::with_capacity(MARK_CAP);
+                let mut ob = Vec::with_capacity(MARK_CAP);
+                for k in 0..MARK_CAP {
+                    let i = sample_index(k, n, MARK_CAP);
+                    ox.push(px[i]);
+                    oy.push(py[i]);
+                    ob.push(pb[i]);
+                }
+                (ox, oy, ob)
+            } else {
+                (px, py, pb)
+            }
+        }
     };
     let mut d = String::new();
     let mut line = String::new();

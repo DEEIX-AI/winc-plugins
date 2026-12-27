@@ -135,7 +135,18 @@ jobs:
         with:
           key: ${{ matrix.target }}
       - name: Build
-        run: cargo build --release --workspace --target "${{ matrix.target }}"
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            export MACOSX_DEPLOYMENT_TARGET=12.0
+          fi
+          while read -r folder binary; do
+            [ -n "$folder" ] || continue
+            echo "::group::$binary"
+            cargo build --release --target "$TARGET" -p "$binary"
+            echo "::endgroup::"
+          done <<< "$PLUGINS"
       - name: Fetch PDFium
         env:
           PDFIUM: ${{ matrix.pdfium }}
@@ -145,7 +156,7 @@ jobs:
           mkdir -p pdfium-src
           curl -fsSL --retry 3 -o pdfium.tgz \
             "https://github.com/bblanchon/pdfium-binaries/releases/download/${PDFIUM_RELEASE}/pdfium-${PDFIUM}.tgz"
-          actual=$(openssl dgst -sha256 pdfium.tgz | awk '{print $NF}')
+          actual=$(openssl dgst -sha256 pdfium.tgz | awk '{print $NF}' | tr -d '\r')
           if [ "$actual" != "$PDFIUM_SHA256" ]; then
             echo "pdfium-${PDFIUM}.tgz has SHA-256 $actual" >&2
             exit 1

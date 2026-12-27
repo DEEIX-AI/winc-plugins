@@ -2,7 +2,7 @@
 
 use crate::Translate;
 use crate::channels::*;
-use crate::plotly_values::{Obj, num_of};
+use crate::plotly_values::{MAX_CELLS, Obj, num_of};
 use crate::py::*;
 use crate::shapes::*;
 use crate::svg::{
@@ -1168,6 +1168,9 @@ impl<'a> VChart<'a> {
             }
             if colors.kind == ColorKind::Seq && r.get("color").is_none() {
                 continue;
+            }
+            if cells.len() >= MAX_CELLS {
+                return None;
             }
             cells.push(Cell {
                 x: cx,

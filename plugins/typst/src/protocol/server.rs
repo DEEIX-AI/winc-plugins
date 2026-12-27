@@ -559,21 +559,35 @@ impl Server {
     }
 
     fn engine(&mut self, serial: u64, msg: Option<Value>, bytes: Vec<u8>, tx: &SyncSender<Event>) {
-        let Some(a) = self.active.as_mut() else {
-            return;
+        let (key, layout, cancelled, doc) = {
+            let Some(a) = self.active.as_ref() else {
+                return;
+            };
+            (
+                a.job.key,
+                a.job.name == LAYOUT,
+                a.cancelled,
+                a.job.params["input"]["document"].as_u64(),
+            )
         };
-        let key = a.job.key;
         if self.workers.get(&key.0).is_none_or(|w| w.serial != serial) {
             return;
         }
         if let Some(path) = msg.as_ref().and_then(|m| m["read"].as_str())
-            && a.job.name == LAYOUT
+            && layout
         {
-            let doc = a.job.params["input"]["document"].as_u64().unwrap();
-            let Some(source) = self.docs.0.get(&doc).filter(|_| !a.cancelled) else {
+            let doc = doc.unwrap();
+            let Some(source) = self.docs.0.get(&doc).filter(|_| !cancelled) else {
                 self.answer_worker(Value::Null);
                 return;
             };
+            let allowed = self.allowed_root(source).is_some_and(|root| {
+                parts::within_root(&root, Path::new(path), source.remote.is_null())
+            });
+            if !allowed {
+                self.answer_worker(json!({"error":"access denied"}));
+                return;
+            }
             let mut target = location(&source.remote["host"], Some(Path::new(path)));
             // A layout that ends without a result leaves only these.
             let files = self.files.entry(key.0).or_default();
@@ -581,19 +595,22 @@ impl Server {
                 files.push(target.clone());
             }
             if let Some(text) = self.docs.included(&target) {
-                self.answer_worker(json!({"text":text}));
+                let reply = json!({"text":text});
+                self.answer_worker(reply);
             } else {
                 target["unsaved"] = json!(true);
                 let tx = tx.clone();
-                a.read = Some(
-                    self.host
-                        .request_then("winc/readFile", target, move |id, reply| {
-                            let answer = reply.unwrap_or_else(
-                                |error| json!({"error":error.to_value(&MESSAGES)["message"]}),
-                            );
-                            let _ = tx.send(Event::File(id, answer));
-                        }),
-                );
+                let read = self
+                    .host
+                    .request_then("winc/readFile", target, move |id, reply| {
+                        let answer = reply.unwrap_or_else(
+                            |error| json!({"error":error.to_value(&MESSAGES)["message"]}),
+                        );
+                        let _ = tx.send(Event::File(id, answer));
+                    });
+                if let Some(a) = self.active.as_mut() {
+                    a.read = Some(read);
+                }
             }
             return;
         }
@@ -698,6 +715,19 @@ impl Server {
             .filter_map(place)
             .filter(|folder| Path::new(&path).starts_with(folder))
             .max_by_key(String::len)
+    }
+
+    /// The containment root for reads requested while compiling `source`.
+    fn allowed_root(&self, source: &Buffer) -> Option<PathBuf> {
+        if let Some(root) = self.root(source) {
+            return Some(PathBuf::from(root));
+        }
+        let doc = if source.remote.is_null() {
+            source.path.as_str()
+        } else {
+            source.remote["path"].as_str()
+        }?;
+        Path::new(doc).parent().map(Path::to_path_buf)
     }
 
     /// Replaces the warnings of a view.

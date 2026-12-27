@@ -171,14 +171,33 @@ impl Doc {
             data: *const c_void,
             size: c_ulong,
         ) -> c_int {
+            if this.is_null() {
+                return 0;
+            }
             // SAFETY: `this` is the first field of the `Writer` passed to `FPDF_SaveAsCopy`.
             let writer = unsafe { &mut *(this as *mut Writer) };
-            let size = size as usize;
-            if writer.failed || writer.output.len() + size > writer.maximum {
+            if writer.failed {
+                return 0;
+            }
+            let Ok(size) = usize::try_from(size) else {
+                writer.failed = true;
+                return 0;
+            };
+            if size == 0 {
+                return 1;
+            }
+            if data.is_null()
+                || writer
+                    .output
+                    .len()
+                    .checked_add(size)
+                    .is_none_or(|n| n > writer.maximum)
+                || writer.output.try_reserve(size).is_err()
+            {
                 writer.failed = true;
                 return 0;
             }
-            // SAFETY: PDFium passes `size` readable bytes.
+            // SAFETY: PDFium passes `size` readable bytes at a non-null pointer.
             writer
                 .output
                 .extend_from_slice(unsafe { std::slice::from_raw_parts(data as *const u8, size) });
@@ -301,11 +320,17 @@ impl Page {
     }
 
     pub fn annot(&self, slot: i32) -> Res<Annot> {
-        Annot::own(unsafe { lib().FPDFPage_GetAnnot(self.raw(), slot) })
+        Annot::own(
+            unsafe { lib().FPDFPage_GetAnnot(self.raw(), slot) },
+            self.clone(),
+        )
     }
 
     pub fn create_annot(&self, subtype: c_int) -> Res<Annot> {
-        Annot::own(unsafe { lib().FPDFPage_CreateAnnot(self.raw(), subtype) })
+        Annot::own(
+            unsafe { lib().FPDFPage_CreateAnnot(self.raw(), subtype) },
+            self.clone(),
+        )
     }
 
     pub fn remove_annot(&self, slot: i32) -> Res<()> {
@@ -395,6 +420,7 @@ pub enum Entry<'a> {
 /// An annotation handle. It is closed when dropped.
 pub struct Annot {
     handle: FPDF_ANNOTATION,
+    _page: Page,
 }
 
 impl Drop for Annot {
@@ -404,9 +430,12 @@ impl Drop for Annot {
 }
 
 impl Annot {
-    fn own(handle: FPDF_ANNOTATION) -> Res<Self> {
+    fn own(handle: FPDF_ANNOTATION, page: Page) -> Res<Self> {
         require(!handle.is_null()).map_err(|_| Failure::Failed)?;
-        Ok(Self { handle })
+        Ok(Self {
+            handle,
+            _page: page,
+        })
     }
 
     pub fn has_key(&self, key: &str) -> bool {
@@ -517,23 +546,42 @@ impl Annot {
 /// A BGRA bitmap over memory that this process owns.
 pub struct Bitmap {
     handle: FPDF_BITMAP,
-    pub pixels: Vec<u8>,
+    pixels: Vec<u8>,
 }
 
 impl Bitmap {
     pub fn new(width: u32, height: u32) -> Res<Self> {
-        let mut pixels = vec![0u8; width as usize * height as usize * 4];
+        require(width > 0 && height > 0)?;
+        let width_i = c_int::try_from(width).map_err(|_| Failure::Invalid)?;
+        let height_i = c_int::try_from(height).map_err(|_| Failure::Invalid)?;
+        let stride = width_i.checked_mul(4).ok_or(Failure::Invalid)?;
+        let len = usize::try_from(width)
+            .ok()
+            .and_then(|w| usize::try_from(height).ok().and_then(|h| w.checked_mul(h)))
+            .and_then(|n| n.checked_mul(4))
+            .ok_or(Failure::Limit)?;
+        let mut pixels = Vec::new();
+        pixels.try_reserve_exact(len).map_err(|_| Failure::Limit)?;
+        pixels.resize(len, 0);
         let handle = unsafe {
             lib().FPDFBitmap_CreateEx(
-                width as c_int,
-                height as c_int,
+                width_i,
+                height_i,
                 BITMAP_BGRA,
                 pixels.as_mut_ptr() as *mut c_void,
-                width as c_int * 4,
+                stride,
             )
         };
         require(!handle.is_null()).map_err(|_| Failure::Failed)?;
         Ok(Self { handle, pixels })
+    }
+
+    pub fn into_pixels(mut self) -> Vec<u8> {
+        if !self.handle.is_null() {
+            unsafe { lib().FPDFBitmap_Destroy(self.handle) };
+            self.handle = null_mut();
+        }
+        std::mem::take(&mut self.pixels)
     }
 
     pub fn fill(&self, width: u32, height: u32, color: u32) {
@@ -588,7 +636,10 @@ impl Bitmap {
 
 impl Drop for Bitmap {
     fn drop(&mut self) {
-        unsafe { lib().FPDFBitmap_Destroy(self.handle) };
+        if !self.handle.is_null() {
+            unsafe { lib().FPDFBitmap_Destroy(self.handle) };
+            self.handle = null_mut();
+        }
     }
 }
 
