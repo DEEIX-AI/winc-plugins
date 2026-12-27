@@ -1,8 +1,4 @@
-//! Agents on an SSH host: the `ssh` command lines, a probe of the host, installing agents into a
-//! cache folder on the host, and deleting files there.
-//!
-//! Every command goes through the local `ssh` program with the target as Winc shows it. The
-//! remote command is handed to the login shell of the host, which starts `sh` with a script.
+//! Run agents and manage their files on SSH hosts and in WSL distributions.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -48,7 +44,7 @@ pub fn sq(word: &str) -> String {
     out
 }
 
-/// The local folder where `ssh` terminals start.
+/// The local folder where remote terminals start.
 pub fn local_dir() -> String {
     std::env::current_dir()
         .unwrap_or_default()
@@ -179,6 +175,19 @@ fn control_path() -> Option<String> {
         .then(|| format!("{}/winc-%C", text.replace('%', "%%")))
 }
 
+/// Start in the distribution's home directory so WSL need not translate the plugin path.
+/// Unlike SSH, --exec does not start the user's shell.
+fn invocation(target: &str, tty: bool, script: &str) -> (&'static str, Vec<String>) {
+    let command = format!("exec sh -c {}", sq(script));
+    if let Some(distro) = target.strip_prefix("wsl=") {
+        let login = format!(r#"exec "${{SHELL:-/bin/sh}}" -l -c {}"#, sq(&command));
+        let args = ["~", "-d", distro, "--exec", "sh", "-c", &login];
+        ("wsl.exe", args.into_iter().map(str::to_owned).collect())
+    } else {
+        ("ssh", ssh_args(target, tty, &command))
+    }
+}
+
 /// The arguments of `ssh` that run the remote command `script` on `target`.
 fn ssh_args(target: &str, tty: bool, script: &str) -> Vec<String> {
     let (host, port) = split_target(target);
@@ -196,14 +205,8 @@ fn ssh_args(target: &str, tty: bool, script: &str) -> Vec<String> {
     }
     args.push("--".to_owned());
     args.push(host);
-    args.push(login_command(script));
+    args.push(format!("$SHELL -l -c {}", sq(script)));
     args
-}
-
-/// The remote command that runs the POSIX shell script `script` with the `PATH` of the login
-/// shell of the user.
-fn login_command(script: &str) -> String {
-    format!("$SHELL -l -c {}", sq(&format!("exec sh -c {}", sq(script))))
 }
 
 fn valid_name(name: &str) -> bool {
@@ -235,9 +238,10 @@ pub fn wrap(target: &str, dir: &str, launch: &Launch) -> Launch {
         .map(|word| sq(word))
         .collect();
     script.push_str(&format!("exec {}", words.join(" ")));
+    let (program, args) = invocation(target, false, &script);
     Launch {
-        program: "ssh".to_owned(),
-        args: ssh_args(target, false, &script),
+        program: program.to_owned(),
+        args,
         env: Vec::new(),
         input,
     }
@@ -266,10 +270,12 @@ pub fn terminal_argv(
     command: &str,
     env: &[(String, String)],
 ) -> Vec<String> {
-    let script = terminal_script(dir, env, &format!("sh -c {}", sq(command)));
-    std::iter::once("ssh".to_owned())
-        .chain(ssh_args(target, true, &script))
-        .collect()
+    words_argv(
+        target,
+        dir,
+        &["sh".into(), "-c".into(), command.into()],
+        env,
+    )
 }
 
 /// The program and arguments of a local terminal that runs the program `words` in the folder
@@ -282,9 +288,8 @@ pub fn words_argv(
 ) -> Vec<String> {
     let line: Vec<String> = words.iter().map(|word| sq(word)).collect();
     let script = terminal_script(dir, env, &line.join(" "));
-    std::iter::once("ssh".to_owned())
-        .chain(ssh_args(target, true, &script))
-        .collect()
+    let (program, args) = invocation(target, true, &script);
+    std::iter::once(program.to_owned()).chain(args).collect()
 }
 
 /// How a remote script ended.
@@ -301,15 +306,24 @@ fn exec(target: &str, script: &str) -> Result<Ended, String> {
     if !valid_host(&host) {
         return Err("Invalid SSH host.".to_owned());
     }
-    let mut command = Command::new("ssh");
+    let (program, args) = invocation(target, false, &format!("echo '{MARK}'; {script}"));
+    let mut command = Command::new(program);
     hide_console(&mut command);
+    if program == "wsl.exe" {
+        command.env("WSL_UTF8", "1");
+    }
     let output = command
-        .args(ssh_args(target, false, &format!("echo '{MARK}'; {script}")))
+        .args(args)
         .stdin(Stdio::null())
         .output()
         .map_err(|error| error.to_string())?;
     let out = String::from_utf8_lossy(&output.stdout);
     let printed = out.split_once(&format!("{MARK}\n"));
+    // WSL can report startup errors on stdout before the script prints its marker.
+    if program == "wsl.exe" && printed.is_none() && !output.status.success() {
+        let err = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("{}\n{}", out.trim(), err.trim()).trim().to_owned());
+    }
     Ok(Ended {
         code: output.status.code().unwrap_or(-1),
         out: printed.map_or(&*out, |(_, printed)| printed).to_owned(),
@@ -701,6 +715,29 @@ mod tests {
         }
         assert!(matches!(mode, Mode::Plain), "unterminated quote in {word}");
         out
+    }
+
+    #[test]
+    fn wsl_agent_and_terminals_use_the_workspace_distribution_and_keep_keys_off_argv() {
+        let target = "wsl=Ubuntu-24.04";
+        let dir = "/home/user/my project";
+        let agent = Launch {
+            program: "agent".into(),
+            args: vec!["--acp".into()],
+            env: vec![("API_KEY".into(), "private-value".into())],
+            input: String::new(),
+        };
+        let launch = wrap(target, dir, &agent);
+        assert_eq!(launch.program, "wsl.exe");
+        assert_eq!(&launch.args[..4], ["~", "-d", "Ubuntu-24.04", "--exec"]);
+        assert_eq!(launch.input, "private-value\n");
+        assert!(!launch.args.iter().any(|arg| arg.contains("private-value")));
+        for argv in [
+            terminal_argv(target, dir, "pwd", &[]),
+            words_argv(target, dir, &["login".into()], &[]),
+        ] {
+            assert_eq!(&argv[..5], ["wsl.exe", "~", "-d", "Ubuntu-24.04", "--exec"]);
+        }
     }
 
     #[test]
