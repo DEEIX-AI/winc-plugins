@@ -8,8 +8,6 @@ use crate::diffstat::line_stats;
 const MAX_DIFFS: usize = 5;
 /// The distance from the left edge of a tool row to its title, where the details start.
 pub(super) const DETAIL_INDENT: u32 = 28;
-/// The colour of a command line. It comes from the theme and is legible on light and dark ones.
-const COMMAND_COLOUR: &str = "ansi:magenta";
 
 /// The last `count` lines of `text`, without the blank lines at its end.
 fn last_lines(text: &str, count: usize) -> &str {
@@ -21,16 +19,18 @@ fn last_lines(text: &str, count: usize) -> &str {
     &text[start..]
 }
 
-/// The end of the output as muted monospaced text. A first line of three dots stands for the lines left out.
+/// The end of the output in a crisp subtle code block. A first line of three dots stands for
+/// omitted lines.
 fn output_node(state: &State, text: &str) -> Value {
     let whole = text.trim_end();
     let tail = relative(state, last_lines(text, TAIL_LINES));
     let start = tail.ceil_char_boundary(tail.len().saturating_sub(MAX_TOOL_TEXT));
     let more = relative(state, whole).len() > tail.len() - start;
     let dots = if more { "…\n" } else { "" };
-    let mut node = mono(&format!("{dots}{}", &tail[start..]));
-    node["muted"] = json!(true);
-    node
+    json!({
+        "type": "code",
+        "text": format!("{dots}{}", &tail[start..]),
+    })
 }
 
 /// The text without the code fence around it.
@@ -83,10 +83,13 @@ fn says_command(state: &State, tool: &Tool) -> bool {
     tool.kind == "execute" && commands(state, tool, &tool.title).is_empty()
 }
 
-/// A command line as monospaced text in its own colour.
+/// A command line in a clean shell code block.
 fn command_node(line: &str) -> Value {
-    let spans = [span(cut(line, MAX_TEXT), Some(COMMAND_COLOUR))];
-    json!({"type": "text", "mono": true, "spans": spans})
+    json!({
+        "type": "code",
+        "language": "sh",
+        "text": cut(line, MAX_TEXT),
+    })
 }
 
 /// Whether `title` names the only file that a tool call changes.
@@ -137,15 +140,21 @@ fn tool_details(
     (title, short): (&str, &str),
 ) -> Vec<Value> {
     let mut children = Vec::new();
+    let mut shown_commands: Vec<String> = Vec::new();
     if short != title {
-        children.push(if says_command(state, tool) {
-            command_node(title)
+        if says_command(state, tool) {
+            shown_commands.push(title.trim().to_owned());
+            children.push(command_node(title));
         } else {
-            mono(title)
-        });
+            children.push(mono(title));
+        }
     }
     for command in commands(state, tool, &tool.title) {
-        children.push(command_node(&relative(state, command)));
+        let rel = relative(state, command);
+        if !shown_commands.iter().any(|seen| seen == rel.trim()) {
+            shown_commands.push(rel.trim().to_owned());
+            children.push(command_node(&rel));
+        }
     }
     let text = tool_text(tool, unfenced);
     if !text.trim().is_empty() {
@@ -381,11 +390,12 @@ pub(super) fn tool_node(ctx: &Ctx, state: &State, at: usize, tool: &Tool) -> Val
     let toggle = format!("tt:{at}");
     let click = (!details.is_empty()).then_some(toggle.as_str());
     let tip: String = title.chars().take(500).collect();
-    let colour = match tool.status.as_str() {
-        "failed" => Some("ansi:red"),
-        _ => is_command.then_some(COMMAND_COLOUR),
+    let title_span = match tool.status.as_str() {
+        "failed" => span(short, Some("ansi:red")),
+        "completed" => json!({"text": short, "dim": true}),
+        _ => span(short, None),
     };
-    let mut spans = vec![span(short, colour)];
+    let mut spans = vec![title_span];
     spans.extend(counts);
     let mut text = json!({"type": "text", "spans": spans});
     if is_command {

@@ -353,6 +353,25 @@ pub fn exited(ctx: &Ctx, winc_id: u64) {
     }
 }
 
+/// Kills every live terminal of the session so a stuck command ends right away on Stop.
+pub fn kill_all(ctx: &Ctx) {
+    let ids: Vec<u64> = ctx
+        .lock()
+        .terminals
+        .iter()
+        .filter_map(|term| term.winc)
+        .collect();
+    if ids.is_empty() {
+        return;
+    }
+    let host = ctx.host.clone();
+    thread::spawn(move || {
+        for id in ids {
+            let _ = winc::kill_terminal(&host, &Cancel::default(), id);
+        }
+    });
+}
+
 /// Releases terminals of an agent that is gone. Programs still running end.
 pub fn release_all(ctx: &Ctx, ids: Vec<u64>) {
     if ids.is_empty() {

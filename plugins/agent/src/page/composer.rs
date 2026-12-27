@@ -25,23 +25,34 @@ fn selects_node(state: &State) -> Value {
     json!({"type": "box", "direction": "row", "gap": SELECT_GAP, "children": controls})
 }
 
+/// Shortens the displayed selected label so model + thinking + mode stay on one composer row.
+fn compact_label(label: &str) -> String {
+    let text = label
+        .split_once(" (")
+        .map_or(label, |(head, _)| head)
+        .trim();
+    let text = text
+        .split_once(": ")
+        .filter(|(prefix, rest)| !rest.is_empty() && prefix.chars().count() <= 16)
+        .map_or(text, |(_, rest)| rest.trim());
+    cut_line(text, 24)
+}
+
 fn select_node(at: usize, choice: &Choice) -> Value {
-    let mut names: Vec<&str> = choice
+    let mut names: Vec<String> = choice
         .values
         .iter()
         .take(MAX_DROPDOWN)
-        .map(|(value, name)| if name.is_empty() { value } else { name }.as_str())
+        .map(|(value, name)| if name.is_empty() { value } else { name }.clone())
         .collect();
     let current = choice.index().filter(|index| *index < names.len());
     let tooltip = match current {
         Some(index) => format!("{}: {}", choice.name, names[index]),
         None => choice.name.clone(),
     };
-    // The chosen value stands without its remark in brackets, so that the controls fit on a line.
-    if let Some(index) = current
-        && let Some((name, _)) = names[index].split_once(" (")
-    {
-        names[index] = name;
+    // Keep the closed compact pill short so all controls stay on a single line.
+    if let Some(index) = current {
+        names[index] = compact_label(&names[index]);
     }
     json!({
         "type": "select",

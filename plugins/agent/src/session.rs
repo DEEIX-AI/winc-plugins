@@ -33,8 +33,10 @@ const CLIENT_NAME: &str = "winc-agent";
 /// checked.
 const QUIET_AFTER: Duration = Duration::from_millis(800);
 const QUIET_POLL: Duration = Duration::from_millis(200);
-/// How long after Stop another Stop ends an agent that is still working on the turn.
-const STOP_WAIT: Duration = Duration::from_secs(5);
+/// How long after Stop a stuck agent is restarted automatically if it ignores `session/cancel`.
+const STOP_WAIT: Duration = Duration::from_secs(4);
+/// Minimum gap before a second Stop click forces an immediate restart.
+const STOP_FORCE_DEBOUNCE: Duration = Duration::from_millis(300);
 /// How often the dots of the working line change.
 const TICK: Duration = Duration::from_millis(400);
 
@@ -1128,7 +1130,7 @@ fn finish_turn(
     }
 }
 
-/// Cancels the running turn.
+/// Cancels the running turn and aborts any live plugin terminals.
 fn cancel_turn(ctx: &Ctx) {
     let (conn, session, waiting) = {
         let mut state = ctx.lock();
@@ -1142,16 +1144,17 @@ fn cancel_turn(ctx: &Ctx) {
         )
     };
     answer_cancelled(waiting);
+    terminals::kill_all(ctx);
     page::touch(ctx, &[Dirty::Chat, Dirty::Status, Dirty::Actions]);
     if let (Some(conn), Some(session)) = (conn, session) {
         conn.notify("session/cancel", json!({"sessionId": session}));
     }
 }
 
-/// Ends the running turn and pauses the queued messages. An agent that is still working on the
-/// turn [`STOP_WAIT`] after the first call is started again.
+/// Ends the running turn and pauses the queued messages. Clicking Stop a second time, or waiting
+/// [`STOP_WAIT`] without the agent ending the turn, restarts the stuck agent automatically.
 pub fn stop(ctx: &Ctx) {
-    let stuck = {
+    let (force, watch) = {
         let mut state = ctx.lock();
         if !state.prompting {
             drop(state);
@@ -1160,18 +1163,44 @@ pub fn stop(ctx: &Ctx) {
         }
         state.send_now = None;
         state.paused = state.next_id;
-        let first = *state.stop_sent.get_or_insert_with(Instant::now);
-        let stuck = first.elapsed() >= STOP_WAIT;
-        if stuck {
-            let text = ctx.tr(NOTICE_STOPPED);
-            notice(&mut state, text, "warning");
+        match state.stop_sent {
+            Some(first) if first.elapsed() >= STOP_FORCE_DEBOUNCE => {
+                let text = ctx.tr(NOTICE_STOPPED);
+                notice(&mut state, text, "warning");
+                (true, None)
+            }
+            Some(_) => (false, None),
+            None => {
+                let started = Instant::now();
+                state.stop_sent = Some(started);
+                (false, Some((state.generation, started)))
+            }
         }
-        stuck
     };
-    if stuck {
+    if force {
         restart(ctx);
-    } else {
-        cancel_turn(ctx);
+        return;
+    }
+    cancel_turn(ctx);
+    if let Some((generation, started)) = watch {
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            thread::sleep(STOP_WAIT);
+            let stuck = {
+                let mut state = ctx.lock();
+                let still_stuck = state.generation == generation
+                    && state.prompting
+                    && state.stop_sent == Some(started);
+                if still_stuck {
+                    let text = ctx.tr(NOTICE_STOPPED);
+                    notice(&mut state, text, "warning");
+                }
+                still_stuck
+            };
+            if stuck {
+                restart(&ctx);
+            }
+        });
     }
 }
 

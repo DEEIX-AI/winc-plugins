@@ -136,7 +136,7 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
             let known = children.last_mut().filter(|_| calls);
             match known.and_then(|calls| calls["children"].as_array_mut()) {
                 Some(rows) => rows.push(node),
-                None => children.push(json!({"type": "box", "gap": 0, "children": [node]})),
+                None => children.push(json!({"type": "box", "gap": 2, "children": [node]})),
             }
             calls = true;
             continue;
@@ -153,7 +153,12 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
                 }
                 while let Some(part) = items.get(at) {
                     match part {
-                        Item::Context(labels) => inside.push(muted(labels.join(", "))),
+                        Item::Context(labels) => inside.push(json!({
+                            "type": "text",
+                            "mono": true,
+                            "muted": true,
+                            "text": labels.join("  ·  "),
+                        })),
                         Item::Image {
                             pic, user: true, ..
                         } => inside.push(message_image(ctx, state, pic, true)),
@@ -161,7 +166,7 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
                     }
                     at += 1;
                 }
-                json!({"type": "box", "selected": true, "gap": 6, "children": inside})
+                json!({"type": "box", "style": "card", "gap": 6, "children": inside})
             }
             Item::Agent { text, .. } | Item::Thought { text, .. } if text.trim().is_empty() => {
                 continue;
@@ -216,7 +221,7 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
         "id": chat_id(state),
         "grow": true,
         "anchor": "end",
-        "gap": 8,
+        "gap": 10,
         "children": children,
     });
     if root && chat_empty(state) && !chat_compact(state) && !custom_setup_shown(state) {

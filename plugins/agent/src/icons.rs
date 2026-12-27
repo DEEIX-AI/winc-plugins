@@ -164,12 +164,12 @@ pub fn spacer(width: u32, height: u32) -> Value {
 /// A fixed-width indicator with the full connection status on hover.
 pub fn dot(colour: &str, status: &str) -> Value {
     let source = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 28"><circle cx="6" cy="14" r="4" fill="{colour}"/></svg>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 28"><circle cx="5" cy="14" r="3.2" fill="{colour}"/></svg>"#
     );
     let tip: String = status.chars().take(500).collect();
     json!({
-        "type": "svg", "source": source, "width": 12, "height": 28, "alt": tip,
-        "hotspots": [{"x": 0, "y": 0, "w": 12, "h": 28, "tooltip": tip}],
+        "type": "svg", "source": source, "width": 10, "height": 28, "alt": tip,
+        "hotspots": [{"x": 0, "y": 0, "w": 10, "h": 28, "tooltip": tip}],
     })
 }
 

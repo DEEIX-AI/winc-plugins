@@ -99,15 +99,15 @@ const PLAN_HEIGHT: u32 = 160;
 /// The height of the text and of the input on a permission request. A longer one scrolls.
 const REQUEST_HEIGHT: u32 = 240;
 /// The lines of terminal output shown on a tool call.
-const TAIL_LINES: usize = 4;
+const TAIL_LINES: usize = 8;
 /// Display width in text columns of the title of a tool call with its line counts, and of the
 /// name of a changed file.
-const TOOL_WIDTH: usize = 44;
+const TOOL_WIDTH: usize = 34;
 const FILE_WIDTH: usize = 34;
 /// Display width of the longest permission option that fits on a button.
 const OPTION_WIDTH: usize = 26;
-/// Characters of a command line in the row of a tool call.
-const COMMAND_WIDTH: usize = 42;
+/// Characters of a command line in the single-line summary row of a tool call.
+const COMMAND_WIDTH: usize = 30;
 /// How long changes are collected before the page is updated.
 const FLUSH_DELAY: Duration = Duration::from_millis(50);
 /// The categories of session options that get a control.
@@ -474,6 +474,7 @@ fn relative(state: &State, text: &str) -> String {
     if root.is_empty() {
         return text.to_owned();
     }
+    let text = strip_cd_prefix(text, root);
     let mut shown = String::new();
     let mut from = 0;
     for (at, _) in text.match_indices(root) {
@@ -498,6 +499,41 @@ fn relative(state: &State, text: &str) -> String {
     }
     shown.push_str(&text[from..]);
     shown
+}
+
+/// Drops a redundant leading `cd <root> && ` from shell command display text.
+fn strip_cd_prefix<'a>(text: &'a str, root: &str) -> &'a str {
+    let trimmed = text.trim_start();
+    let Some(after_cd) = trimmed.strip_prefix("cd ") else {
+        return text;
+    };
+    let after_cd = after_cd.trim_start();
+    let rest = after_cd
+        .strip_prefix(root)
+        .or_else(|| {
+            after_cd
+                .strip_prefix('\'')
+                .and_then(|s| s.strip_prefix(root))
+                .and_then(|s| s.strip_prefix('\''))
+        })
+        .or_else(|| {
+            after_cd
+                .strip_prefix('"')
+                .and_then(|s| s.strip_prefix(root))
+                .and_then(|s| s.strip_prefix('"'))
+        });
+    let Some(rest) = rest else {
+        return text;
+    };
+    let rest = rest
+        .strip_prefix(std::path::is_separator)
+        .unwrap_or(rest)
+        .trim_start();
+    rest.strip_prefix("&&")
+        .or_else(|| rest.strip_prefix(';'))
+        .map(str::trim_start)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(text)
 }
 
 /// The first line of `text`, cut at `width` characters.
