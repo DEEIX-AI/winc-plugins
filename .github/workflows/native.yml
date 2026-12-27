@@ -21,6 +21,7 @@ env:
   PLUGINS: |
     typst winc-typst
     image-annotator winc-image-annotator
+    markdown-list-colors winc-markdown-list-colors
     pdfium winc-pdfium
     ipynb winc-ipynb
     database winc-database

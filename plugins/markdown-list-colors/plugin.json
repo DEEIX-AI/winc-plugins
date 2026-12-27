@@ -1,0 +1,100 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "code",
+  "license": "MIT",
+  "id": "winc.markdown-list-colors",
+  "name": "%plugin.name%",
+  "version": "1.0.0",
+  "winc": ">=0.4.0",
+  "description": "%plugin.description%",
+  "categories": ["languages"],
+  "permissions": [
+    "file",
+    {
+      "kind": "process",
+      "command": "${plugin:dir}/.winc-bin/winc-markdown-list-colors"
+    },
+    {
+      "kind": "process",
+      "command": "${plugin:dir}/.winc-bin/winc-markdown-list-colors.exe"
+    }
+  ],
+  "main": {
+    "command": {
+      "macos": "${plugin:dir}/.winc-bin/winc-markdown-list-colors",
+      "linux": "${plugin:dir}/.winc-bin/winc-markdown-list-colors",
+      "windows": "${plugin:dir}/.winc-bin/winc-markdown-list-colors.exe"
+    },
+    "platforms": [
+      "macos",
+      "linux",
+      "windows"
+    ],
+    "documents": [
+      "markdown"
+    ]
+  },
+  "contributes": {
+    "settings": [
+      {
+        "key": "unordered",
+        "title": "%setting.unordered%",
+        "description": "%setting.description%",
+        "type": "choice",
+        "options": [
+          "keyword",
+          "number",
+          "function",
+          "string",
+          "type",
+          "property",
+          "decorator",
+          "comment",
+          "off"
+        ],
+        "optionLabels": [
+          "%color.keyword%",
+          "%color.number%",
+          "%color.function%",
+          "%color.string%",
+          "%color.type%",
+          "%color.property%",
+          "%color.decorator%",
+          "%color.comment%",
+          "%color.off%"
+        ],
+        "default": "keyword"
+      },
+      {
+        "key": "ordered",
+        "title": "%setting.ordered%",
+        "description": "%setting.description%",
+        "type": "choice",
+        "options": [
+          "keyword",
+          "number",
+          "function",
+          "string",
+          "type",
+          "property",
+          "decorator",
+          "comment",
+          "off"
+        ],
+        "optionLabels": [
+          "%color.keyword%",
+          "%color.number%",
+          "%color.function%",
+          "%color.string%",
+          "%color.type%",
+          "%color.property%",
+          "%color.decorator%",
+          "%color.comment%",
+          "%color.off%"
+        ],
+        "default": "number"
+      }
+    ]
+  }
+}

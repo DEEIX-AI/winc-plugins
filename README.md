@@ -97,6 +97,7 @@ Python 3 with `ipykernel`. Pull Requests & Issues needs `gh` or `glab`. Agent ne
 
 | Plugin                 | Id                     | What it adds                                                |
 | ---------------------- | ---------------------- | ----------------------------------------------------------- |
+| Markdown List Colors   | `winc.markdown-list-colors` | Color bullets and numbers separately in Markdown source |
 | PNG Image Editor       | `winc.image-annotator` | Draw and write on PNG images, merged into the image on save |
 | ipynb Notebook         | `winc.ipynb`           | Open, edit and run notebooks with a local Jupyter kernel    |
 | Better PDF             | `winc.pdfium`          | Read, search and annotate PDF files                         |
@@ -171,7 +172,7 @@ Winc 按官方插件列表中的版本安装和检查更新，并提示插件弃
 
 ### 插件
 
-语言插件、运行时与构建工具、其他工具和文档插件共 50 个，列表见上文英文部分的四张表。每个插件把运行、构建、
+语言插件、运行时与构建工具、其他工具和文档插件共 51 个，列表见上文英文部分的四张表。每个插件把运行、构建、
 测试、检查等主要操作放在标签下方的插件栏中，插件栏只显示适用于当前文件和项目的按钮。全部命令也都在
 菜单和命令面板中，语言插件仍保留运行当前文件的 `ctrl+alt+n` 快捷键。项目命令只在项目含有对应文件时
 出现，例如 `Cargo.toml` 或 `pom.xml`。

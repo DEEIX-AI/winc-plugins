@@ -1,0 +1,16 @@
+{
+  "plugin.name": "Markdown 列表配色",
+  "plugin.description": "在 Markdown 源码中分别设置无序列表符号和有序列表编号的颜色。",
+  "setting.unordered": "无序列表符号",
+  "setting.ordered": "有序列表编号",
+  "setting.description": "使用当前主题的语法颜色。选择“关闭”可保留原有颜色。",
+  "color.keyword": "关键字",
+  "color.number": "数字",
+  "color.function": "函数",
+  "color.string": "字符串",
+  "color.type": "类型",
+  "color.property": "属性",
+  "color.decorator": "装饰器",
+  "color.comment": "注释",
+  "color.off": "关闭"
+}

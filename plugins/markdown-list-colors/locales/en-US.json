@@ -1,0 +1,16 @@
+{
+  "plugin.name": "Markdown List Colors",
+  "plugin.description": "Color bullets and numbers separately in Markdown source.",
+  "setting.unordered": "Unordered list markers",
+  "setting.ordered": "Ordered list markers",
+  "setting.description": "Pick a syntax color from the active theme. Choose Off to keep the original color.",
+  "color.keyword": "Keyword",
+  "color.number": "Number",
+  "color.function": "Function",
+  "color.string": "String",
+  "color.type": "Type",
+  "color.property": "Property",
+  "color.decorator": "Decorator",
+  "color.comment": "Comment",
+  "color.off": "Off"
+}
