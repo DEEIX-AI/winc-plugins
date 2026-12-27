@@ -442,6 +442,11 @@ impl Native {
         }
         match node {
             Node::Text(_) | Node::ErrorOutput(_) => {
+                let tone = match node {
+                    Node::ErrorOutput(_) => Some("error"),
+                    Node::Text(t) if t.stream.as_deref() == Some("stderr") => Some("warning"),
+                    _ => None,
+                };
                 let mut spans = match node {
                     Node::ErrorOutput(e) => Self::traceback(e),
                     Node::Text(t) => t.spans.clone(),
@@ -475,7 +480,11 @@ impl Native {
                         }
                     })
                     .collect();
-                Ok(json!({"type": "text", "mono": true, "spans": pieces}))
+                let mut out = json!({"type": "text", "mono": true, "spans": pieces});
+                if let Some(tone) = tone {
+                    out.set("tone", tone);
+                }
+                Ok(out)
             }
             Node::CodeBlock(block) => {
                 if util::chars(&block.text) > 2000 {
@@ -559,11 +568,11 @@ impl Native {
                 if let Some(fallback) = &card.fallback {
                     children.push(self.convert(images, fallback, depth + 1)?);
                 }
-                children.push(button(
-                    &name,
-                    tr(if card.trusted { "browser" } else { "safe" }),
-                ));
-                Ok(boxed(children))
+                children.push(
+                    button(&name, tr(if card.trusted { "browser" } else { "safe" }))
+                        .with("icon", "winc:export"),
+                );
+                Ok(boxed(children).with("style", "card").with("gap", 8))
             }
             Node::Label(label) => Ok(text(&label.text)),
             Node::UnsupportedWidget(w) => Ok(text(&w.text).with("muted", true)),

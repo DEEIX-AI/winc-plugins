@@ -342,6 +342,7 @@ pub struct Page {
     pub selected: Option<String>,
     pub usage: (usize, usize, usize, usize),
     pub editors: usize,
+    pub rendered: bool,
 }
 
 impl Page {
@@ -410,6 +411,7 @@ impl Page {
             selected: None,
             usage: (0, 0, 0, 0),
             editors: 0,
+            rendered: false,
         }
     }
 
@@ -480,7 +482,8 @@ impl Page {
             ]),
         ])
         .with("id", "stdin")
-        .with("gap", 4)
+        .with("style", "card")
+        .with("gap", 8)
     }
 
     /// 为正在运行的单元格中内核的输入请求打开一个提问。没有单元格在运行，或有多个在运行时不提问。
@@ -687,12 +690,26 @@ impl Page {
         }
     }
 
+    pub fn is_busy(&self) -> bool {
+        matches!(self.state, "starting" | "restarting" | "busy")
+            || self.preparing
+            || self.has_queue()
+            || !self.session.running.is_empty()
+    }
+
+    pub fn refresh_header(&self, env: &Env) {
+        if !self.closed && self.rendered {
+            self.update(env, "header", self.header());
+        }
+    }
+
     pub fn status(&mut self, env: &mut Env, state: &'static str) {
         if self.closed || state == self.state {
             return;
         }
         self.state = state;
         self.report_status(env);
+        self.refresh_header(env);
     }
 
     /// 在此标签页位于前台时，把状态文本告知 Winc。
@@ -822,20 +839,20 @@ impl Page {
         } else if let Some((action, key)) = name.and_then(|n| self.actions.get(n)).cloned() {
             self.cell_event(env, &action, &key, method, &params["value"]);
         } else if method == "winc/click"
-            && name.is_some_and(|n| {
-                [
-                    "add",
-                    "addMarkdown",
-                    "prevPage",
-                    "nextPage",
-                    "nextPageEnd",
-                    "jump",
-                    "undo",
-                ]
-                .contains(&n)
+            && let Some(action) = name.and_then(|n| match n {
+                "add" | "addMarkdown" | "prevPage" | "nextPage" | "nextPageEnd" | "jump"
+                | "undo" => Some(n),
+                "hdr.runAll" => Some("run-all"),
+                "hdr.interrupt" => Some("interrupt"),
+                "hdr.restart" => Some("restart"),
+                "hdr.clearAll" => Some("clear-all"),
+                "hdr.kernel" => Some("choose"),
+                "hdr.add" => Some("insert-code"),
+                "hdr.addMarkdown" => Some("insert-markdown"),
+                _ => None,
             })
         {
-            self.command(env, name.unwrap_or_default());
+            self.command(env, action);
         } else {
             self.widget(env, name, method, params);
         }
@@ -931,9 +948,20 @@ impl Page {
                 let last = self.removed.pop();
                 self.restore(env, last);
             }
-            "add" | "addMarkdown" => {
-                let kind = if action == "add" { "code" } else { "markdown" };
-                let at = self.book().cells.len();
+            "add" | "addMarkdown" | "insert-code" | "insert-markdown" => {
+                let kind = if matches!(action, "add" | "insert-code") {
+                    "code"
+                } else {
+                    "markdown"
+                };
+                let at = if matches!(action, "insert-code" | "insert-markdown") {
+                    self.selected
+                        .as_deref()
+                        .and_then(|k| self.book().index(k))
+                        .map_or(self.book().cells.len(), |i| i + 1)
+                } else {
+                    self.book().cells.len()
+                };
                 if let Ok(new) = self.book_mut().insert_cell(at, kind, "") {
                     if kind == "markdown" {
                         self.editing.insert(new.clone());
@@ -1528,13 +1556,14 @@ impl Page {
         self.specs = spec::list();
         let name = self.kernel.clone();
         if !self.specs.contains_key(&name) {
+            self.preparing = false;
             self.status(env, "dead");
+            self.refresh_header(env);
             env.notice(if self.kernel == "python3" {
                 "pythonMissing"
             } else {
                 "missing"
             });
-            self.preparing = false;
             return Some(false);
         }
         let Some(spec) = spec::find_all().remove(&name) else {
@@ -1560,7 +1589,9 @@ impl Page {
 
     /// 内核无法启动。返回 false。
     fn ensure_failed(&mut self, env: &mut Env) -> bool {
+        self.preparing = false;
         self.status(env, "dead");
+        self.refresh_header(env);
         if self
             .specs
             .get(&self.kernel)
@@ -1570,7 +1601,6 @@ impl Page {
         } else {
             env.say("startFailed", &[("kernel", self.kernel_title())]);
         }
-        self.preparing = false;
         false
     }
 
@@ -1611,8 +1641,9 @@ impl Page {
     }
 
     fn ensure_finished(&mut self, env: &mut Env, job: u64) {
-        self.status(env, "idle");
         self.preparing = false;
+        self.status(env, "idle");
+        self.refresh_header(env);
         self.ensure_done(env, job, true);
     }
 
@@ -1842,6 +1873,7 @@ impl Page {
             self.pending.extend(visible);
             self.queue = None;
             self.flush(env);
+            self.refresh_header(env);
         }
     }
 
@@ -1882,6 +1914,7 @@ impl Page {
         for key in refresh {
             self.refresh_menu(env, &key);
         }
+        self.refresh_header(env);
     }
 
     // 任务
@@ -2006,6 +2039,7 @@ impl Page {
         if queue.is_some() {
             self.finish_execute(env, id);
         } else {
+            self.refresh_header(env);
             self.finish_job(env, id);
         }
     }
@@ -2034,6 +2068,7 @@ impl Page {
         }
         self.flush(env);
         self.dirty(env, false);
+        self.refresh_header(env);
         self.finish_job(env, id);
     }
 
@@ -2206,6 +2241,7 @@ impl Page {
             _ => env.notice("pickerFailed"),
         }
         self.preparing = false;
+        self.refresh_header(env);
         self.finish_job(env, job);
     }
 }

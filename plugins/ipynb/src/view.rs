@@ -60,6 +60,7 @@ fn icon_button(id: &str, action: &str) -> Value {
     button(id, tr(action))
         .with("icon", icon(action))
         .with("compact", true)
+        .with("subtle", true)
         .with("tooltip", tr(action))
 }
 
@@ -70,19 +71,13 @@ pub fn drawing(width: i64, height: i64, body: &str) -> Value {
     json!({"type": "svg", "width": width, "height": height, "source": source})
 }
 
-/// 图标居中，整格都可点击。节点标识用于局部更新，热点标识用于点击。
-fn cell_icon(id: &str, tip: &str, body: &str, selected: bool) -> Value {
-    let colour = if selected { r##"color="#4285f4""## } else { "" };
-    let body = format!(
-        r#"<g transform="translate(6 6)" {colour} fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">{body}</g>"#
-    );
-    drawing(GUTTER, GUTTER, &body)
-        .with("id", id)
-        .with("alt", tip)
-        .with(
-            "hotspots",
-            json!([{"id": id, "tooltip": tip, "x": 0, "y": 0, "w": GUTTER, "h": GUTTER}]),
-        )
+/// 顶栏操作分组之间的 1px 竖向细分隔线。
+fn vsep() -> Value {
+    drawing(
+        1,
+        GUTTER,
+        r#"<line x1="0.5" y1="7" x2="0.5" y2="21" stroke="currentColor" stroke-opacity=".18" stroke-width="1"/>"#,
+    )
 }
 
 /// 不超过一般最大高度的区域高度。
@@ -232,10 +227,18 @@ impl Page {
         let mut params = json!({"version": self.version,
             "dirty": self.book().dirty() || !self.session.running.is_empty()});
         if controls {
-            let mut edits: Vec<String> = ["add", "addMarkdown", "undo", "clear-all"]
-                .iter()
-                .map(|s| (*s).to_owned())
-                .collect();
+            let mut edits: Vec<String> = [
+                "add",
+                "addMarkdown",
+                "hdr.add",
+                "hdr.addMarkdown",
+                "hdr.clearAll",
+                "undo",
+                "clear-all",
+            ]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect();
             for (name, (action, _)) in &self.actions {
                 if ["src", "menu", "confirm"].contains(&action.as_str()) {
                     edits.push(name.clone());
@@ -250,6 +253,68 @@ impl Page {
         self.start + self.visible.len()
     }
 
+    /// 顶部单行极简工具栏与零位移加载分隔线。
+    pub fn header(&self) -> Value {
+        let busy = self.is_busy();
+        let run_group = boxed(vec![
+            button("hdr.runAll", tr("all"))
+                .with("icon", "winc:run")
+                .with("tooltip", tr("all")),
+            button("hdr.interrupt", tr("interrupt"))
+                .with("icon", "winc:stop")
+                .with("compact", true)
+                .with("subtle", true)
+                .with("disabled", !busy)
+                .with("tooltip", tr("interrupt")),
+            button("hdr.restart", tr("restart"))
+                .with("icon", "winc:restart")
+                .with("compact", true)
+                .with("subtle", true)
+                .with("tooltip", tr("restart")),
+            button("hdr.clearAll", tr("clearAll"))
+                .with("icon", "winc:clean")
+                .with("compact", true)
+                .with("subtle", true)
+                .with("disabled", busy)
+                .with("tooltip", tr("clearAll")),
+        ])
+        .with("direction", "row")
+        .with("gap", 4);
+        let insert_group = boxed(vec![
+            button("hdr.add", tr("add"))
+                .with("icon", "winc:add")
+                .with("subtle", true)
+                .with("tooltip", tr("insertCode")),
+            button("hdr.addMarkdown", tr("addMarkdown"))
+                .with("icon", "winc:add")
+                .with("subtle", true)
+                .with("tooltip", tr("insertMarkdown")),
+        ])
+        .with("direction", "row")
+        .with("gap", 4);
+        let kernel = button("hdr.kernel", &self.status_text())
+            .with("icon", "winc:cpu")
+            .with("subtle", true)
+            .with("tooltip", tr("choose"));
+        let bar = boxed(vec![
+            run_group,
+            vsep(),
+            insert_group,
+            boxed(Vec::new()),
+            kernel,
+        ])
+        .with("direction", "row")
+        .with("gap", 8);
+        let divider = if busy {
+            json!({"type": "progress", "value": null})
+        } else {
+            json!({"type": "separator"})
+        };
+        boxed(vec![bar, divider])
+            .with("id", "header")
+            .with("gap", 8)
+    }
+
     fn navigation_node(&self) -> Value {
         let total = self.book().cells.len();
         let range = trf(
@@ -262,27 +327,49 @@ impl Page {
         );
         row(vec![
             icon_button("prevPage", "prevPage").with("disabled", self.start == 0),
-            button("jump", &range).with("tooltip", tr("jump")),
+            button("jump", &range)
+                .with("subtle", true)
+                .with("tooltip", tr("jump")),
             icon_button("nextPage", "nextPage").with("disabled", self.end() >= total),
         ])
         .with("id", "nav")
     }
 
-    fn roots(&self, nodes: Vec<Value>) -> Vec<Value> {
-        let mut roots = Vec::new();
+    fn body_node(&self, nodes: Vec<Value>, remaining: Option<Value>) -> Value {
+        let mut children = Vec::new();
         if self.start > 0 || self.end() < self.book().cells.len() {
-            roots.push(self.navigation_node());
+            children.push(self.navigation_node());
         }
-        roots.push(boxed(nodes).with("id", "cells").with("gap", 14));
-        roots.push(self.footer());
-        roots
+        if nodes.is_empty() && remaining.is_none() {
+            children.push(
+                boxed(vec![text(tr("emptyNotebook")).with("muted", true)]).with("center", true),
+            );
+        } else {
+            children.extend(nodes);
+        }
+        if let Some(remaining) = remaining {
+            children.push(remaining);
+        }
+        children.push(self.footer());
+        boxed(children)
+            .with("id", "body")
+            .with("grow", true)
+            .with("gap", 14)
+    }
+
+    fn roots(&self, nodes: Vec<Value>, remaining: Option<Value>) -> Vec<Value> {
+        vec![self.header(), self.body_node(nodes, remaining)]
     }
 
     /// 最后一个单元格下方的一行按钮。
     pub fn footer(&self) -> Value {
         let mut nodes = vec![blank(GUTTER)];
         let mut add = |name: &str, title: &str| {
-            nodes.push(button(name, tr(title)).with("icon", icon(title)));
+            nodes.push(
+                button(name, tr(title))
+                    .with("icon", icon(title))
+                    .with("subtle", true),
+            );
         };
         if self.end() < self.book().cells.len() {
             add("nextPageEnd", "nextPage");
@@ -295,7 +382,14 @@ impl Page {
             Some(Removed::Outputs(_)) => add("undo", "undoClear"),
             None => {}
         }
-        row(nodes).with("id", "footer")
+        let buttons = row(nodes);
+        if self.book().cells.is_empty() {
+            buttons.with("id", "footer")
+        } else {
+            boxed(vec![json!({"type": "separator"}), buttons])
+                .with("id", "footer")
+                .with("gap", 10)
+        }
     }
 
     fn editor_limit(&self, env: &Env) -> usize {
@@ -347,7 +441,7 @@ impl Page {
     fn can_show_all(&self, env: &Env) -> bool {
         let cells = &self.book().cells;
         let limits = env.caps.limits;
-        if cells.len() > limits.controls {
+        if cells.len() * 3 > limits.controls {
             return false;
         }
         let separate = limits.code_inputs.is_some();
@@ -433,7 +527,7 @@ impl Page {
                 nodes.push(self.cell(env, &key, index));
                 self.visible.push(key);
             }
-            let roots = self.roots(nodes.clone());
+            let roots = self.roots(nodes.clone(), None);
             if self.fits(env, &roots) {
                 break (roots, nodes.len(), nodes);
             }
@@ -443,6 +537,7 @@ impl Page {
             length = nodes.len() / 2;
             full = false;
         };
+        self.rendered = true;
         self.register_visible(env);
         let limits = env.caps.limits;
         // 两种输入共用一份配额时，大文件的第一屏单独发送。图片不计入绘制所用的消息。
@@ -453,9 +548,10 @@ impl Page {
             && self.doc.raw.len() > 1 << 20
             && self.usage.0 < limits.nodes
         {
-            let mut first = self.roots(nodes[..4].to_vec());
-            let at = first.len() - 1;
-            first.insert(at, boxed(Vec::new()).with("id", "remaining"));
+            let first = self.roots(
+                nodes[..4].to_vec(),
+                Some(boxed(Vec::new()).with("id", "remaining")),
+            );
             self.send_render(env, first);
             let rest = boxed(nodes[4..].to_vec())
                 .with("id", "remaining")
@@ -514,7 +610,7 @@ impl Page {
         }
         // 按实际的树收回放不下的内容，不改动已有的编辑器。
         let roots = loop {
-            let roots = self.roots(nodes.clone());
+            let roots = self.roots(nodes.clone(), None);
             if self.fits(env, &roots) {
                 break roots;
             }
@@ -532,12 +628,7 @@ impl Page {
             return;
         }
         self.register_visible(env);
-        self.update(env, "cells", roots[roots.len() - 2].clone());
-        let nav = self.navigation_node();
-        self.update(env, "nav", nav);
-        if self.end() == total {
-            self.update(env, "footer", roots[roots.len() - 1].clone());
-        }
+        self.update(env, "body", roots[1].clone());
     }
 
     pub fn prompt(&self, cell: &crate::cell::Cell) -> String {
@@ -579,14 +670,24 @@ impl Page {
         let colour = if failed {
             r##"fill="#e5484d""##
         } else {
-            r#"fill="currentColor" fill-opacity=".55""#
+            r#"fill="currentColor" fill-opacity=".5""#
         };
-        let size = if label.len() > 4 { 8 } else { 11 };
+        let clean: String = label
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '*')
+            .collect();
+        let display = if clean.is_empty() {
+            String::new()
+        } else if clean.len() <= 3 {
+            format!("[{clean}]")
+        } else {
+            clean
+        };
+        let size = if display.len() > 5 { 8 } else { 10 };
         let mut body = String::new();
-        if !label.is_empty() {
+        if !display.is_empty() {
             body = format!(
-                r#"<text x="14" y="12" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="{size}" {colour}>{}</text>"#,
-                label.replace(|c: char| !c.is_ascii_alphanumeric() && c != '*', "")
+                r#"<text x="14" y="12" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="{size}" {colour}>{display}</text>"#,
             );
         }
         let stale = some
@@ -605,26 +706,37 @@ impl Page {
         node
     }
 
-    /// 单元格左上角的图标，选中的单元格用强调色。
+    /// 单元格左上角的原生图标按钮：当前代码单元与运行中的单元以主题强调色点亮，其余使用轻量悬停样式。
     fn lead(&self, key: &str) -> Value {
         let kind = self.book().cell(key).map_or("raw", |c| c.kind.as_str());
-        let (action, tip, body) = match kind {
-            "code" if self.session.running.contains(key) => (
-                "run",
-                "interrupt",
-                r#"<rect x="3.4" y="3.4" width="9.2" height="9.2"/>"#,
-            ),
-            "code" => ("run", "runTip", r#"<path d="M4.3 2.9 12.6 8 4.3 13.1Z"/>"#),
-            "markdown" if self.editing.contains(key) => (
-                "preview",
-                "previewTip",
-                r#"<path d="M3.3 8 6.6 11 12.7 4.7"/>"#,
-            ),
-            "markdown" => ("edit", "edit", include_str!("../icons/edit.svg")),
+        let selected = self.selected.as_deref() == Some(key);
+        let (action, tip, icon, primary) = match kind {
+            "code" if self.session.running.contains(key) => ("run", "interrupt", "winc:stop", true),
+            "code" => ("run", "runTip", "winc:run", selected),
+            "markdown" if self.editing.contains(key) => {
+                ("preview", "previewTip", "winc:check", selected)
+            }
+            "markdown" => ("edit", "edit", "icons/edit.svg", false),
             _ => return blank(GUTTER),
         };
         let id = self.name(key, action);
-        cell_icon(&id, tr(tip), body, self.selected.as_deref() == Some(key))
+        button(&id, tr(tip))
+            .with("icon", icon)
+            .with("compact", true)
+            .with("primary", primary)
+            .with("subtle", !primary)
+            .with("tooltip", tr(tip))
+    }
+
+    /// 单元格输出为空时的编号行高度：没有编号且无过期标记时收拢为 1px，避免未运行单元格下方出现空行。
+    fn empty_marker_height(&self, key: &str) -> i64 {
+        let Some(cell) = self.book().cell(key) else {
+            return 1;
+        };
+        if !self.prompt(cell).is_empty() {
+            return NUMBER;
+        }
+        1
     }
 
     pub fn prompts(&mut self, env: &Env, keys: &BTreeSet<String>) {
@@ -636,7 +748,13 @@ impl Page {
             .cloned()
             .collect();
         for key in wanted {
-            let height = self.row_height(&key);
+            let height = if self.live_has_outputs(&key)
+                || self.question.as_ref().is_some_and(|q| q.key == key)
+            {
+                self.row_height(&key)
+            } else {
+                self.empty_marker_height(&key)
+            };
             for node in [self.lead(&key), self.marker(&key, height)] {
                 self.update(env, node["id"].as_str().unwrap_or_default(), node.clone());
             }
@@ -846,19 +964,23 @@ impl Page {
     /// 改变类型会丢失内容时的询问。
     fn confirm(&mut self, key: &str) -> Option<Value> {
         let (_, target, token) = self.confirmation.clone().filter(|c| c.0 == key)?;
-        let title = if target == "code" {
-            "loseFiles"
+        let (title, note) = if target == "code" {
+            ("loseFiles", "confirmLoseFiles")
         } else {
-            "loseOutput"
+            ("loseOutput", "confirmLoseOutput")
         };
-        let mut choices = Vec::new();
-        for (action, title) in [("confirm", title), ("cancel", "cancel")] {
+        let mut choices = vec![boxed(Vec::new())];
+        for (action, title) in [("cancel", "cancel"), ("confirm", title)] {
             let name = self.name(key, &format!("{action}{token}"));
             self.actions
                 .insert(name.clone(), (action.to_owned(), key.to_owned()));
             choices.push(button(&name, tr(title)).with("primary", action == "confirm"));
         }
-        Some(row(choices))
+        Some(
+            boxed(vec![text(tr(note)).with("muted", true), row(choices)])
+                .with("style", "card")
+                .with("gap", 8),
+        )
     }
 
     /// 一个单元格：图标、正文和菜单一行，代码单元格的输出在下一行。
@@ -902,11 +1024,15 @@ impl Page {
                 self.name(key, "cell"),
                 ("activate".to_owned(), key.to_owned()),
             );
-            self.markdown_preview(env, key, &source, attachments.as_deref())
-                .unwrap_or_else(|_| {
-                    self.reset(env, key);
-                    text(tr("markdownLimit")).with("muted", true)
-                })
+            if source.trim().is_empty() {
+                text(tr("emptyMarkdown")).with("muted", true)
+            } else {
+                self.markdown_preview(env, key, &source, attachments.as_deref())
+                    .unwrap_or_else(|_| {
+                        self.reset(env, key);
+                        text(tr("markdownLimit")).with("muted", true)
+                    })
+            }
         };
         let mut line = vec![self.lead(key)];
         let preview = card.get("activate").is_some();
@@ -1255,7 +1381,7 @@ impl Page {
             if !self.session.running.contains(key) && self.growing.remove(key) {
                 self.heights.remove(key);
             }
-            let height = self.row_height(key);
+            let height = self.empty_marker_height(key);
             return row(vec![self.marker(key, height)]).with("id", id);
         }
         let column = self.column();
@@ -1291,13 +1417,19 @@ impl Page {
         }
         let mut nodes = vec![self.marker(key, height), region];
         if clipped && height < TALL || height > REGION {
-            let (action, body) = if height > REGION {
-                ("shorter", include_str!("../icons/shorter.svg"))
+            let (action, icon) = if height > REGION {
+                ("shorter", "icons/shorter.svg")
             } else {
-                ("taller", include_str!("../icons/taller.svg"))
+                ("taller", "icons/taller.svg")
             };
             let name = self.control(key, action);
-            nodes.push(cell_icon(&name, tr(action), body, false));
+            nodes.push(
+                button(&name, tr(action))
+                    .with("icon", icon)
+                    .with("compact", true)
+                    .with("subtle", true)
+                    .with("tooltip", tr(action)),
+            );
             nodes.push(blank(SIDE - GUTTER - GAP));
         } else {
             nodes.push(blank(SIDE));

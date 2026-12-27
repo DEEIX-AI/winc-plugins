@@ -404,7 +404,12 @@ impl Variables {
         if self.total > FILTER_THRESHOLD {
             nodes.push(json!({"type":"input","id":"filter","placeholder":tr("variables.filter"),"value":self.filter}));
         }
-        nodes.push(json!({"type":"tree","id":TREE,"items":items}));
+        if !nodes.is_empty() {
+            nodes.push(json!({"type": "separator"}));
+        }
+        if !items.is_empty() || state.is_none() {
+            nodes.push(json!({"type":"tree","id":TREE,"items":items}));
+        }
         if let Some(state) = state {
             nodes.push(text(tr(state)).with("muted", true));
         }
