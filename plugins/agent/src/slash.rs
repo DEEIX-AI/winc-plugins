@@ -79,15 +79,7 @@ fn row(command: &AgentCommand, click: bool, selected: bool) -> Value {
         .collect::<Vec<_>>()
         .join(" ");
     if !description.is_empty() {
-        let short = if description.chars().count() > MAX_DESCRIPTION {
-            let cut: String = description
-                .chars()
-                .take(MAX_DESCRIPTION.saturating_sub(1))
-                .collect();
-            format!("{}…", cut.trim_end())
-        } else {
-            description
-        };
+        let short = page::cut_line(&description, MAX_DESCRIPTION);
         spans.push(json!({"text": format!("  {short}"), "dim": true}));
     }
     let mut node = json!({

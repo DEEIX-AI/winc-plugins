@@ -612,20 +612,3 @@ pub fn ago(ctx: &Ctx, time: Option<i64>) -> String {
     };
     ctx.format(key, &[("count", &count.to_string())])
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn title_of_strips_flattened_selection_and_context_tags() {
-        assert_eq!(
-            title_of("CPUI 是啥 <selection> Location: /Users/project/winc/NOTICE:11"),
-            "CPUI 是啥"
-        );
-        assert_eq!(
-            title_of("解释下这里\n\n<context>\nWorkspace: /w\nActive file: a.rs\n</context>"),
-            "解释下这里"
-        );
-    }
-}

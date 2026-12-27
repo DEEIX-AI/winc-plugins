@@ -542,7 +542,7 @@ fn strip_cd_prefix<'a>(text: &'a str, root: &str) -> &'a str {
 }
 
 /// The first line of `text`, cut at `width` characters.
-fn cut_line(text: &str, width: usize) -> String {
+pub fn cut_line(text: &str, width: usize) -> String {
     let line = text.lines().next().unwrap_or_default();
     if line.chars().count() <= width && line.len() == text.len() {
         return line.to_owned();

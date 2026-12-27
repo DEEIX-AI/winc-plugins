@@ -414,15 +414,16 @@ pub fn toggle_picker(ctx: &Ctx) {
     }
 }
 
+fn clear_overlays(state: &mut State) {
+    state.picking = false;
+    state.history_open = false;
+    state.history_detail = None;
+    state.confirm = None;
+}
+
 /// Closes the picker or the history and shows the chat.
 pub fn close_view(ctx: &Ctx) {
-    {
-        let mut state = ctx.lock();
-        state.picking = false;
-        state.history_open = false;
-        state.history_detail = None;
-        state.confirm = None;
-    }
+    clear_overlays(&mut ctx.lock());
     page::render(ctx);
     page::focus_input(ctx);
 }
@@ -432,10 +433,7 @@ pub fn escape(ctx: &Ctx) {
     let (overlay, dock) = {
         let mut state = ctx.lock();
         if state.picking || state.history_open || state.confirm.is_some() {
-            state.picking = false;
-            state.history_open = false;
-            state.history_detail = None;
-            state.confirm = None;
+            clear_overlays(&mut state);
             (true, false)
         } else if state.plan_open || state.changes_open {
             state.plan_open = false;
