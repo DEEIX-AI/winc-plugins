@@ -15,12 +15,55 @@ const FILES: [&str; 2] = [".env", ".env.local"];
 /// Bytes read of such a file.
 const MAX_FILE: u64 = 1 << 20;
 
-#[derive(Clone, Copy, PartialEq)]
-enum Kind {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
     Postgres,
     Mysql,
 }
 
+/// Static defaults for a supported database server engine.
+pub struct EngineSpec {
+    pub kind: Kind,
+    pub label: &'static str,
+    pub default_port: u16,
+    pub default_user: &'static str,
+    pub default_db: &'static str,
+}
+
+/// Supported database engines in display order.
+pub const ENGINES: &[EngineSpec] = &[
+    EngineSpec {
+        kind: Kind::Postgres,
+        label: "PostgreSQL",
+        default_port: 5432,
+        default_user: "postgres",
+        default_db: "postgres",
+    },
+    EngineSpec {
+        kind: Kind::Mysql,
+        label: "MySQL · MariaDB",
+        default_port: 3306,
+        default_user: "root",
+        default_db: "",
+    },
+];
+
+impl Kind {
+    pub fn spec(self) -> &'static EngineSpec {
+        ENGINES
+            .iter()
+            .find(|e| e.kind == self)
+            .unwrap_or(&ENGINES[0])
+    }
+}
+
+fn decode_component(raw: &str) -> String {
+    let safe = raw.replace('+', "%2B");
+    url::form_urlencoded::parse(format!("v={safe}").as_bytes())
+        .next()
+        .map(|(_, v)| v.into_owned())
+        .unwrap_or_default()
+}
 /// The reason when a server does not answer in time.
 pub const SILENT: &str = "no answer from the server";
 
@@ -89,7 +132,7 @@ impl Server {
 
     /// Builds a server connection from structured form fields.
     pub fn from_parts(
-        mysql: bool,
+        kind: Kind,
         host: &str,
         port: Option<u16>,
         user: &str,
@@ -100,7 +143,6 @@ impl Server {
         if host.is_empty() || host.contains(['/', '?', '#', '@', ' ']) {
             return None;
         }
-        let kind = if mysql { Kind::Mysql } else { Kind::Postgres };
         let scheme = match kind {
             Kind::Postgres => "postgres",
             Kind::Mysql => "mysql",
@@ -127,23 +169,27 @@ impl Server {
         Some(Self { kind, url }.with_password(password))
     }
 
-    /// Extracts `(is_mysql, host, port, user, database)` for populating structured form fields.
-    pub fn parts(&self) -> (bool, String, String, String, String) {
-        let is_mysql = self.kind == Kind::Mysql;
+    /// Extracts `(kind, host, port, user, database)` for populating structured form fields.
+    pub fn parts(&self) -> (Kind, String, String, String, String) {
         let host = self
             .url
             .host_str()
             .unwrap_or("127.0.0.1")
             .trim_matches(['[', ']'])
             .to_owned();
-        let default_port = if is_mysql { 3306 } else { 5432 };
-        let port = self.url.port().unwrap_or(default_port).to_string();
-        let user = url::form_urlencoded::parse(format!("u={}", self.url.username()).as_bytes())
-            .next()
-            .map(|(_, v)| v.into_owned())
-            .unwrap_or_default();
+        let port = self
+            .url
+            .port()
+            .unwrap_or(self.kind.spec().default_port)
+            .to_string();
+        let user = decode_component(self.url.username());
         let db = self.url.path().trim_matches('/').to_owned();
-        (is_mysql, host, port, user, db)
+        (self.kind, host, port, user, db)
+    }
+
+    /// The decoded password in the URL, if present.
+    pub fn password(&self) -> Option<String> {
+        self.url.password().map(decode_component)
     }
 
     /// The same server with `password`, unless it is empty.
@@ -161,11 +207,6 @@ impl Server {
         let mut url = self.url.clone();
         let _ = url.set_password(None);
         url.into()
-    }
-
-    /// The whole URL. It shows a password.
-    pub fn address(&self) -> &str {
-        self.url.as_str()
     }
 
     pub fn has_password(&self) -> bool {
@@ -297,7 +338,7 @@ mod tests {
     #[test]
     fn from_parts_round_trips_and_strips_password_safely() {
         let server = Server::from_parts(
-            false,
+            Kind::Postgres,
             "127.0.0.1",
             Some(5432),
             "admin",
@@ -308,16 +349,18 @@ mod tests {
         assert_eq!(
             server.parts(),
             (
-                false,
+                Kind::Postgres,
                 "127.0.0.1".to_owned(),
                 "5432".to_owned(),
                 "admin".to_owned(),
                 "app_db".to_owned()
             )
         );
+        assert_eq!(server.password().as_deref(), Some("p@ss%word"));
         let safe = server.without_password();
         assert!(!safe.contains("p@ss"));
         let restored = Server::parse(&safe).unwrap();
         assert_eq!(restored.parts(), server.parts());
+        assert_eq!(restored.password(), None);
     }
 }

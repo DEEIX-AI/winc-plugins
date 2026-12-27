@@ -3,7 +3,7 @@
 
 use crate::db::clip;
 use crate::link::{Link, column, error, muted, row};
-use crate::server::{self, Found, Server};
+use crate::server::{self, ENGINES, EngineSpec, Found, Server};
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -14,10 +14,6 @@ const MAX_ADDRESS: usize = 120;
 
 const MODE_PARAMS: usize = 0;
 const MODE_URL: usize = 1;
-
-const ENGINES: [&str; 2] = ["PostgreSQL", "MySQL · MariaDB"];
-const ENGINE_PG: usize = 0;
-const ENGINE_MYSQL: usize = 1;
 
 pub struct Form {
     found: Vec<Found>,
@@ -36,14 +32,15 @@ pub struct Form {
 
 impl Default for Form {
     fn default() -> Self {
+        let spec = &ENGINES[0];
         Self {
             found: Vec::new(),
             mode: MODE_PARAMS,
-            engine: ENGINE_PG,
+            engine: 0,
             host: "127.0.0.1".to_owned(),
-            port: "5432".to_owned(),
-            user: "postgres".to_owned(),
-            database: "postgres".to_owned(),
+            port: spec.default_port.to_string(),
+            user: spec.default_user.to_owned(),
+            database: spec.default_db.to_owned(),
             url: String::new(),
             password: String::new(),
             error: None,
@@ -68,21 +65,53 @@ impl Form {
         form
     }
 
+    fn spec(&self) -> &'static EngineSpec {
+        ENGINES.get(self.engine).unwrap_or(&ENGINES[0])
+    }
+
     fn apply_server(&mut self, server: &Server) {
-        let (is_mysql, host, port, user, database) = server.parts();
+        let (kind, host, port, user, database) = server.parts();
         self.mode = MODE_PARAMS;
-        self.engine = if is_mysql { ENGINE_MYSQL } else { ENGINE_PG };
+        self.engine = ENGINES.iter().position(|e| e.kind == kind).unwrap_or(0);
         self.host = host;
         self.port = port;
         self.user = user;
         self.database = database;
-        self.url = server.address().to_owned();
+        if self.password.is_empty()
+            && let Some(password) = server.password()
+        {
+            self.password = password;
+        }
+        self.url = server.without_password();
         self.revision += 1;
+    }
+
+    fn parse_port(&self) -> Option<Option<u16>> {
+        match self.port.trim() {
+            "" => Some(None),
+            raw => raw.parse::<u16>().ok().filter(|p| *p > 0).map(Some),
+        }
     }
 
     fn switch_mode(&mut self, next: usize) {
         if next == self.mode || next > MODE_URL {
             return;
+        }
+        if next == MODE_URL {
+            if let Some(port) = self.parse_port()
+                && let Some(server) = Server::from_parts(
+                    self.spec().kind,
+                    &self.host,
+                    port,
+                    &self.user,
+                    "",
+                    &self.database,
+                )
+            {
+                self.url = server.without_password();
+            }
+        } else if let Some(server) = Server::parse(&self.url) {
+            self.apply_server(&server);
         }
         self.mode = next;
         self.error = None;
@@ -93,25 +122,23 @@ impl Form {
         if next == self.engine || next >= ENGINES.len() {
             return;
         }
-        let was_mysql = self.engine == ENGINE_MYSQL;
-        let is_mysql = next == ENGINE_MYSQL;
-        if (was_mysql && self.port == "3306") || (!was_mysql && self.port == "5432") {
-            self.port = if is_mysql { "3306" } else { "5432" }.to_owned();
+        let prev = self.spec();
+        let target = &ENGINES[next];
+        if self.port == prev.default_port.to_string() {
+            self.port = target.default_port.to_string();
         }
-        if (was_mysql && self.user == "root") || (!was_mysql && self.user == "postgres") {
-            self.user = if is_mysql { "root" } else { "postgres" }.to_owned();
+        if self.user == prev.default_user {
+            self.user = target.default_user.to_owned();
         }
-        if !was_mysql && is_mysql && self.database == "postgres" {
-            self.database.clear();
-        } else if was_mysql && !is_mysql && self.database.is_empty() {
-            self.database = "postgres".to_owned();
+        if self.database == prev.default_db {
+            self.database = target.default_db.to_owned();
         }
         self.engine = next;
         self.error = None;
         self.revision += 1;
     }
 
-    /// Renders a clean Navicat/TablePlus-style connection form with scalable engine dropdown.
+    /// Renders a clean, card-less server connection form with scalable engine dropdown.
     pub fn render(&self, link: &Link) {
         let tr = |key| link.host.tr(key);
         let id = |name: &str| format!("{name}-{}", self.revision);
@@ -126,13 +153,14 @@ impl Form {
         });
         let mut head = vec![switcher];
         if self.mode == MODE_PARAMS {
+            let engines: Vec<&str> = ENGINES.iter().map(|e| e.label).collect();
             head.push(json!({
                 "type": "select",
                 "id": "engine",
                 "compact": true,
                 "icon": "winc:database",
                 "tooltip": tr("engine"),
-                "options": ENGINES,
+                "options": engines,
                 "value": self.engine
             }));
         }
@@ -160,9 +188,13 @@ impl Form {
                 ),
             ]
         } else {
-            let is_mysql = self.engine == ENGINE_MYSQL;
-            let port_ph = if is_mysql { "3306" } else { "5432" };
-            let db_ph = if is_mysql { tr("optional") } else { "postgres" };
+            let spec = self.spec();
+            let port_ph = spec.default_port.to_string();
+            let db_ph = if spec.default_db.is_empty() {
+                tr("optional")
+            } else {
+                spec.default_db
+            };
             vec![
                 row(
                     12,
@@ -196,7 +228,7 @@ impl Form {
                                 "type": "input",
                                 "id": id("user"),
                                 "value": self.user,
-                                "placeholder": if is_mysql { "root" } else { "postgres" }
+                                "placeholder": spec.default_user
                             }),
                         ),
                         field(
@@ -241,29 +273,20 @@ impl Form {
         }
 
         link.render(false, |shown| {
-            let mut card_children = form_body;
-            card_children.push(row(
+            let mut nodes = vec![column(8, json!([row(8, json!(head)), shown.divider()]))];
+            nodes.extend(form_body.iter().cloned());
+            nodes.push(row(
                 8,
                 json!([
                     shown.status(link, ""),
                     {"type":"button","id":"connect","text":tr("connect"),"primary":true}
                 ]),
             ));
-            let card = json!({
-                "type": "box",
-                "style": "card",
-                "gap": 12,
-                "children": card_children
-            });
-
-            let mut nodes = vec![
-                column(8, json!([row(8, json!(head)), shown.divider()])),
-                card,
-            ];
             if let Some(err) = self.error.as_deref() {
                 nodes.push(error(err));
             }
             if !list.is_empty() {
+                nodes.push(json!({"type":"separator"}));
                 nodes.push(column(
                     6,
                     json!([muted(tr("connect.found")), column(2, json!(list))]),
@@ -281,18 +304,12 @@ impl Form {
             }
             return server;
         }
-        let port = match self.port.trim() {
-            "" => None,
-            raw => match raw.parse::<u16>().ok().filter(|p| *p > 0) {
-                Some(p) => Some(p),
-                None => {
-                    self.error = Some(link.host.tr("badhost").to_owned());
-                    return None;
-                }
-            },
+        let Some(port) = self.parse_port() else {
+            self.error = Some(link.host.tr("badhost").to_owned());
+            return None;
         };
         let server = Server::from_parts(
-            self.engine == ENGINE_MYSQL,
+            self.spec().kind,
             &self.host,
             port,
             &self.user,
