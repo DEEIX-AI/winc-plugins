@@ -1,13 +1,9 @@
 //! The outline of the document in the editor, a section below the file tree.
 
-use crate::branch::{self, Grid};
 use crate::open::{Open, STEP};
-use crate::page::{
-    Link, MAX_ROWS, Row, clip, explain, is_file, muted, named, open_file, pixels, title,
-};
+use crate::page::{Link, MAX_ROWS, Row, clip, explain, is_file, muted, named, open_file, title};
 use crate::read::{self, LANGUAGES};
-use crate::value::{Kind, Node, Path, Seg};
-use crate::write;
+use crate::value::{Kind, Node, Path, Seg, show};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -16,6 +12,13 @@ use std::time::{Duration, Instant};
 /// How long a document must be left alone before it is read again.
 const SETTLE: Duration = Duration::from_millis(300);
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
+/// Winc's native tree nesting limit.
+const MAX_DEPTH: usize = 32;
+/// Maximum characters kept in a tree item's primary label and muted detail.
+const MAX_LABEL: usize = 200;
+const MAX_DETAIL: usize = 120;
+/// Maximum raw path length used directly as a tree item identifier.
+const MAX_RAW_ID: usize = 256;
 
 /// The document in the editor.
 struct Current {
@@ -30,8 +33,6 @@ struct Current {
 
 pub struct Outline {
     link: Link,
-    /// Logical pixels of the page.
-    width: usize,
     doc: Option<Current>,
     root: Option<Node>,
     /// What the page says without rows.
@@ -43,10 +44,19 @@ pub struct Outline {
     caret: (u64, (u32, u32)),
     /// The value that was clicked last, and where it starts.
     target: Option<(Path, (u32, u32))>,
-    rows: Vec<Row>,
-    nodes: Vec<Value>,
-    /// The row of the value at the caret.
-    marked: Option<usize>,
+    /// Visible rows indexed by their native tree item identifier.
+    rows: HashMap<String, Row>,
+    /// Visible value paths mapped to their tree item identifier for O(depth) caret matching.
+    paths: HashMap<Path, String>,
+    /// Total rows emitted in the current tree.
+    row_count: usize,
+    /// Cached top-level `items` array for lightweight selection updates.
+    items: Value,
+    /// Whether the current rendered page contains a tree node and a truncation footer.
+    rendered_tree: bool,
+    rendered_capped: bool,
+    /// The item identifier of the value at the caret.
+    marked: Option<String>,
     /// When the document is read.
     due: Option<Instant>,
 }
@@ -121,11 +131,77 @@ fn locate(root: &Node, caret: (u32, u32)) -> Path {
     path
 }
 
+/// Deterministic compact item identifier for `path` with a single-character kind prefix.
+fn item_id(prefix: char, path: &[Seg]) -> String {
+    let raw = show(path);
+    if raw.len() <= MAX_RAW_ID {
+        return format!("{prefix}:{raw}");
+    }
+    let (mut h1, mut h2) = (0xcbf2_9ce4_8422_2325_u64, 0x8422_2325_cbf2_9ce4_u64);
+    for b in raw.as_bytes() {
+        h1 ^= u64::from(*b);
+        h1 = h1.wrapping_mul(0x0100_0000_01b3);
+        h2 = h2.wrapping_mul(0x0100_0000_01b3) ^ u64::from(*b);
+    }
+    format!("{prefix}:h{h1:016x}{h2:016x}")
+}
+
+/// Plugin icon asset path for the type of `node`.
+fn icon(node: &Node) -> &'static str {
+    match node.kind {
+        Kind::Map(_) => "icons/object.svg",
+        Kind::List(_) => "icons/array.svg",
+        Kind::Text(_) => "icons/string.svg",
+        Kind::Number(_) => "icons/number.svg",
+        Kind::Bool(_) => "icons/bool.svg",
+        Kind::Null => "icons/null.svg",
+    }
+}
+
+/// Concise single-line preview of a scalar value.
+fn scalar_preview(node: &Node, max: usize) -> String {
+    match &node.kind {
+        Kind::Text(text) => named(text, max),
+        Kind::Number(n) => clip(n, max),
+        Kind::Bool(b) => if *b { "true" } else { "false" }.to_owned(),
+        Kind::Null => "null".to_owned(),
+        Kind::List(_) | Kind::Map(_) => String::new(),
+    }
+}
+
+/// Primary label and muted detail for a row. Secret documents (`.env`) omit scalar values.
+fn label(seg: &Seg, node: &Node, secret: bool) -> (String, String) {
+    match seg {
+        Seg::Key(key) => {
+            let text = named(key, MAX_LABEL);
+            let detail = if node.is_container() || secret {
+                String::new()
+            } else {
+                scalar_preview(node, MAX_DETAIL)
+            };
+            (text, detail)
+        }
+        Seg::Index(i) => {
+            let index = format!("[{i}]");
+            if secret {
+                return (index, String::new());
+            }
+            if node.is_container() {
+                match title(node) {
+                    Some(t) => (named(&t, MAX_LABEL), index),
+                    None => (index, String::new()),
+                }
+            } else {
+                (scalar_preview(node, MAX_LABEL), index)
+            }
+        }
+    }
+}
+
 impl Outline {
-    pub fn new(link: Link, width: &Value) -> Self {
+    pub fn new(link: Link) -> Self {
         Self {
             link,
-            width: pixels(width),
             doc: None,
             root: None,
             message: String::new(),
@@ -133,8 +209,12 @@ impl Outline {
             kept: HashMap::new(),
             caret: (0, (1, 1)),
             target: None,
-            rows: Vec::new(),
-            nodes: Vec::new(),
+            rows: HashMap::new(),
+            paths: HashMap::new(),
+            row_count: 0,
+            items: Value::Array(Vec::new()),
+            rendered_tree: false,
+            rendered_capped: false,
             marked: None,
             due: None,
         }
@@ -171,17 +251,21 @@ impl Outline {
             match &*method {
                 "winc/activeEditorChanged" => self.switch(&p),
                 "winc/selectionChanged" => self.follow(&p),
-                "winc/pageResized" => {
-                    let width = pixels(&p["width"]);
-                    if width != self.width {
-                        self.width = width;
-                        self.draw();
-                    }
-                }
-                "winc/click" => self.click(p["id"].as_str().unwrap_or_default()),
+                "winc/change" => self.change(&p),
+                "winc/click" => self.click(p["item"].as_str().unwrap_or_default()),
                 _ => {}
             }
         }
+    }
+
+    fn tree_id(&self) -> String {
+        format!("t{}", self.doc.as_ref().map_or(0, |doc| doc.id))
+    }
+
+    fn secret(&self) -> bool {
+        self.doc
+            .as_ref()
+            .is_some_and(|doc| doc.language == "dotenv")
     }
 
     /// Takes the current tab of the editor. The preview of a document counts as the document.
@@ -293,7 +377,7 @@ impl Outline {
                 self.reveal();
             }
             false => {
-                let last = self.marked;
+                let last = self.marked.clone();
                 self.draw();
                 if self.marked != last {
                     self.reveal();
@@ -302,42 +386,65 @@ impl Outline {
         }
     }
 
-    /// The tree with an identifier of its own for each document, so that each keeps its place.
-    fn tree(&mut self) -> Value {
+    /// Rebuilds the cached tree items and lookup maps from `self.root`.
+    fn rebuild(&mut self) {
         self.rows.clear();
-        self.nodes.clear();
-        if let Some(root) = self.root.take() {
-            let depth = self.open.depth(&root, &mut Path::new());
-            let grid = Grid::new(self.width, depth);
-            self.walk(&root, &mut Path::new(), &mut Vec::new(), grid);
-            if self.rows.len() >= MAX_ROWS {
-                let text = self.link.host.tr("outline.rows");
-                self.nodes.push(muted(text));
-            }
+        self.paths.clear();
+        self.row_count = 0;
+        let secret = self.secret();
+        let items = if let Some(root) = self.root.take() {
+            let items = self.walk(&root, &mut Path::new(), 0, secret);
             self.root = Some(root);
-        }
-        self.marked = self.current();
-        if let Some(name) = self.marked.and_then(|i| branch::name(&mut self.nodes[i])) {
-            name["selected"] = json!(true);
-        }
-        let id = self.doc.as_ref().map_or(0, |doc| doc.id);
-        let mut tree = json!({"type":"box","id":format!("t{id}"),"grow":true,"gap":0});
-        tree["children"] = match self.nodes.is_empty() {
-            true => json!([muted(&*self.message)]),
-            false => json!(self.nodes),
+            items
+        } else {
+            Vec::new()
         };
-        tree
+        self.items = Value::Array(items);
+        self.marked = self.current();
     }
 
-    /// Draws the outline of another document.
+    /// Native `tree` node with the current cached items and selection.
+    fn tree_node(&self) -> Value {
+        json!({
+            "type": "tree",
+            "id": self.tree_id(),
+            "items": self.items,
+            "selected": self.marked,
+        })
+    }
+
+    /// Draws the outline of another document, or when the top-level layout changes.
     fn render(&mut self) {
-        let tree = self.tree();
-        self.link.render(json!([tree]));
+        self.rebuild();
+        self.render_page();
     }
 
     fn draw(&mut self) {
-        let tree = self.tree();
+        self.rebuild();
+        let has_tree = self.items.as_array().is_some_and(|items| !items.is_empty());
+        let capped = self.row_count >= MAX_ROWS;
+        if has_tree != self.rendered_tree || capped != self.rendered_capped || !has_tree {
+            self.render_page();
+            return;
+        }
+        let tree = self.tree_node();
         self.update(&tree);
+    }
+
+    fn render_page(&mut self) {
+        let has_tree = self.items.as_array().is_some_and(|items| !items.is_empty());
+        let capped = self.row_count >= MAX_ROWS;
+        self.rendered_tree = has_tree;
+        self.rendered_capped = capped;
+        let nodes = if !has_tree {
+            json!([muted(&*self.message)])
+        } else if capped {
+            let text = self.link.host.tr("outline.rows");
+            json!([self.tree_node(), muted(text)])
+        } else {
+            json!([self.tree_node()])
+        };
+        self.link.render(nodes);
     }
 
     fn update(&self, node: &Value) {
@@ -346,151 +453,206 @@ impl Outline {
         self.link.host.notify("winc/update", p);
     }
 
-    /// The row of the value at the caret, or of the closest container around it with a row.
-    fn current(&self) -> Option<usize> {
+    /// The item identifier of the value at the caret, or of the closest visible container.
+    fn current(&self) -> Option<String> {
         let (id, caret) = self.caret;
         self.doc.as_ref().filter(|doc| doc.id == id)?;
         let path = match &self.target {
             Some((path, at)) if *at == caret => path.clone(),
             _ => locate(self.root.as_ref()?, caret),
         };
-        (1..=path.len()).rev().find_map(|depth| {
-            let same = |row: &Row| matches!(row, Row::Value(other) if other[..] == path[..depth]);
-            self.rows.iter().position(same)
-        })
+        (1..=path.len())
+            .rev()
+            .find_map(|depth| self.paths.get(&path[..depth]).cloned())
     }
 
-    /// Moves the mark to the row at the caret and scrolls to it.
+    /// Moves the selection to the row at the caret and scrolls to it.
     fn mark(&mut self) {
-        let row = self.current();
-        let last = std::mem::replace(&mut self.marked, row);
-        if row == last {
+        if !self.rendered_tree {
             return;
         }
-        for (i, selected) in [(last, false), (row, true)] {
-            if let Some(name) = i.and_then(|i| branch::name(self.nodes.get_mut(i)?)) {
-                name["selected"] = json!(selected);
-                let name = name.clone();
-                self.update(&name);
-            }
+        let next = self.current();
+        if next == self.marked {
+            return;
         }
+        self.marked = next;
+        let tree = self.tree_node();
+        self.update(&tree);
         self.reveal();
     }
 
-    /// Scrolls to the row at the caret.
+    /// Scrolls the tree to the row at the caret.
     fn reveal(&self) {
-        if let Some(i) = self.marked {
+        if self.rendered_tree && self.marked.is_some() {
             let (page, tab) = (&self.link.page, self.link.tab);
-            let row = json!({"page":page,"tab":tab,"id":format!("r{i}")});
+            let row = json!({"page":page,"tab":tab,"id":self.tree_id()});
             self.link.host.request_then("winc/reveal", row, |_, _| {});
         }
     }
 
-    /// Adds the rows below `node`, which is at `path`. `lines` holds for each level above whether
-    /// more rows of it follow.
-    fn walk(&mut self, node: &Node, path: &mut Path, lines: &mut Vec<bool>, grid: Grid) {
+    /// Builds the native tree items below `node`, which is at `path`.
+    fn walk(&mut self, node: &Node, path: &mut Path, depth: usize, secret: bool) -> Vec<Value> {
         let shown = self.open.shown(path, node);
         let shown = shown.unwrap_or(0..node.len().min(STEP));
         let left = node.len() - shown.end;
-        self.rest(
-            Row::Before(path.clone()),
-            "before",
-            shown.start,
-            lines,
-            grid,
-        );
+        let mut out = Vec::new();
+        if let Some(before) = self.rest(Row::Before(path.clone()), 'b', "before", path, shown.start)
+        {
+            out.push(before);
+        }
         for i in shown.clone() {
             let Some((seg, child)) = node.child(i) else {
                 break;
             };
-            if self.rows.len() >= MAX_ROWS {
-                return;
-            }
-            if let Some(more) = lines.last_mut() {
-                *more = i + 1 < shown.end || left > 0;
+            if self.row_count >= MAX_ROWS {
+                break;
             }
             path.push(seg);
-            let open = (child.len() > 0).then(|| self.open.shown(path, child).is_some());
-            let spans = label(&path[path.len() - 1], child, grid.columns(lines.len()));
-            let row = grid.row(self.rows.len(), Some(child), open, lines, self.name(spans));
-            self.nodes.push(row);
-            self.rows.push(Row::Value(path.clone()));
-            if open == Some(true) {
-                lines.push(false);
-                self.walk(child, path, lines, grid);
-                lines.pop();
+            let id = item_id('v', path);
+            let (text, detail) = label(&path[path.len() - 1], child, secret);
+            let mut item = json!({
+                "id": id,
+                "text": text,
+                "icon": icon(child),
+            });
+            if !detail.is_empty() {
+                item["detail"] = json!(detail);
             }
+            if child.is_container() {
+                item["count"] = json!(child.len());
+            }
+            self.row_count += 1;
+            self.paths.insert(path.clone(), id.clone());
+            self.rows.insert(id, Row::Value(path.clone()));
+
+            if child.len() > 0 && depth + 1 < MAX_DEPTH {
+                let open = self.open.shown(path, child).is_some();
+                item["expandable"] = json!(true);
+                item["expanded"] = json!(open);
+                if open {
+                    let children = self.walk(child, path, depth + 1, secret);
+                    if !children.is_empty() {
+                        item["items"] = Value::Array(children);
+                    }
+                }
+            }
+            out.push(item);
             path.pop();
         }
-        if let Some(more) = lines.last_mut() {
-            *more = false;
+        if let Some(more) = self.rest(Row::More(path.clone()), 'm', "more", path, left) {
+            out.push(more);
         }
-        self.rest(Row::More(path.clone()), "more", left, lines, grid);
+        out
     }
 
-    /// The box with the name of the next row.
-    fn name(&self, spans: Vec<Value>) -> Value {
-        json!({"type":"box","id":format!("r{}", self.rows.len()),"click":true,"gap":0,
-               "children":[{"type":"text","mono":true,"spans":spans}]})
+    /// Builds a pagination item for the `n` values that are not shown, if any.
+    fn rest(&mut self, row: Row, prefix: char, key: &str, path: &[Seg], n: usize) -> Option<Value> {
+        if n == 0 || self.row_count >= MAX_ROWS {
+            return None;
+        }
+        let messages = self.link.host.messages();
+        let text = messages.format(key, &[("n", &n.to_string())]);
+        let id = item_id(prefix, path);
+        self.row_count += 1;
+        self.rows.insert(id.clone(), row);
+        Some(json!({"id": id, "text": text}))
     }
 
-    /// Adds `row` for the `n` values that are not shown, if there are any.
-    fn rest(&mut self, row: Row, key: &str, n: usize, lines: &[bool], grid: Grid) {
-        if n > 0 && self.rows.len() < MAX_ROWS {
-            let messages = self.link.host.messages();
-            let text = messages.format(key, &[("n", &n.to_string())]);
-            let name = self.name(vec![json!({"text":text,"dim":true,"italic":true})]);
-            let node = grid.row(self.rows.len(), None, None, lines, name);
-            self.nodes.push(node);
-            self.rows.push(row);
+    /// Syncs lazy expansion state when Winc opens or closes a container row.
+    fn change(&mut self, p: &Value) {
+        if p["property"].as_str() != Some("expanded") {
+            return;
+        }
+        let (Some(id), Some(open)) = (p["item"].as_str(), p["value"].as_bool()) else {
+            return;
+        };
+        let (Some(root), Some(Row::Value(path))) = (&self.root, self.rows.get(id)) else {
+            return;
+        };
+        let path = path.clone();
+        let Some(node) = root.at_path(&path) else {
+            return;
+        };
+        if self.open.set(&path, node, open) {
+            self.draw();
         }
     }
 
-    /// A click on the arrow of a row (`a1`) opens or closes it. A click on its name (`r1`) or icon
-    /// (`i1`) goes to the value, and on a narrow page also opens or closes it.
+    /// Jumps to a clicked value in the editor, or expands a paginated slice.
     fn click(&mut self, id: &str) {
-        let Some((kind, Ok(i))) = id.split_at_checked(1).map(|(k, n)| (k, n.parse::<usize>()))
-        else {
+        let (Some(root), Some(doc), Some(row)) = (&self.root, &self.doc, self.rows.get(id)) else {
             return;
         };
-        let (Some(root), Some(doc), Some(row)) = (&self.root, &self.doc, self.rows.get(i)) else {
-            return;
-        };
-        let (Row::Value(path) | Row::More(path) | Row::Before(path)) = row;
-        let Some(node) = root.at_path(path) else {
-            return;
-        };
-        match row {
-            Row::Value(_) if kind != "a" && is_file(&doc.place) => {
-                self.target = Some((path.clone(), node.at));
-                open_file(&self.link.host, &doc.place, node.at);
-                if !branch::narrow(self.width) || node.len() == 0 {
-                    return self.mark();
+        match row.clone() {
+            Row::Value(path) => {
+                let Some(node) = root.at_path(&path) else {
+                    return;
+                };
+                if is_file(&doc.place) {
+                    self.target = Some((path, node.at));
+                    self.marked = Some(id.to_owned());
+                    open_file(&self.link.host, &doc.place, node.at);
                 }
-                self.open.toggle(path, node);
             }
-            Row::Value(_) => self.open.toggle(path, node),
-            Row::More(_) => drop(self.open.extend(path, node, false)),
-            Row::Before(_) => drop(self.open.extend(path, node, true)),
+            Row::More(path) => {
+                if let Some(node) = root.at_path(&path) {
+                    self.open.extend(&path, node, false);
+                    self.draw();
+                }
+            }
+            Row::Before(path) => {
+                if let Some(node) = root.at_path(&path) {
+                    self.open.extend(&path, node, true);
+                    self.draw();
+                }
+            }
         }
-        self.draw();
     }
 }
 
-/// The name of a value, and for an item of a list what tells it apart, in `max` columns.
-fn label(seg: &Seg, node: &Node, max: usize) -> Vec<Value> {
-    let i = match seg {
-        Seg::Key(key) => return vec![json!(named(key, max))],
-        Seg::Index(i) => i.to_string(),
-    };
-    let left = max.saturating_sub(i.len() + 2);
-    let text = match node.is_container() {
-        true => title(node),
-        false => Some(named(&write::plain(node), left)),
-    };
-    let mut spans = vec![json!({"text":i,"dim":true})];
-    if let Some(text) = text {
-        spans.push(json!(format!("\u{a0}\u{a0}{}", clip(&text, left))));
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn label_formats_map_members_list_items_and_hides_secrets() {
+        let str_node = Node::from("stable");
+        assert_eq!(
+            label(&Seg::Key("channel".into()), &str_node, false),
+            ("channel".into(), "stable".into())
+        );
+        assert_eq!(
+            label(&Seg::Key("API_KEY".into()), &str_node, true),
+            ("API_KEY".into(), String::new())
+        );
+        assert_eq!(
+            label(&Seg::Index(0), &Node::from("rustfmt"), false),
+            ("rustfmt".into(), "[0]".into())
+        );
+        let titled = Node::from(Kind::Map(vec![("name".into(), Node::from("server"))]));
+        assert_eq!(
+            label(&Seg::Index(2), &titled, false),
+            ("server".into(), "[2]".into())
+        );
+        let anon = Node::from(Kind::Map(vec![("port".into(), Node::from(8080_i64))]));
+        assert_eq!(
+            label(&Seg::Index(1), &anon, false),
+            ("[1]".into(), String::new())
+        );
     }
-    spans
+
+    #[test]
+    fn item_id_stays_short_and_distinct_for_long_paths() {
+        let short = vec![Seg::Key("toolchain".into()), Seg::Index(0)];
+        assert_eq!(item_id('v', &short), "v:$.toolchain[0]");
+        assert_ne!(item_id('v', &short), item_id('m', &short));
+
+        let long_a = vec![Seg::Key("a".repeat(300)), Seg::Index(0)];
+        let long_b = vec![Seg::Key("a".repeat(300)), Seg::Index(1)];
+        let id_a = item_id('v', &long_a);
+        let id_b = item_id('v', &long_b);
+        assert!(id_a.len() <= 40);
+        assert_ne!(id_a, id_b);
+        assert_eq!(id_a, item_id('v', &long_a));
+    }
 }

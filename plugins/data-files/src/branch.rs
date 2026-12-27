@@ -45,13 +45,8 @@ fn icon(node: &Node) -> (&'static str, &'static str) {
 }
 
 /// Whether a page of `width` logical pixels has no room for a box beside a picture of four levels.
-pub fn narrow(width: usize) -> bool {
+fn narrow(width: usize) -> bool {
     width < ICON + MIN_BOX + 4 * MIN_STEP
-}
-
-/// The box with the name in `row`, which [`Grid::row`] made.
-pub fn name(row: &mut Value) -> Option<&mut Value> {
-    row["children"].as_array_mut()?.last_mut()
 }
 
 impl Grid {

@@ -209,7 +209,7 @@ impl Handler for Plugin {
                 let Some(tab) = p["tab"].as_u64() else { return };
                 let (events, received) = channel();
                 state.outline = Some((tab, events));
-                let outline = Outline::new(Link::new(host, &p, tab), &p["width"]);
+                let outline = Outline::new(Link::new(host, &p, tab));
                 let editor = state.editor.clone();
                 let _ = (thread::Builder::new().stack_size(STACK))
                     .spawn(move || outline.run(&editor, received));
@@ -343,6 +343,7 @@ struct Hits {
     invalid: bool,
 }
 
+#[derive(Clone)]
 pub enum Row {
     Value(Path),
     /// Shows more children of the container, or more results.

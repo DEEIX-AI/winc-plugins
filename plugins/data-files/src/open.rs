@@ -91,6 +91,19 @@ impl Open {
         }
     }
 
+    /// Sets whether the container `node` at `path` is open. Returns whether its state changed.
+    pub fn set(&mut self, path: &[Seg], node: &Node, open: bool) -> bool {
+        let key = show(path);
+        match open {
+            true if node.len() > 0 && !self.0.contains_key(&key) => {
+                self.0.insert(key, 0..STEP);
+                true
+            }
+            false => self.0.remove(&key).is_some(),
+            _ => false,
+        }
+    }
+
     /// Shows more children of the container `node` at `path`, or some `before` the first one
     /// shown. Returns the new ones.
     pub fn extend(&mut self, path: &[Seg], node: &Node, before: bool) -> Range<usize> {
