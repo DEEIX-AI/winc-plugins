@@ -165,7 +165,7 @@ pub fn create(ctx: &Ctx, params: &Value) -> Result<Value, AcpError> {
             format!("{cwd} is not an absolute path inside the workspace folder."),
         ));
     }
-    // Winc opens local terminals, so start SSH or WSL in the plugin folder.
+    // Winc opens local terminals, so start SSH, WSL or Docker in the plugin folder.
     let (argv, cwd, env) = match &workspace.host {
         Some(host) => (
             crate::remote::terminal_argv(host, &cwd, &request.posix, &request.env),

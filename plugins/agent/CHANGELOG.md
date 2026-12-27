@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- Run agents, sign-in commands and terminals inside the WSL distribution or the Docker container of the folder. Both were taken for an SSH host before.
+
 ## 1.1.0
 
 - Start the program of an agent that is already on the `PATH` instead of asking for a download. **Download and install** stays below **Reconnect** when that program does not connect.
