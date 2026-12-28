@@ -121,7 +121,14 @@ fn select_node(at: usize, choice: &Choice) -> Value {
     })
 }
 
-/// Whether the composer takes text: only once a session is ready in an open workspace.
+/// Whether the input takes text: in an open workspace once the agent has been asked to start.
+pub fn composer_writable(state: &State) -> bool {
+    state.workspace.is_some()
+        && !matches!(state.phase, Phase::Idle | Phase::NeedsInstall)
+        && !custom_setup_shown(state)
+}
+
+/// Whether the composer sends messages: only once a session is ready in an open workspace.
 pub fn composer_open(state: &State) -> bool {
     state.workspace.is_some() && state.phase == Phase::Ready && !custom_setup_shown(state)
 }
@@ -129,7 +136,7 @@ pub fn composer_open(state: &State) -> bool {
 /// Whether the input box is disabled and its placeholder.
 fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
     let agent = agents::find(&state.agents, &state.provider);
-    if composer_open(state) {
+    if composer_writable(state) {
         let key = if state.prompting && state.waiting_approval() {
             STATUS_APPROVAL
         } else if state.prompting {
@@ -147,10 +154,7 @@ fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
     } else {
         let text = match &state.phase {
             Phase::NeedsInstall => ctx.format(UI_PLACEHOLDER_INSTALL, &[("agent", &agent.name)]),
-            Phase::NeedAuth => ctx.tr(STATUS_AUTH),
-            Phase::Working(step) => step.clone(),
-            Phase::Idle | Phase::Failed(_) => ctx.tr(STATUS_IDLE),
-            Phase::Ready => ctx.format(UI_PLACEHOLDER, &[("agent", &agent.name)]),
+            _ => ctx.tr(STATUS_IDLE),
         };
         (true, text)
     }
@@ -158,14 +162,15 @@ fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
 
 /// Whether the input receives pasted images and dropped files.
 fn takes_drops(ctx: &Ctx, state: &State) -> bool {
-    composer_open(state) && winc::supports(&ctx.host, winc::REV_IMAGES)
+    composer_writable(state) && winc::supports(&ctx.host, winc::REV_IMAGES)
 }
 
 pub(super) fn input_look(ctx: &Ctx, state: &State) -> String {
     let (disabled, placeholder) = input_state(ctx, state);
     let keys = slash::keys_active(ctx, state);
     let drops = takes_drops(ctx, state);
-    format!("{disabled}|{keys}|{drops}|{placeholder}")
+    let open = composer_open(state);
+    format!("{disabled}|{open}|{keys}|{drops}|{placeholder}")
 }
 
 pub(super) fn input_node(ctx: &Ctx, state: &State) -> Value {
@@ -205,7 +210,7 @@ fn tokens(count: u64) -> String {
 /// The row under the input. The boxes around the input bring their own distance to it, so a box
 /// without content takes no room.
 pub(super) fn actions_node(ctx: &Ctx, state: &State) -> Value {
-    if !composer_open(state) {
+    if !composer_writable(state) {
         return json!({"type": "box", "id": ACTIONS, "children": []});
     }
     let mut children = vec![
@@ -234,7 +239,9 @@ pub(super) fn actions_node(ctx: &Ctx, state: &State) -> Value {
             "compact": true,
             "tooltip": cut_chars(&label, MAX_TOOLTIP),
         })
-        icon_button("send", ctx.tr(UI_SEND), "winc:send", true)
+    } else {
+        let send = icon_button("send", ctx.tr(UI_SEND), "winc:send", true);
+        disabled(send, !composer_open(state))
     });
     json!({
         "type": "box",
@@ -256,7 +263,7 @@ pub(super) fn composer_node(ctx: &Ctx, state: &State) -> Value {
             actions_node(ctx, state),
         ],
     });
-    if composer_open(state) {
+    if composer_writable(state) {
         node["style"] = json!("card");
         node["drop"] = json!(true);
     }

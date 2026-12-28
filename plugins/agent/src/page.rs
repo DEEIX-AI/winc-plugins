@@ -31,8 +31,8 @@ use crate::winc;
 pub use self::chat::{animating, tick_node, unused};
 use self::chat::{center_shown, chat_compact, chat_empty, chat_id, chat_node, text_node};
 pub use self::chat::{show_earlier, show_latest};
-pub use self::composer::composer_open;
 use self::composer::{actions_node, composer_node, input_look, input_node};
+pub use self::composer::{composer_open, composer_writable};
 use self::context::{context_nodes, labels};
 use self::dock::{confirm_overlay, dock_node};
 pub use self::head::custom_setup_shown;
@@ -228,7 +228,7 @@ fn flush(ctx: &Ctx) {
     let focus = {
         let mut state = ctx.lock();
         ctx.shows(&state)
-            && composer_open(&state)
+            && composer_writable(&state)
             && !covered(&state)
             && std::mem::take(&mut state.refocus)
     };

@@ -228,7 +228,7 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
         "gap": 10,
         "children": children,
     });
-    if root && composer_open(state) {
+    if root && composer_writable(state) {
         node["drop"] = json!(true);
     }
     if root && chat_empty(state) && !chat_compact(state) && !custom_setup_shown(state) {

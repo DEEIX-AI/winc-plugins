@@ -36,7 +36,7 @@ dropped above the buttons **Close chat** and **Cancel**. The tabs last until Win
 closed chats stay in the history.
 
 The first time you open the panel it shows the picker, and nothing is downloaded or started until
-you choose an agent. If you go back to the chat without choosing, your first message or
+you choose an agent. If you go back to the chat without choosing,
 **Reconnect** starts the agent named in the top bar. Later the agent starts when the panel opens
 and again when you pick another agent. While the chat is
 empty, the panel shows the icon of the agent, large and faded, in the colour of its brand, and
@@ -49,8 +49,7 @@ button at the right end of the status bar. The panel sits on the right of the ed
 drag its edge to resize it.
 
 While the agent is not running, the chat shows a **Reconnect** button. If the agent program ends or cannot start, the chat says **Not connected
-to** the agent with a short reason and a **Reconnect** button. A longer text is under **Details**, and the status dot tells the reason on hover. Sending the next message starts the agent
-again before it is sent. If the agent starts again while the chat shows an earlier conversation,
+to** the agent with a short reason and a **Reconnect** button. A longer text is under **Details**, and the status dot tells the reason on hover. If the agent starts again while the chat shows an earlier conversation,
 the chat adds a notice that the agent starts a new chat and cannot see the messages above.
 
 ## Messages and commands
@@ -63,8 +62,9 @@ and afterwards it reads **Thought**. The working line sits above any queued mess
 queue stays last.
 
 The input stays enabled while the agent works, and its placeholder reads **Queue a follow-up…**,
-or **Waiting for approval** while a permission request is open. While the agent starts, you
-can already type a message, which is sent when the agent is ready.
+or **Waiting for approval** while a permission request is open. While the agent starts or asks you
+to sign in, and after it failed, you can already write a message. It stays in the input, and
+**Send** works once the agent is ready.
 A message sent with **Enter** during a reply joins the queue and appears in the chat with the word
 **Queued** and two icon buttons at the right end, **Stop and send** and **Remove**. **Stop and send**
 stops the current reply, waits for it to end and sends that message. When a reply ends normally,
@@ -193,8 +193,8 @@ stalls, the agent ends and the chat shows the error with a **Reconnect** button.
 ## Agents and sign in
 
 The agent does the signing in. After it starts, it may list sign in methods. The chat then shows
-the heading **Sign in to** the agent and the methods as buttons, and the placeholder of the input
-and the status dot say **Sign in first**.
+the heading **Sign in to** the agent and the methods as buttons, and the status dot says **Sign in
+first**.
 
 - An agent method, such as signing in with a ChatGPT or Google account, is started by the agent,
   usually in your browser. Wait for it to finish.
