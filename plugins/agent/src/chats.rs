@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
+use crate::agents;
 use crate::history;
 use crate::page;
 use crate::review;
@@ -300,9 +301,12 @@ fn draw(ctx: &Ctx) {
         if state.picking {
             inputs.push((page::FILTER, state.filter.clone()));
         }
-        if page::custom_setup_shown(&state) {
-            let (command, args) = state.custom_draft.clone();
-            inputs.extend([(page::CUSTOM_COMMAND, command), (page::CUSTOM_ARGS, args)]);
+        if let Some(custom) = state.custom_draft.clone() {
+            inputs.extend([
+                (page::CUSTOM_NAME, custom.name),
+                (page::CUSTOM_COMMAND, custom.command),
+                (page::CUSTOM_ARGS, custom.args),
+            ]);
         }
         inputs
     };
@@ -379,8 +383,13 @@ fn leave_views(ctx: &Ctx) {
     state.confirm = None;
 }
 
-/// Switches an empty chat to the agent `id`. Another agent gets a new chat otherwise.
+/// Switches an empty chat to the agent `id`. Another agent gets a new chat otherwise. The entry
+/// that adds a custom agent shows the setup view.
 pub fn pick_agent(ctx: &Ctx, id: &str) {
+    if id == agents::CUSTOM_NEW {
+        session::edit_custom(ctx, None);
+        return;
+    }
     let known = {
         let state = ctx.lock();
         state.provider == id || !state.agents.iter().any(|agent| agent.id == id)

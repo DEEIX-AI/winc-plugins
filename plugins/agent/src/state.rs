@@ -17,7 +17,7 @@ use crate::agents::{AgentInfo, DEFAULT_AGENT};
 use crate::chats::Chats;
 use crate::pictures::{Pic, Pictures};
 use crate::review::{Before, Change};
-use crate::store::Memory;
+use crate::store::{Custom, Memory};
 use crate::subagents::{Owner, Subagent};
 use crate::winc::Position;
 
@@ -221,6 +221,8 @@ pub enum Item {
 pub enum Confirm {
     CloseChat,
     RejectAll,
+    /// Forgetting the custom agent in the setup view.
+    RemoveCustom,
 }
 
 /// An image that the user attached to the message being written.
@@ -360,12 +362,10 @@ pub struct State {
     pub ticker: bool,
     /// The dots after the word on the working line, 0 to 3.
     pub dots: usize,
-    /// Whether the setup view of the custom agent is shown although a command is stored.
-    pub editing_custom: bool,
     /// Whether the details of a connection error are open.
     pub details_open: bool,
-    /// The text of the command and argument inputs of the setup view.
-    pub custom_draft: (String, String),
+    /// The custom agent in the setup view, with what is typed there. `None` while it is not shown.
+    pub custom_draft: Option<Custom>,
     pub plan_open: bool,
     pub changes_open: bool,
     /// What the input box was last drawn with: disabled flag and placeholder.
@@ -471,9 +471,8 @@ impl State {
             replay_message: None,
             ticker: false,
             dots: 0,
-            editing_custom: false,
             details_open: false,
-            custom_draft: (String::new(), String::new()),
+            custom_draft: None,
             plan_open: false,
             changes_open: false,
             input_look: String::new(),

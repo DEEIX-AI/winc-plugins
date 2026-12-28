@@ -204,12 +204,12 @@ and the status dot say **Sign in first**.
 
 The list holds every agent of the registry that is published as a program or as an npm package,
 except entries marked legacy. Popular agents appear first, followed by the rest in alphabetical
-order. **Custom** stays below the list even when you search or scroll.
+order. **Add custom…** stays below the list even when you search or scroll.
 Agents that need `uvx`, such as fast-agent and
 minion-code, are not listed. The plugin keeps the last registry in its own folder, so the list
 appears at once and works offline, and it loads the registry and the icons again in the
 background. Without a registry and without a network, the list holds Claude Code, Codex, Gemini
-CLI and Custom.
+CLI and your custom agents.
 
 | Agent | How it starts | Subscription | API billing |
 | ----- | ------------- | ------------ | ----------- |
@@ -219,19 +219,20 @@ CLI and Custom.
 | Other agents of the registry | The program or the npm package of the registry | The sign in methods of the agent | Up to the agent |
 | Custom | The command saved in the panel | Up to the agent | Up to the agent |
 
-### Custom agent
+### Custom agents
 
-Choose **Custom** to run a command of your own. It must speak the Agent Client Protocol on standard
-input and output. While no command is saved, the picker offers **Custom…** and the
-panel shows a setup view with a **Command** box and an **Arguments** box that takes one argument
-per line. **Save and connect**, which starts the
-agent, stays dimmed while the command is empty. The composer stays disabled until a command is
-saved. The command and arguments are kept in the data folder of the plugin.
-Once a command is saved, the chat shows it as a muted line, and a chat that is not running shows
-an **Edit command** button below it that brings the setup view back. The Custom entry of the picker has an
-**Edit command** button for a saved command, also while the agent runs. Saving a new command then
-reconnects the agent and ends the current chat, as the note says, and **Cancel** leaves the
-setup view.
+Choose **Add custom…** to run a command of your own. It must speak the Agent Client Protocol on
+standard input and output. The panel shows a setup view with a **Command** box, an **Arguments** box
+that takes one argument per line, and a **Name** box. Without a name, the agent is called like the
+file of its command. **Save** stays dimmed while the command is empty and starts a new agent.
+You can add as many as you like. They show in the picker and match the search like the others, and
+are kept in the data folder of the plugin.
+
+An empty chat shows the command as a muted line. The **Edit** button in the picker, and below the
+command while the agent does not run, brings the setup view back. A new name keeps the chats, the
+history and the chosen model. A new command starts the agent of the chat you are in again and ends
+that chat, as the note says. Other chats with the agent use it the next time they connect.
+**Remove** first asks, then forgets the agent and its history in the plugin and ends its chats.
 
 ### API keys
 

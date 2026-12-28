@@ -106,6 +106,18 @@ fn confirm_node(ctx: &Ctx, state: &State) -> Option<Value> {
     match state.confirm.as_ref()? {
         Confirm::CloseChat => Some(close_card(ctx, state)),
         Confirm::RejectAll => None,
+        Confirm::RemoveCustom => {
+            let name = state
+                .memory
+                .custom(&state.custom_draft.as_ref()?.id)?
+                .label();
+            let text = ctx.format(CONFIRM_REMOVE_CUSTOM, &[("name", &name)]);
+            Some(question(
+                vec![json!({"type": "text", "text": text})],
+                (ctx.tr(UI_REMOVE), false),
+                ctx.tr(UI_CANCEL),
+            ))
+        }
     }
 }
 

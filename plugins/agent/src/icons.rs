@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::agents::{AgentInfo, CUSTOM, FALLBACK_ICON};
+use crate::agents::{AgentInfo, FALLBACK_ICON, is_custom};
 
 /// The size of a small icon in the thread. The extra height centres it on a line of text.
 const SMALL: (u32, u32) = (16, 20);
@@ -189,7 +189,7 @@ pub fn spacer(width: u32, height: u32) -> Value {
 
 /// The downloaded icon of an agent, when there is one.
 fn agent_file(agent: &AgentInfo) -> Option<String> {
-    (agent.id != CUSTOM && agent.icon != FALLBACK_ICON)
+    (!is_custom(&agent.id) && agent.icon != FALLBACK_ICON)
         .then(|| fs::read_to_string(Path::new(&agent.icon)).ok())
         .flatten()
         .filter(|text| text.trim_start().starts_with("<svg"))
@@ -197,7 +197,7 @@ fn agent_file(agent: &AgentInfo) -> Option<String> {
 
 /// The drawing for an agent without a downloaded icon.
 fn agent_drawing(agent: &AgentInfo) -> String {
-    if agent.id == CUSTOM {
+    if is_custom(&agent.id) {
         wrap(r#"<path d="m5 4-4 4 4 4m6-8 4 4-4 4"/>"#)
     } else {
         wrap(CHIP)

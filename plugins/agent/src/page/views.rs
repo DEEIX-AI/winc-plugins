@@ -203,56 +203,48 @@ fn marked(ctx: &Ctx, state: &State, agent: &AgentInfo) -> bool {
 }
 
 fn picker_list(ctx: &Ctx, state: &State) -> Value {
-    let mut rows: Vec<Value> = picker::choices(state)
-        .into_iter()
-        .filter(|agent| agent.id != agents::CUSTOM)
-        .map(|agent| {
-            agent_row(
-                ctx,
-                Entry {
-                    agent,
-                    label: agent.name.clone(),
-                    note: remark(ctx, state, agent),
-                    check: state.chosen(&agent.id),
-                    selected: marked(ctx, state, agent),
-                    trailing: Vec::new(),
-                },
+    let mut rows: Vec<Value> = Vec::new();
+    for agent in picker::choices(state) {
+        if agent.id == agents::CUSTOM_NEW {
+            continue;
+        }
+        let trailing = agents::is_custom(&agent.id).then(|| {
+            icon_button(
+                &format!("customedit:{}", agent.id),
+                ctx.tr(UI_CUSTOM_EDIT),
+                "winc:configure",
+                false,
             )
-        })
-        .collect();
+        });
+        rows.push(agent_row(
+            ctx,
+            Entry {
+                agent,
+                label: agent.name.clone(),
+                note: remark(ctx, state, agent),
+                check: state.chosen(&agent.id),
+                selected: marked(ctx, state, agent),
+                trailing: trailing.into_iter().collect(),
+            },
+        ));
+    }
     if rows.is_empty() {
         rows.push(inset(ROW_PAD, muted(ctx.tr(UI_NO_MATCHES))));
     }
     json!({"type": "box", "id": LIST, "grow": true, "gap": 2, "children": rows})
 }
 
-/// The Custom entry, which stays below the divider. It offers the setup while no command is
-/// saved, and the saved command can be edited from it.
+/// The entry that adds a custom agent, which stays below the divider.
 fn custom_entry(ctx: &Ctx, state: &State) -> Value {
-    let custom = agents::find(&state.agents, agents::CUSTOM);
-    let saved = !state.memory.custom_command.trim().is_empty();
-    let current = state.provider == custom.id && saved;
-    let mut trailing = Vec::new();
-    if current {
-        trailing.push(icon_button(
-            "customedit",
-            ctx.tr(UI_CUSTOM_EDIT),
-            "winc:configure",
-            false,
-        ));
-    }
+    let custom = agents::find(&state.agents, agents::CUSTOM_NEW);
     let row = agent_row(
         ctx,
         Entry {
-            label: if saved {
-                custom.name.clone()
-            } else {
-                ctx.tr(UI_CUSTOM_SETUP_ENTRY)
-            },
+            label: custom.name.clone(),
             note: String::new(),
-            check: current,
+            check: false,
             selected: marked(ctx, state, &custom),
-            trailing,
+            trailing: Vec::new(),
             agent: &custom,
         },
     );
@@ -282,7 +274,7 @@ fn picker_search(ctx: &Ctx, state: &State) -> Value {
     node
 }
 
-/// Only the registry rows scroll. Custom stays below the divider for every filter.
+/// Only the agents scroll. The entry that adds one stays below the divider for every filter.
 pub(super) fn picker_nodes(ctx: &Ctx, state: &State) -> Value {
     let [list, custom] = picker_parts(ctx, state);
     view(

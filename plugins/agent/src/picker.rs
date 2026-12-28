@@ -12,17 +12,9 @@ use crate::{chats, page, session, winc};
 pub fn choices(state: &State) -> Vec<&AgentInfo> {
     let wanted = state.filter.trim().to_lowercase();
     let matches = |agent: &&AgentInfo| agent.name.to_lowercase().contains(&wanted);
-    let registry = state
-        .agents
-        .iter()
-        .filter(|agent| agent.id != agents::CUSTOM)
-        .filter(matches);
-    let custom = state
-        .agents
-        .iter()
-        .filter(|agent| agent.id == agents::CUSTOM)
-        .filter(matches);
-    registry.chain(custom).collect()
+    let mut found: Vec<&AgentInfo> = state.agents.iter().filter(matches).collect();
+    found.sort_by_key(|agent| agent.id == agents::CUSTOM_NEW);
+    found
 }
 
 /// The index after moving the highlight from `at` over `len` entries. It wraps around at the

@@ -17,13 +17,14 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use winc_plugin::Cancel;
 
-use crate::acp::{AuthKind, Choice, Content, Launch, PlanEntry};
+use crate::acp::{AuthKind, Choice, Content, PlanEntry};
 use crate::agents::{self, AgentInfo, Readiness, command_line};
 use crate::chats;
 use crate::icons;
 use crate::picker;
 use crate::slash;
 use crate::state::{Confirm, Ctx, Dirty, Item, Phase, Queued, State, Tool};
+use crate::store::Custom;
 use crate::text::*;
 use crate::winc;
 
@@ -46,6 +47,7 @@ use self::views::{history_nodes, picker_nodes, subagent_nodes};
 
 pub const INPUT: &str = "input";
 pub const FILTER: &str = "filter";
+pub const CUSTOM_NAME: &str = "customname";
 pub const CUSTOM_COMMAND: &str = "customcmd";
 pub const CUSTOM_ARGS: &str = "customargs";
 pub const THINKING: &str = "thinking";

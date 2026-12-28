@@ -39,8 +39,11 @@ pub enum Family {
     Gemini,
 }
 
-/// The id of the entry for the command the user stores in the panel.
+/// The id of the first agent with a command of the user. The ids of the others start with it and
+/// a colon.
 pub const CUSTOM: &str = "custom";
+/// The id of the entry that adds a custom agent.
+pub const CUSTOM_NEW: &str = "custom:new";
 /// The agent chosen when nothing was chosen before.
 pub const DEFAULT_AGENT: &str = "claude-acp";
 /// The icon of an agent that has no downloaded one.
@@ -315,19 +318,40 @@ fn family_of(id: &str) -> Option<Family> {
     }
 }
 
-fn custom_entry(ctx: &Ctx) -> AgentInfo {
-    AgentInfo {
-        id: CUSTOM.to_owned(),
-        name: ctx.tr(UI_CUSTOM),
+/// Replaces the custom agents of `list` by those of `memory` and ends it with the entry that adds
+/// one.
+pub fn with_customs(ctx: &Ctx, mut list: Vec<AgentInfo>, memory: &Memory) -> Vec<AgentInfo> {
+    let entry = |id: &str, name: String| AgentInfo {
+        id: id.to_owned(),
+        name,
         description: String::new(),
         icon: "winc:code".to_owned(),
         family: None,
         source: Source::Unknown,
+    };
+    list.retain(|agent| !is_custom(&agent.id));
+    let customs = memory.customs.iter();
+    list.extend(customs.map(|custom| entry(&custom.id, custom.label())));
+    list.push(entry(CUSTOM_NEW, ctx.tr(UI_CUSTOM_SETUP_ENTRY)));
+    list
+}
+
+/// Hands the custom agents that the chat has stored to all chats.
+pub fn publish_customs(ctx: &Ctx) {
+    let customs = ctx.lock().memory.customs.clone();
+    for chat in chats::all(ctx) {
+        {
+            let mut state = chat.lock();
+            state.memory.customs.clone_from(&customs);
+            let list = std::mem::take(&mut state.agents);
+            state.agents = with_customs(ctx, list, &state.memory);
+        }
+        page::touch(&chat, &[Dirty::Status, Dirty::Picker]);
     }
 }
 
 /// The agents offered when no registry has been loaded yet.
-fn fallback(ctx: &Ctx) -> Vec<AgentInfo> {
+fn fallback() -> Vec<AgentInfo> {
     let entry = |id: &str, name: &str| AgentInfo {
         id: id.to_owned(),
         name: name.to_owned(),
@@ -340,7 +364,6 @@ fn fallback(ctx: &Ctx) -> Vec<AgentInfo> {
         entry("claude-acp", "Claude"),
         entry("codex-acp", "Codex"),
         entry("gemini", "Gemini CLI"),
-        custom_entry(ctx),
     ]
 }
 
@@ -368,8 +391,7 @@ fn listed(registry: &Value) -> Vec<&Value> {
                     let legacy = agent["name"]
                         .as_str()
                         .is_some_and(|name| name.to_ascii_lowercase().contains("legacy"));
-                    agent["id"].is_string()
-                        && agent["id"] != CUSTOM
+                    agent["id"].as_str().is_some_and(|id| !is_custom(id))
                         && agent["name"].is_string()
                         && startable
                         && !legacy
@@ -413,7 +435,7 @@ fn cached_icon(id: &str) -> String {
     }
 }
 
-fn list_from(ctx: &Ctx, registry: &Value) -> Vec<AgentInfo> {
+fn list_from(registry: &Value) -> Vec<AgentInfo> {
     let mut agents: Vec<AgentInfo> = listed(registry)
         .into_iter()
         .map(|agent| {
@@ -437,7 +459,6 @@ fn list_from(ctx: &Ctx, registry: &Value) -> Vec<AgentInfo> {
             .unwrap_or(POPULAR.len());
         (rank, agent.name.to_lowercase())
     });
-    agents.push(custom_entry(ctx));
     agents
 }
 
@@ -449,10 +470,10 @@ fn cached_registry() -> Option<Value> {
 }
 
 /// The agents of the cached registry, or the built-in few when there is none.
-pub fn load_list(ctx: &Ctx) -> Vec<AgentInfo> {
+pub fn load_list() -> Vec<AgentInfo> {
     match cached_registry() {
-        Some(registry) => list_from(ctx, &registry),
-        None => fallback(ctx),
+        Some(registry) => list_from(&registry),
+        None => fallback(),
     }
 }
 
@@ -510,8 +531,8 @@ pub fn prepare(
     if let Some(host) = host {
         return remote::prepare(ctx, &host, agent, settings, report).map_err(PrepareError::Failed);
     }
-    let mut launch = if agent.id == CUSTOM {
-        let mut launch = custom(ctx).map_err(PrepareError::Failed)?;
+    let mut launch = if is_custom(&agent.id) {
+        let mut launch = custom(ctx, &agent.id).map_err(PrepareError::Failed)?;
         // Windows adds only .exe to a bare name, and npm installs .cmd files.
         if cfg!(windows)
             && Path::new(&launch.program).file_name() == Some(OsStr::new(&launch.program))
@@ -536,21 +557,18 @@ pub fn prepare(
     Ok(launch)
 }
 
-pub fn custom(ctx: &Ctx) -> Result<Launch, String> {
-    let (command, args) = {
-        let state = ctx.lock();
-        (
-            state.memory.custom_command.clone(),
-            state.memory.custom_args.clone(),
-        )
-    };
-    let program = command.trim();
-    if program.is_empty() {
-        return Err(ctx.tr(ERROR_CUSTOM));
-    }
-    Ok(Launch {
-        program: program.to_owned(),
-        args: args
+/// The stored command of the custom agent `id`.
+pub fn custom(ctx: &Ctx, id: &str) -> Result<Launch, String> {
+    let state = ctx.lock();
+    let known = state.memory.custom(id);
+    known.map(custom_launch).ok_or_else(|| ctx.tr(ERROR_CUSTOM))
+}
+
+pub fn custom_launch(custom: &Custom) -> Launch {
+    Launch {
+        program: custom.command.trim().to_owned(),
+        args: custom
+            .args
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty())
@@ -558,7 +576,7 @@ pub fn custom(ctx: &Ctx) -> Result<Launch, String> {
             .collect(),
         env: Vec::new(),
         input: String::new(),
-    })
+    }
 }
 
 /// The variable that hands the key in the key file of the user to an agent. Claude Code gets
@@ -974,9 +992,12 @@ pub fn refresh(ctx: &Ctx) {
 }
 
 fn publish_list(ctx: &Ctx, registry: &Value) {
-    let list = list_from(ctx, registry);
+    let list = list_from(registry);
     for chat in chats::all(ctx) {
-        chat.lock().agents.clone_from(&list);
+        {
+            let mut state = chat.lock();
+            state.agents = with_customs(ctx, list.clone(), &state.memory);
+        }
         page::touch(&chat, &[Dirty::Status, Dirty::Picker]);
     }
 }
