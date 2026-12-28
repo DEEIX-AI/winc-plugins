@@ -281,6 +281,9 @@ plugin remembers the model and the thinking level for each agent and applies the
 session and again when you load a past chat. The mode holds for one chat only, so a mode without
 permission questions never carries over.
 
+A ring beside **Send** shows how full the context of the chat is, when the agent reports it. Hover
+over it to see the tokens in use and the most that fit.
+
 ## Permissions and file changes
 
 When the agent asks for permission, a card asks whether to **Allow** the agent to do something of

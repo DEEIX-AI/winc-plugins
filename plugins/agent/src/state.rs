@@ -399,6 +399,8 @@ pub struct State {
     pub session: Option<String>,
     pub auth: Vec<acp::AuthMethod>,
     pub choices: Vec<Choice>,
+    /// The tokens in the context of the session and the most it holds.
+    pub usage: Option<(u64, u64)>,
     /// The commands the agent offers in the session.
     pub commands: Vec<AgentCommand>,
     pub items: Vec<Item>,
@@ -493,6 +495,7 @@ impl State {
             session: None,
             auth: Vec::new(),
             choices: Vec::new(),
+            usage: None,
             commands: Vec::new(),
             items: Vec::new(),
             tools: Vec::new(),
@@ -683,6 +686,7 @@ impl State {
         waiting.extend(self.lose_subagents());
         self.shown_end = None;
         self.viewing = None;
+        self.usage = None;
         self.items.clear();
         self.subagents.clear();
         self.tools.clear();

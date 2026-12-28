@@ -108,6 +108,7 @@ fn connect_with(ctx: &Ctx, allow_install: bool) {
         state.launch = None;
         state.auth.clear();
         state.choices.clear();
+        state.usage = None;
         state.commands.clear();
         answer_cancelled(waiting);
         (state.generation, agent, state.settings.clone(), workspace)
@@ -405,6 +406,7 @@ pub fn dispose(ctx: &Ctx) {
         let turn = state.session.take().filter(|_| working);
         state.auth.clear();
         state.choices.clear();
+        state.usage = None;
         state.commands.clear();
         state.launch = None;
         state.replaying = false;
@@ -1480,6 +1482,7 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
             | acp::Update::Plan(_)
             | acp::Update::Options(_)
             | acp::Update::Commands(_)
+            | acp::Update::Usage { .. }
             | acp::Update::Title(_)
             | acp::Update::Mode(_)
                 if owner.is_some() => {}
@@ -1574,6 +1577,10 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
             acp::Update::Commands(commands) => {
                 state.commands = commands;
                 dirty.extend([Dirty::Commands, Dirty::Status]);
+            }
+            acp::Update::Usage { used, size } => {
+                state.usage = Some((used, size));
+                dirty.push(Dirty::Actions);
             }
             acp::Update::Title(title) => {
                 state.session_title = Some(history::title_of(&title));

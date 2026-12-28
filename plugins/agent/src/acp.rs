@@ -793,6 +793,11 @@ pub enum Update {
     Options(Vec<Choice>),
     Mode(String),
     Commands(Vec<AgentCommand>),
+    /// The tokens in the context of the session and the most it holds.
+    Usage {
+        used: u64,
+        size: u64,
+    },
     /// The title that the agent gives the session.
     Title(String),
     /// What a session reports about a child session in which a subagent works.
@@ -1048,6 +1053,10 @@ pub fn update(update: &Value) -> Update {
         Some("available_commands_update") => {
             Update::Commands(commands(&update["availableCommands"]))
         }
+        Some("usage_update") => match (update["used"].as_u64(), update["size"].as_u64()) {
+            (Some(used), Some(size)) if size > 0 => Update::Usage { used, size },
+            _ => Update::Ignored,
+        },
         Some("session_info_update") => session_title(update).map_or(Update::Ignored, Update::Title),
         Some("current_mode_update") => update["currentModeId"]
             .as_str()

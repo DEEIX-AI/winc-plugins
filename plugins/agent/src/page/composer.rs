@@ -192,29 +192,50 @@ pub(super) fn input_node(ctx: &Ctx, state: &State) -> Value {
     node
 }
 
+/// A count of tokens in thousands or millions, such as `84K` or `1.2M`.
+fn tokens(count: u64) -> String {
+    match count {
+        0..1_000 => count.to_string(),
+        1_000..1_000_000 => format!("{}K", count / 1_000),
+        _ if count.is_multiple_of(1_000_000) => format!("{}M", count / 1_000_000),
+        _ => format!("{:.1}M", count as f64 / 1_000_000.0),
+    }
+}
+
 /// The row under the input. The boxes around the input bring their own distance to it, so a box
 /// without content takes no room.
 pub(super) fn actions_node(ctx: &Ctx, state: &State) -> Value {
     if !composer_open(state) {
         return json!({"type": "box", "id": ACTIONS, "children": []});
     }
-    let children = vec![
+    let mut children = vec![
         icon_button("attach", ctx.tr(UI_ATTACH), ATTACH_ICON, false),
         selects_node(state),
-        if state.busy() {
-            let label = ctx.tr(UI_STOP);
-            json!({
-                "type": "button",
-                "id": "stop",
-                "text": cut_chars(&label, MAX_NODE_TEXT),
-                "icon": "winc:stop",
-                "compact": true,
-                "tooltip": cut_chars(&label, MAX_TOOLTIP),
-            })
-        } else {
-            icon_button("send", ctx.tr(UI_SEND), "winc:send", true)
-        },
     ];
+    if let Some((used, size)) = state.usage {
+        let percent = (used * 100 / size).min(100);
+        let tip = ctx.format(
+            UI_CONTEXT,
+            &[
+                ("percent", &percent.to_string()),
+                ("used", &tokens(used)),
+                ("size", &tokens(size)),
+            ],
+        );
+        children.push(icons::share(percent, &tip));
+    }
+    children.push(if state.busy() {
+        let label = ctx.tr(UI_STOP);
+        json!({
+            "type": "button",
+            "id": "stop",
+            "text": cut_chars(&label, MAX_NODE_TEXT),
+            "icon": "winc:stop",
+            "compact": true,
+            "tooltip": cut_chars(&label, MAX_TOOLTIP),
+        })
+        icon_button("send", ctx.tr(UI_SEND), "winc:send", true)
+    });
     json!({
         "type": "box",
         "id": ACTIONS,
