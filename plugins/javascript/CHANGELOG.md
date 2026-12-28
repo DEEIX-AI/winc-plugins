@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- List this plugin under `languages`, `debuggers`, `snippets` in the Winc plugin catalog.
+
 ## 1.3.0
 
 - Provide the JavaScript, TypeScript and Vue language servers.

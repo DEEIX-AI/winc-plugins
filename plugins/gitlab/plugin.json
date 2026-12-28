@@ -5,9 +5,10 @@
   "license": "MIT",
   "id": "winc.gitlab",
   "name": "%plugin.name%",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "winc": ">=0.2.720",
   "description": "%plugin.description%",
+  "categories": ["source-control"],
   "permissions": [
     { "kind": "process", "command": "sh" },
     { "kind": "process", "command": "powershell" },

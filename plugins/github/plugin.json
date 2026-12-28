@@ -5,9 +5,10 @@
   "license": "MIT",
   "id": "winc.github",
   "name": "%plugin.name%",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "winc": ">=0.2.720",
   "description": "%plugin.description%",
+  "categories": ["source-control"],
   "permissions": [
     { "kind": "process", "command": "sh" },
     { "kind": "process", "command": "powershell" },

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.1
+
+- List this plugin under `languages`, `formatters` in the Winc plugin catalog.
+
 ## 1.3.0
 
 - A setting that formats with the `scalafmt.bat` that Coursier installs on Windows.

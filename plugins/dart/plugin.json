@@ -5,9 +5,10 @@
   "license": "MIT",
   "id": "winc.dart",
   "name": "%plugin.name%",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "winc": ">=0.2.713",
   "description": "%plugin.description%",
+  "categories": ["languages", "formatters"],
   "permissions": [
     { "kind": "process", "command": "dart" },
     { "kind": "process", "command": "flutter" },

@@ -5,9 +5,10 @@
   "license": "MIT",
   "id": "winc.terraform",
   "name": "%plugin.name%",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "winc": ">=0.2.713",
   "description": "%plugin.description%",
+  "categories": ["tools", "formatters", "snippets"],
   "permissions": [
     { "kind": "process", "command": "terraform" },
     { "kind": "process", "command": "tofu" },

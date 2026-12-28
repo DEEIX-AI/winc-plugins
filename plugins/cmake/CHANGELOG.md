@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- List this plugin under `tools` in the Winc plugin catalog.
+
 ## 1.2.0
 
 - A setting that makes Configure and Build, also on the toolbar, use the presets of the project.

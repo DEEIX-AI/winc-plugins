@@ -5,9 +5,10 @@
   "license": "MIT",
   "id": "winc.cmake",
   "name": "%plugin.name%",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "winc": ">=0.3.539",
   "description": "%plugin.description%",
+  "categories": ["tools"],
   "permissions": [
     { "kind": "process", "command": "cmake" },
     { "kind": "process", "command": "ctest" },
