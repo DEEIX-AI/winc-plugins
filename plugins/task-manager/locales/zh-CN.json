@@ -1,0 +1,5 @@
+{
+  "plugin.name": "Task Manager",
+  "plugin.description": "在侧栏集中展示并执行 .winc/run.json 中的任务，支持收藏与跳转到配置文件。",
+  "page.tasks.title": "任务管理器"
+}

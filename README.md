@@ -94,7 +94,7 @@ or folder installation when testing plugin source changes.
 These are code plugins and need Winc 0.4.0 or later. Winc downloads each plugin's program for your
 system when it installs the plugin. Running notebook cells also needs a Jupyter kernel, such as
 Python 3 with `ipykernel`. Pull Requests & Issues needs `gh` or `glab`. Agent needs `curl` and
-`tar`, and Node.js for agents that run through `npx`.
+`tar`, and Node.js for agents that run through `npx`. Task Manager needs Python 3 on the `PATH`.
 
 | Plugin                 | Id                     | What it adds                                                |
 | ---------------------- | ---------------------- | ----------------------------------------------------------- |
@@ -106,6 +106,7 @@ Python 3 with `ipykernel`. Pull Requests & Issues needs `gh` or `glab`. Agent ne
 | Pull Requests & Issues | `winc.pull-requests`   | Review and merge pull requests, answer issues               |
 | Typst Live Preview     | `winc.typst`           | Preview Typst pages beside the source                       |
 | Agent                  | `winc.agent`           | Chat with coding agents over ACP and review their changes   |
+| Task Manager           | `winc.task-manager`    | List, run and favorite `.winc/run.json` tasks in the sidebar |
 
 Every plugin puts its main actions, such as run, build, test and check, on the plugin toolbar
 under the tabs. The bar only shows the buttons that apply to the current file and project. Every

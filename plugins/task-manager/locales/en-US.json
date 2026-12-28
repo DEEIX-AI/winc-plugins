@@ -1,0 +1,5 @@
+{
+  "plugin.name": "Task Manager",
+  "plugin.description": "List and run tasks from .winc/run.json in the sidebar, with favorites and go-to-file.",
+  "page.tasks.title": "Task Manager"
+}

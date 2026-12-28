@@ -1,0 +1,42 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "code",
+  "license": "MIT",
+  "id": "winc.task-manager",
+  "name": "%plugin.name%",
+  "description": "%plugin.description%",
+  "version": "1.0.0",
+  "winc": ">=0.4.0",
+  "categories": ["tools"],
+  "permissions": [
+    "process",
+    "terminals",
+    { "kind": "file", "scope": "all" }
+  ],
+  "main": {
+    "command": {
+      "macos": "python3 ${plugin:dir}/main.py",
+      "linux": "python3 ${plugin:dir}/main.py",
+      "windows": "python ${plugin:dir}/main.py"
+    },
+    "platforms": ["macos", "linux", "windows"],
+    "files": [
+      "main.py",
+      "icons/star.svg",
+      "icons/star-filled.svg",
+      "locales/en-US.json",
+      "locales/zh-CN.json"
+    ]
+  },
+  "contributes": {
+    "pages": [
+      {
+        "id": "tasks",
+        "title": "%page.tasks.title%",
+        "where": "sidebar",
+        "icon": "winc:task"
+      }
+    ]
+  }
+}
