@@ -229,6 +229,18 @@ fn valid_name(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// The end of the script that runs an agent, whose command line is in `$@`. The input goes through
+/// a pipe, so that the script notices when the connection ends. An agent that is still running a
+/// while later ends together with the programs it started.
+const RUN: &str = r#"d=$(mktemp -d) && mkfifo "$d/in" || exec "$@"
+exec 3<&0
+{ rm -rf "$d"; cat <&3; exec >&-; sleep 5; trap '' TERM; kill -TERM 0; sleep 2; kill -KILL 0; } >"$d/in" 2>/dev/null &
+w=$!
+"$@" <"$d/in" 3<&-
+code=$?
+kill "$w" 2>/dev/null
+exit "$code""#;
+
 /// The launch of the agent `launch` in the folder `dir` of `target`. The variables are not
 /// part of the command line. The remote script reads their values from the first lines of the
 /// standard input. The empty line ends what the login profile may have printed without a line end.
@@ -250,7 +262,7 @@ pub fn wrap(target: &str, dir: &str, launch: &Launch) -> Launch {
         .chain(&launch.args)
         .map(|word| sq(word))
         .collect();
-    script.push_str(&format!("exec {}", words.join(" ")));
+    script.push_str(&format!("set -- {} || exit\n{RUN}", words.join(" ")));
     let (program, args) = invocation(target, false, &script);
     Launch {
         program: program.to_owned(),
