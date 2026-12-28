@@ -602,6 +602,8 @@ fn environment(value: &Value) -> Vec<(String, String)> {
 pub struct Choice {
     pub id: String,
     pub name: String,
+    /// What the option does, empty where the agent does not say.
+    pub about: String,
     pub category: Option<String>,
     /// `(value, name)` pairs.
     pub values: Vec<(String, String)>,
@@ -641,7 +643,9 @@ pub fn config_options(value: &Value) -> Vec<Choice> {
             }
             let id = item["id"].as_str()?.to_owned();
             let name = item["name"].as_str().unwrap_or(&id).to_owned();
+            let about = item["description"].as_str().unwrap_or_default();
             Some(Choice {
+                about: about.trim().to_owned(),
                 category: item["category"].as_str().map(str::to_owned),
                 current: item["currentValue"].as_str()?.to_owned(),
                 id,
@@ -671,6 +675,7 @@ pub fn session_modes(value: &Value) -> Option<Choice> {
     (!values.is_empty()).then(|| Choice {
         id: "mode".to_owned(),
         name: "Mode".to_owned(),
+        about: String::new(),
         category: Some("mode".to_owned()),
         notes: vec![String::new(); values.len()],
         values,

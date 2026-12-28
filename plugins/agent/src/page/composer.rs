@@ -75,7 +75,14 @@ fn select_node(at: usize, choice: &Choice) -> Value {
         },
         None => choice.name.clone(),
     };
+    let speed = choice.category.as_deref() == Some(SPEED);
     let note = current.map_or("", |index| choice.notes[index].as_str());
+    // The agent says there why a faster speed is not available.
+    let note = if note.is_empty() && speed {
+        &choice.about
+    } else {
+        note
+    };
     if !note.is_empty() {
         tooltip = format!("{tooltip}\n{note}");
     }
@@ -110,7 +117,7 @@ fn select_node(at: usize, choice: &Choice) -> Value {
             }
         })
         .collect();
-    json!({
+    let mut node = json!({
         "type": "select",
         "id": format!("cfg:{at}"),
         "compact": true,
@@ -118,7 +125,11 @@ fn select_node(at: usize, choice: &Choice) -> Value {
         "tooltip": cut_chars(&tooltip, MAX_TOOLTIP),
         "options": options,
         "value": current,
-    })
+    });
+    if speed {
+        node["icon"] = json!(SPEED_ICON);
+    }
+    node
 }
 
 /// Whether the input takes text: in an open workspace once the agent has been asked to start.
