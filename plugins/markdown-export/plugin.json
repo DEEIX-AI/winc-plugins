@@ -5,9 +5,10 @@
   "license": "MIT",
   "id": "winc.markdown-export",
   "name": "%plugin.name%",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "winc": ">=0.2.713",
   "description": "%plugin.description%",
+  "categories": ["tools"],
   "permissions": [{ "kind": "process", "command": "pandoc" }],
   "contributes": {
     "settings": [

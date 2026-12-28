@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- List this plugin under `languages` in the Winc plugin catalog.
+
 ## 1.2.0
 
 - Provide the Lua language server.

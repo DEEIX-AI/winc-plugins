@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3
+
+- List this plugin under `tools` in the Winc plugin catalog.
+
 ## 1.1.2
 
 - Adopt the versioned plugin manifest and repository layout.

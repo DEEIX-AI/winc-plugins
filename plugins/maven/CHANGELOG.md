@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- List this plugin under `tools` in the Winc plugin catalog.
+
 ## 1.2.0
 
 - Find Maven projects in folders one or two levels below the opened folder, and run each command in

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.4
+
+- List this plugin under `tools`, `snippets` in the Winc plugin catalog.
+
 ## 1.1.3
 
 - The Compose service snippets offer a list for the restart policy.

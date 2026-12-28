@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.3
+
+- List this plugin under `source-control` in the Winc plugin catalog.
+
 ## 1.3.2
 
 - Adopt the versioned plugin manifest and repository layout.

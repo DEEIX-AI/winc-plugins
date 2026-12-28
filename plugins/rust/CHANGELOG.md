@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- List this plugin under `languages`, `debuggers`, `snippets` in the Winc plugin catalog.
+
 ## 1.2.0
 
 - Provide the Rust language servers.
