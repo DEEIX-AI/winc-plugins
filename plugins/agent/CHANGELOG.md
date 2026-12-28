@@ -1,9 +1,21 @@
 # Changelog
 
-## 1.1.2
+## 1.2.0
 
-- Start an agent that `npm install -g` put on the `PATH`, such as Gemini CLI, instead of asking to install it again.
-- Show the description of the agent before it is installed, so an adapter such as **pi ACP** is not mistaken for the `pi` program.
+- Use the program that is already installed for every agent, on this machine, on an SSH host, in WSL and in a container. Codex and Claude Code install only the adapter and run your own `codex` and `claude` when these are new enough. An agent that `npm install -g` put on the `PATH`, such as Gemini CLI, starts at once.
+- Show the description of the agent before it is installed, and say when only the adapter is missing, so an adapter such as **pi ACP** is not mistaken for the `pi` program.
+- An agent without a checksum in the registry, such as Cursor, starts when it is installed. Otherwise the panel says to install it.
+- Add several custom agents with a name, a command and arguments. They show in the picker and the search, and can be changed and removed. The saved custom command stays.
+- The picker lists the agents you have used first.
+- Write a message while the agent starts, asks you to sign in or has failed. The draft stays in the input until the agent is ready.
+- **Add selection to Agent chat** puts the file and line of the caret, such as `src/main.rs:42`, into the input when nothing is selected.
+- Show the description of an option, such as the credits of a model, in its dropdown and tooltip.
+- Choose the speed, such as the fast mode of Claude Code and Codex, beside **Send** when the model has one.
+- A ring beside **Send** shows how full the context of the chat is.
+- Add the setting **Concise chat**, which leaves out thoughts and tool calls.
+- Show the diff of a tool call for a file outside the folder.
+- End the agent on an SSH host when the connection closes.
+- **Keep** removes a file from the list that only the agent reported, also when Winc no longer tracks it.
 
 ## 1.1.1
 
