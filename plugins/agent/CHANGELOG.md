@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.2
+
+- Show the description of the agent before it is installed, so an adapter such as **pi ACP** is not mistaken for the `pi` program.
+
 ## 1.1.1
 
 - Run agents, sign-in commands and terminals inside the WSL distribution or the Docker container of the folder. Both were taken for an SSH host before.

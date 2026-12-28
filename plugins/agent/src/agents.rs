@@ -103,6 +103,8 @@ pub struct AgentInfo {
     /// The id in the registry, or [`CUSTOM`].
     pub id: String,
     pub name: String,
+    /// The description in the registry, empty when that is not known.
+    pub description: String,
     /// A path relative to the plugin folder, or a built-in icon.
     pub icon: String,
     pub family: Option<Family>,
@@ -177,6 +179,7 @@ fn custom_entry(ctx: &Ctx) -> AgentInfo {
     AgentInfo {
         id: CUSTOM.to_owned(),
         name: ctx.tr(UI_CUSTOM),
+        description: String::new(),
         icon: "winc:code".to_owned(),
         family: None,
         source: Source::Unknown,
@@ -188,6 +191,7 @@ fn fallback(ctx: &Ctx) -> Vec<AgentInfo> {
     let entry = |id: &str, name: &str| AgentInfo {
         id: id.to_owned(),
         name: name.to_owned(),
+        description: String::new(),
         icon: cached_icon(id),
         family: family_of(id),
         source: Source::Unknown,
@@ -275,6 +279,7 @@ fn list_from(ctx: &Ctx, registry: &Value) -> Vec<AgentInfo> {
                 id: id.to_owned(),
                 // Every entry of the list is an agent, so the word is left out of the names.
                 name: name.strip_suffix(" Agent").unwrap_or(name).to_owned(),
+                description: agent["description"].as_str().unwrap_or_default().to_owned(),
                 icon: cached_icon(id),
                 family: family_of(id),
                 source: source_of(id, agent),
@@ -316,6 +321,7 @@ pub fn find(agents: &[AgentInfo], id: &str) -> AgentInfo {
         .unwrap_or_else(|| AgentInfo {
             id: id.to_owned(),
             name: id.to_owned(),
+            description: String::new(),
             icon: cached_icon(id),
             family: family_of(id),
             source: Source::Unknown,
@@ -1240,6 +1246,7 @@ mod tests {
         let uncached = AgentInfo {
             id: "demo-agent".to_owned(),
             name: "Demo".to_owned(),
+            description: String::new(),
             icon: FALLBACK_ICON.to_owned(),
             family: None,
             source: Source::Download {
@@ -1253,6 +1260,7 @@ mod tests {
         let custom = AgentInfo {
             id: CUSTOM.to_owned(),
             name: "Custom".to_owned(),
+            description: String::new(),
             icon: FALLBACK_ICON.to_owned(),
             family: None,
             source: Source::Unknown,

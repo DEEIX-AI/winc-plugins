@@ -396,6 +396,9 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
                 ctx.tr(UI_DOWNLOAD_INSTALL)
             };
             children.push(json!({"type": "text", "text": title}));
+            if !agent.description.is_empty() {
+                children.push(muted(cut_line(&agent.description, MAX_REASON)));
+            }
             children.push(muted(note));
             children.push(json!({
                 "type": "box",

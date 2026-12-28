@@ -84,6 +84,7 @@ mod tests {
         AgentInfo {
             id: id.to_owned(),
             name: name.to_owned(),
+            description: String::new(),
             icon: String::new(),
             family: None,
             source: Source::Unknown,

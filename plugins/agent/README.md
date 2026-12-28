@@ -248,6 +248,7 @@ plugin folder.
 When the program of an agent, such as `opencode`, is already on the `PATH`, the plugin starts that
 one and downloads nothing. If it does not connect, for example because it is too old, choose
 **Download and install** below **Reconnect** to use a copy of the plugin instead.
+**pi ACP** is an adapter with its own package, `pi-acp`, so it is installed even when `pi` is there.
 Otherwise, the first time an agent that is a program starts, the plugin downloads the program with `curl`, checks
 its SHA-256 against the list with `shasum`, `sha256sum` or `certutil`, and unpacks it with `tar`.
 The program is kept in the data folder of the plugin, together with the list and the choices the
