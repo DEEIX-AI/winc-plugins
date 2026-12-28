@@ -7,22 +7,20 @@ use crate::agents::{self, AgentInfo};
 use crate::state::{Ctx, State};
 use crate::{chats, page, session, winc};
 
-/// The entries that match the search, in the order of the picker: the agents of the registry,
-/// then Custom.
+/// Whether the user has connected the agent before.
+pub fn used(state: &State, agent: &AgentInfo) -> bool {
+    let sessions = &state.memory.sessions;
+    sessions.iter().any(|saved| saved.agent == agent.id)
+}
+
+/// The entries that match the search, in the order of the picker: the agents used before, the
+/// others and the entry that adds a custom agent.
 pub fn choices(state: &State) -> Vec<&AgentInfo> {
     let wanted = state.filter.trim().to_lowercase();
     let matches = |agent: &&AgentInfo| agent.name.to_lowercase().contains(&wanted);
-    let registry = state
-        .agents
-        .iter()
-        .filter(|agent| agent.id != agents::CUSTOM)
-        .filter(matches);
-    let custom = state
-        .agents
-        .iter()
-        .filter(|agent| agent.id == agents::CUSTOM)
-        .filter(matches);
-    registry.chain(custom).collect()
+    let mut found: Vec<&AgentInfo> = state.agents.iter().filter(matches).collect();
+    found.sort_by_key(|agent| (agent.id == agents::CUSTOM_NEW, !used(state, agent)));
+    found
 }
 
 /// The index after moving the highlight from `at` over `len` entries. It wraps around at the
@@ -84,6 +82,7 @@ mod tests {
         AgentInfo {
             id: id.to_owned(),
             name: name.to_owned(),
+            description: String::new(),
             icon: String::new(),
             family: None,
             source: Source::Unknown,

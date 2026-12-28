@@ -17,21 +17,22 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use winc_plugin::Cancel;
 
-use crate::acp::{AuthKind, Choice, Content, Launch, PlanEntry};
+use crate::acp::{AuthKind, Choice, Content, PlanEntry};
 use crate::agents::{self, AgentInfo, Readiness, command_line};
 use crate::chats;
 use crate::icons;
 use crate::picker;
 use crate::slash;
 use crate::state::{Confirm, Ctx, Dirty, Item, Phase, Queued, State, Tool};
+use crate::store::Custom;
 use crate::text::*;
 use crate::winc;
 
 pub use self::chat::{animating, tick_node, unused};
 use self::chat::{center_shown, chat_compact, chat_empty, chat_id, chat_node, text_node};
 pub use self::chat::{show_earlier, show_latest};
-pub use self::composer::composer_open;
 use self::composer::{actions_node, composer_node, input_look, input_node};
+pub use self::composer::{composer_open, composer_writable};
 use self::context::{context_nodes, labels};
 use self::dock::{confirm_overlay, dock_node};
 pub use self::head::custom_setup_shown;
@@ -46,6 +47,7 @@ use self::views::{history_nodes, picker_nodes, subagent_nodes};
 
 pub const INPUT: &str = "input";
 pub const FILTER: &str = "filter";
+pub const CUSTOM_NAME: &str = "customname";
 pub const CUSTOM_COMMAND: &str = "customcmd";
 pub const CUSTOM_ARGS: &str = "customargs";
 pub const THINKING: &str = "thinking";
@@ -68,6 +70,11 @@ const VIEW: &str = "view";
 const CHANGES: &str = "cb";
 const SUBAGENT_BAR: &str = "subbar";
 const ATTACH_ICON: &str = "icons/attach.svg";
+const SPEED_ICONS: [&str; 3] = [
+    "icons/speed.svg",
+    "icons/speed-on.svg",
+    "icons/speed-max.svg",
+];
 const CLOSE_ICON: &str = "icons/close.svg";
 const BACK_ICON: &str = "icons/back.svg";
 /// The link at the end of an earlier part of the chat.
@@ -226,7 +233,7 @@ fn flush(ctx: &Ctx) {
     let focus = {
         let mut state = ctx.lock();
         ctx.shows(&state)
-            && composer_open(&state)
+            && composer_writable(&state)
             && !covered(&state)
             && std::mem::take(&mut state.refocus)
     };
@@ -285,7 +292,7 @@ fn flush_nodes(ctx: &Ctx) {
                     }
                 }
                 Dirty::Tool(at) if !chat => {
-                    if let Some(tool) = state.tools.get(at) {
+                    if let Some(tool) = state.tools.get(at).filter(|_| !state.concise()) {
                         if tool.owner == state.viewing || tool.prompt.is_some() {
                             push(format!("tool{at}"), tool_node(ctx, &state, at, tool));
                         } else if let Some(row) = state.row_of(tool.owner) {
@@ -310,7 +317,7 @@ fn flush_nodes(ctx: &Ctx) {
                         push(DOCK.to_owned(), dock_node(ctx, &state));
                     }
                     let look = input_look(ctx, &state);
-                    if look != state.input_look {
+                    if look != state.input_look && !dirty.contains(&Dirty::Status) {
                         push(INPUT.to_owned(), input_node(ctx, &state));
                         state.input_look = look;
                     }

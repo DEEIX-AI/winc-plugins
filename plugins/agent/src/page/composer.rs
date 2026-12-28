@@ -3,6 +3,26 @@
 
 use super::*;
 
+/// The most characters of the description of an option that shows behind its name.
+const SHORT_NOTE: usize = 24;
+
+/// The button of the speed of the model. A click chooses the next speed, and the first one after
+/// the last. The icon is an outline for the first speed, filled for the second and doubled above.
+fn speed_node(at: usize, choice: &Choice) -> Value {
+    let current = (choice.values.iter())
+        .position(|(value, _)| *value == choice.current)
+        .unwrap_or(0);
+    let next = (current + 1) % choice.values.len();
+    let icon = SPEED_ICONS[current.min(SPEED_ICONS.len() - 1)];
+    let mut tooltip = format!("{}: {}", choice.name, choice.values[current].1);
+    // The agent says in the text of the choice why a faster speed is not available.
+    let note = [&choice.notes[current], &choice.about];
+    if let Some(note) = note.into_iter().find(|note| !note.is_empty()) {
+        tooltip = format!("{tooltip}\n{note}");
+    }
+    icon_button(&format!("speed:{at}:{next}"), tooltip, icon, false)
+}
+
 /// The dropdowns for the choices the agent offers: model, thinking level,
 /// then mode. Each is a compact select with its name and value as the tooltip. A choice without
 /// values is left out. They wrap inside their own box, so Send stays at the right end.
@@ -65,13 +85,18 @@ fn select_node(at: usize, choice: &Choice) -> Value {
         .iter()
         .map(|name| split_option(name, choice.category.as_deref(), &choice.name))
         .collect();
-    let tooltip = match current {
+    let mut tooltip = match current {
         Some(index) => match &parsed[index] {
             (label, Some(group)) => format!("{}: {} ({group})", choice.name, label),
             (label, None) => format!("{}: {}", choice.name, label),
         },
         None => choice.name.clone(),
     };
+    if let Some(note) = current.map(|index| &choice.notes[index])
+        && !note.is_empty()
+    {
+        tooltip = format!("{tooltip}\n{note}");
+    }
     let grouped = parsed.iter().any(|(_, group)| group.is_some());
     let options: Vec<Value> = parsed
         .into_iter()
@@ -80,7 +105,16 @@ fn select_node(at: usize, choice: &Choice) -> Value {
             let shown = if current == Some(index) {
                 cut_line(&label, 24)
             } else {
-                cut_chars(&label, MAX_NODE_TEXT)
+                // A short note, such as the price of a model, helps to choose. A sentence would
+                // widen the list.
+                let note = &choice.notes[index];
+                let short = !note.is_empty() && note.chars().count() <= SHORT_NOTE;
+                let note = if short {
+                    format!("  {note}")
+                } else {
+                    String::new()
+                };
+                cut_chars(&format!("{label}{note}"), MAX_NODE_TEXT)
             };
             if grouped {
                 match group {
@@ -105,7 +139,14 @@ fn select_node(at: usize, choice: &Choice) -> Value {
     })
 }
 
-/// Whether the composer takes text: only once a session is ready in an open workspace.
+/// Whether the input takes text: in an open workspace once the agent has been asked to start.
+pub fn composer_writable(state: &State) -> bool {
+    state.workspace.is_some()
+        && !matches!(state.phase, Phase::Idle | Phase::NeedsInstall)
+        && !custom_setup_shown(state)
+}
+
+/// Whether the composer sends messages: only once a session is ready in an open workspace.
 pub fn composer_open(state: &State) -> bool {
     state.workspace.is_some() && state.phase == Phase::Ready && !custom_setup_shown(state)
 }
@@ -113,7 +154,7 @@ pub fn composer_open(state: &State) -> bool {
 /// Whether the input box is disabled and its placeholder.
 fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
     let agent = agents::find(&state.agents, &state.provider);
-    if composer_open(state) {
+    if composer_writable(state) {
         let key = if state.prompting && state.waiting_approval() {
             STATUS_APPROVAL
         } else if state.prompting {
@@ -131,10 +172,7 @@ fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
     } else {
         let text = match &state.phase {
             Phase::NeedsInstall => ctx.format(UI_PLACEHOLDER_INSTALL, &[("agent", &agent.name)]),
-            Phase::NeedAuth => ctx.tr(STATUS_AUTH),
-            Phase::Working(step) => step.clone(),
-            Phase::Idle | Phase::Failed(_) => ctx.tr(STATUS_IDLE),
-            Phase::Ready => ctx.format(UI_PLACEHOLDER, &[("agent", &agent.name)]),
+            _ => ctx.tr(STATUS_IDLE),
         };
         (true, text)
     }
@@ -142,14 +180,15 @@ fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
 
 /// Whether the input receives pasted images and dropped files.
 fn takes_drops(ctx: &Ctx, state: &State) -> bool {
-    composer_open(state) && winc::supports(&ctx.host, winc::REV_IMAGES)
+    composer_writable(state) && winc::supports(&ctx.host, winc::REV_IMAGES)
 }
 
 pub(super) fn input_look(ctx: &Ctx, state: &State) -> String {
     let (disabled, placeholder) = input_state(ctx, state);
     let keys = slash::keys_active(ctx, state);
     let drops = takes_drops(ctx, state);
-    format!("{disabled}|{keys}|{drops}|{placeholder}")
+    let open = composer_open(state);
+    format!("{disabled}|{open}|{keys}|{drops}|{placeholder}")
 }
 
 pub(super) fn input_node(ctx: &Ctx, state: &State) -> Value {
@@ -176,29 +215,60 @@ pub(super) fn input_node(ctx: &Ctx, state: &State) -> Value {
     node
 }
 
+/// A count of tokens in thousands or millions, such as `84K` or `1.2M`.
+fn tokens(count: u64) -> String {
+    match count {
+        0..1_000 => count.to_string(),
+        1_000..1_000_000 => format!("{}K", count / 1_000),
+        _ if count.is_multiple_of(1_000_000) => format!("{}M", count / 1_000_000),
+        _ => format!("{:.1}M", count as f64 / 1_000_000.0),
+    }
+}
+
 /// The row under the input. The boxes around the input bring their own distance to it, so a box
 /// without content takes no room.
 pub(super) fn actions_node(ctx: &Ctx, state: &State) -> Value {
-    if !composer_open(state) {
+    if !composer_writable(state) {
         return json!({"type": "box", "id": ACTIONS, "children": []});
     }
-    let children = vec![
+    let mut children = vec![
         icon_button("attach", ctx.tr(UI_ATTACH), ATTACH_ICON, false),
         selects_node(state),
-        if state.busy() {
-            let label = ctx.tr(UI_STOP);
-            json!({
-                "type": "button",
-                "id": "stop",
-                "text": cut_chars(&label, MAX_NODE_TEXT),
-                "icon": "winc:stop",
-                "compact": true,
-                "tooltip": cut_chars(&label, MAX_TOOLTIP),
-            })
-        } else {
-            icon_button("send", ctx.tr(UI_SEND), "winc:send", true)
-        },
     ];
+    if state.phase == Phase::Ready {
+        let choices = state.choices.iter().enumerate();
+        let speeds = choices.filter(|(_, choice)| {
+            choice.category.as_deref() == Some("speed") && !choice.values.is_empty()
+        });
+        children.extend(speeds.map(|(at, choice)| speed_node(at, choice)));
+    }
+    let (percent, tip) = match state.usage {
+        Some((used, size)) => {
+            let percent = (used * 100 / size).min(100);
+            let values = [
+                ("percent", &*percent.to_string()),
+                ("used", &*tokens(used)),
+                ("size", &*tokens(size)),
+            ];
+            (percent, ctx.format(UI_CONTEXT, &values))
+        }
+        None => (0, ctx.tr(UI_CONTEXT_UNKNOWN)),
+    };
+    children.push(icons::share(percent, &tip));
+    children.push(if state.busy() {
+        let label = ctx.tr(UI_STOP);
+        json!({
+            "type": "button",
+            "id": "stop",
+            "text": cut_chars(&label, MAX_NODE_TEXT),
+            "icon": "winc:stop",
+            "compact": true,
+            "tooltip": cut_chars(&label, MAX_TOOLTIP),
+        })
+    } else {
+        let send = icon_button("send", ctx.tr(UI_SEND), "winc:send", true);
+        disabled(send, !composer_open(state))
+    });
     json!({
         "type": "box",
         "id": ACTIONS,
@@ -219,8 +289,7 @@ pub(super) fn composer_node(ctx: &Ctx, state: &State) -> Value {
             actions_node(ctx, state),
         ],
     });
-    if composer_open(state) {
-        node["style"] = json!("card");
+    if composer_writable(state) {
         node["drop"] = json!(true);
     }
     node

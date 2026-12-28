@@ -825,21 +825,15 @@ pub fn tool_diff(ctx: &Ctx, path: &str, old: &str, new: &str) {
     let Some(place) = ctx.lock().workspace.clone() else {
         return;
     };
-    let root = place.path.clone();
-    let file = if place.host.is_some() {
-        if !place.contains(path) {
-            return;
-        }
-        std::path::PathBuf::from(path)
-    } else {
-        let Some(file) = workspace_path(&root, path) else {
-            return;
-        };
-        file
-    };
-    let Some(path) = file.to_str() else { return };
+    let file = place
+        .host
+        .is_none()
+        .then(|| workspace_path(&place.path, path))
+        .flatten()
+        .unwrap_or_else(|| PathBuf::from(path));
+    let path = file.to_str().unwrap_or(path);
     let title = file
-        .strip_prefix(root)
+        .strip_prefix(&place.path)
         .ok()
         .and_then(Path::to_str)
         .unwrap_or(path);
@@ -956,7 +950,13 @@ fn apply(ctx: &Ctx, change: &Change, reject: bool) -> Result<(), Failure> {
     let paths = Some(std::slice::from_ref(path));
     let gone = change.created() && missing(&place, path);
     if !reject || gone {
-        return release(ctx, path, false);
+        let kept = release(ctx, path, false);
+        // Winc has nothing to drop for a file that only the agent reported.
+        return if change.winc_created.is_none() {
+            Ok(())
+        } else {
+            kept
+        };
     }
     let id = ctx.lock().chat;
     let Some(report) = change

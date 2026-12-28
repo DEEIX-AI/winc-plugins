@@ -9,6 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
+use crate::agents::CUSTOM;
+
 /// A suffix that keeps temporary files of concurrent windows and threads apart.
 pub(crate) fn temp_suffix() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -51,14 +53,34 @@ pub struct Saved {
     pub time: i64,
 }
 
-/// The provider last chosen, the command of the custom agent and the values chosen for each
+/// An agent that a command of the user starts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Custom {
+    /// The id of the agent, which a new name or command does not change.
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    /// The arguments, one per line.
+    pub args: String,
+}
+
+impl Custom {
+    /// The name the user gave the agent, else the file name of its command.
+    pub fn label(&self) -> String {
+        if self.name.is_empty() {
+            crate::actions::name_of(&self.command)
+        } else {
+            self.name.clone()
+        }
+    }
+}
+
+/// The provider last chosen, the custom agents and the values chosen for each
 /// provider's session options.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Memory {
     pub provider: Option<String>,
-    pub custom_command: String,
-    /// The arguments of the custom command, one per line.
-    pub custom_args: String,
+    pub customs: Vec<Custom>,
     choices: BTreeMap<String, BTreeMap<String, String>>,
     /// The sessions started by this plugin, newest first.
     pub sessions: Vec<Saved>,
@@ -103,11 +125,24 @@ impl Memory {
                     .collect()
             })
             .unwrap_or_default();
-        let custom = |key: &str| value["custom"][key].as_str().unwrap_or_default().to_owned();
+        let custom = |item: &Value, id: &str| {
+            let text = |key: &str| item[key].as_str().unwrap_or_default().to_owned();
+            Custom {
+                id: item["id"].as_str().unwrap_or(id).to_owned(),
+                name: text("name"),
+                command: text("command"),
+                args: text("args"),
+            }
+        };
+        // A file without a list holds at most one custom agent.
+        let mut customs: Vec<Custom> = match value["customs"].as_array() {
+            Some(items) => items.iter().map(|item| custom(item, "")).collect(),
+            None => vec![custom(&value["custom"], CUSTOM)],
+        };
+        customs.retain(|custom| !custom.id.is_empty() && !custom.command.trim().is_empty());
         Some(Self {
             provider: value["provider"].as_str().map(str::to_owned),
-            custom_command: custom("command"),
-            custom_args: custom("args"),
+            customs,
             choices,
             sessions,
         })
@@ -133,7 +168,12 @@ impl Memory {
             .collect();
         let value = json!({
             "provider": self.provider,
-            "custom": {"command": self.custom_command, "args": self.custom_args},
+            "customs": self.customs.iter().map(|custom| json!({
+                "id": custom.id,
+                "name": custom.name,
+                "command": custom.command,
+                "args": custom.args,
+            })).collect::<Vec<_>>(),
             "choices": choices,
             "sessions": self.sessions.iter().map(|saved| json!({
                 "id": saved.id,
@@ -152,6 +192,26 @@ impl Memory {
         } else {
             let _ = fs::remove_file(&part);
         }
+    }
+
+    pub fn custom(&self, id: &str) -> Option<&Custom> {
+        self.customs.iter().find(|custom| custom.id == id)
+    }
+
+    /// Stores a custom agent in the place of the one with the same id, else as the last.
+    pub fn save_custom(&mut self, custom: Custom) {
+        match self.customs.iter_mut().find(|known| known.id == custom.id) {
+            Some(known) => *known = custom,
+            None => self.customs.push(custom),
+        }
+    }
+
+    /// Forgets a custom agent with its sessions and choices.
+    pub fn remove_custom(&mut self, id: &str) {
+        self.customs.retain(|custom| custom.id != id);
+        self.sessions.retain(|saved| saved.agent != id);
+        self.choices.remove(id);
+        self.provider.take_if(|provider| provider == id);
     }
 
     pub fn choice(&self, provider: &str, option: &str) -> Option<&str> {

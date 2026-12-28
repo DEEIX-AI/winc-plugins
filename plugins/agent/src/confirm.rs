@@ -3,6 +3,7 @@
 use crate::chats;
 use crate::page;
 use crate::review;
+use crate::session;
 use crate::state::{Confirm, Ctx, Dirty};
 
 /// Draws the part of the page that shows the confirmation.
@@ -37,6 +38,12 @@ pub fn reject_all(ctx: &Ctx) {
     show(ctx);
 }
 
+/// Asks before the custom agent of the setup view is forgotten.
+pub fn remove_custom(ctx: &Ctx) {
+    ctx.lock().confirm = Some(Confirm::RemoveCustom);
+    show(ctx);
+}
+
 /// Carries out the action that waits for a confirmation.
 pub fn accept(ctx: &Ctx) {
     let Some(confirm) = ctx.lock().confirm.take() else {
@@ -48,6 +55,7 @@ pub fn accept(ctx: &Ctx) {
             page::touch(ctx, &[Dirty::Review]);
             review::reject(ctx, None);
         }
+        Confirm::RemoveCustom => session::remove_custom(ctx),
     }
 }
 

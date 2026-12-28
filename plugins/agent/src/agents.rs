@@ -18,13 +18,15 @@ use crate::chats;
 use crate::page;
 use crate::remote;
 use crate::state::{Ctx, Dirty, Settings, Workspace};
-use crate::store::{data_dir, icon_dir, temp_suffix};
+use crate::store::{Custom, Memory, data_dir, icon_dir, temp_suffix};
 use crate::text::*;
 
 const REGISTRY_URL: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 const REGISTRY_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const REGISTRY_MAX_BYTES: &str = "16000000";
 const DOWNLOAD_SECONDS: &str = "1800";
+/// The longest wait for a program that prints its version.
+const VERSION_WAIT: Duration = Duration::from_secs(10);
 
 /// Held while an agent is installed, so that a second start waits for the first.
 static INSTALLING: Mutex<()> = Mutex::new(());
@@ -37,8 +39,11 @@ pub enum Family {
     Gemini,
 }
 
-/// The id of the entry for the command the user stores in the panel.
+/// The id of the first agent with a command of the user. The ids of the others start with it and
+/// a colon.
 pub const CUSTOM: &str = "custom";
+/// The id of the entry that adds a custom agent.
+pub const CUSTOM_NEW: &str = "custom:new";
 /// The agent chosen when nothing was chosen before.
 pub const DEFAULT_AGENT: &str = "claude-acp";
 /// The icon of an agent that has no downloaded one.
@@ -73,13 +78,94 @@ const POPULAR: &[&str] = &[
     "qoder",
 ];
 
+/// An agent whose npm package runs the command line program of another package, which it brings
+/// along as an optional dependency.
+pub struct Adapter {
+    id: &'static str,
+    /// The command line program.
+    pub program: &'static str,
+    /// The variable that names the program to run in place of the one of the package.
+    pub variable: &'static str,
+    /// The field of the package manifest with the oldest version of the program that works.
+    minimum: &'static str,
+    /// The start of the path of the optional dependency in `node_modules`.
+    pub bundle: &'static str,
+}
+
+const ADAPTERS: [Adapter; 2] = [
+    Adapter {
+        id: "claude-acp",
+        program: "claude",
+        variable: "CLAUDE_CODE_EXECUTABLE",
+        minimum: "minimumClaudeCodeVersion",
+        bundle: "@anthropic-ai/claude-agent-sdk-",
+    },
+    Adapter {
+        id: "codex-acp",
+        program: "codex",
+        variable: "CODEX_PATH",
+        minimum: "minimumCodexVersion",
+        bundle: "@openai/codex-",
+    },
+];
+
+pub fn adapter(id: &str) -> Option<&'static Adapter> {
+    ADAPTERS.iter().find(|adapter| adapter.id == id)
+}
+
+impl Adapter {
+    /// Whether a program that prints `version` is new enough for the package with `manifest`.
+    pub fn accepts(&self, manifest: &Value, version: &str) -> bool {
+        manifest[self.minimum]
+            .as_str()
+            .and_then(version_in)
+            .is_some_and(|least| version_in(version).is_some_and(|version| version >= least))
+    }
+
+    /// Whether the npm install in `folder` holds the program of the package.
+    fn bundled(&self, folder: &Path) -> bool {
+        let Some((scope, start)) = self.bundle.split_once('/') else {
+            return false;
+        };
+        fs::read_dir(folder.join("node_modules").join(scope))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().starts_with(start))
+    }
+
+    /// The program on the `PATH` when it is new enough for the npm install in `folder`.
+    fn installed(&self, folder: &Path, package: &str) -> Option<PathBuf> {
+        let program = program_on_path(self.program)?;
+        let manifest = manifest(&folder.join("node_modules"), package)?;
+        let mut command = Command::new(&program);
+        command.arg("--version");
+        let version = remote::output_within(&mut command, VERSION_WAIT)?;
+        self.accepts(&manifest, &version).then_some(program)
+    }
+}
+
+/// The first version such as `1.2.3` in `text`.
+fn version_in(text: &str) -> Option<[u64; 3]> {
+    text.split(|c: char| !c.is_ascii_digit() && c != '.')
+        .find_map(|word| {
+            let mut parts = word.split('.').map(|part| part.parse().ok());
+            Some([parts.next()??, parts.next()??, parts.next()??])
+        })
+}
+
 /// Where the program of an agent comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     /// Not known: the custom command, or an agent the registry does not describe.
     Unknown,
-    /// A download. The program is `cmd` in the folder `folder` of the agents folder.
-    Download { folder: String, cmd: String },
+    /// A download. The program is `cmd` in the folder `folder` of the agents folder, or the one
+    /// of the npm package `package` in that folder.
+    Download {
+        folder: String,
+        cmd: String,
+        package: Option<String>,
+    },
     /// An npm package installed into the folder `folder` of the agents folder.
     Npm { folder: String, package: String },
 }
@@ -89,7 +175,7 @@ pub enum Source {
 pub enum Readiness {
     /// The program is in the cache.
     Cached,
-    /// The program is not in the cache, but one with its name is on the PATH.
+    /// The program is not in the cache, but it is on the PATH.
     OnPath,
     /// The program is downloaded or installed the first time the agent starts.
     Downloads,
@@ -103,6 +189,8 @@ pub struct AgentInfo {
     /// The id in the registry, or [`CUSTOM`].
     pub id: String,
     pub name: String,
+    /// The description in the registry, empty when that is not known.
+    pub description: String,
     /// A path relative to the plugin folder, or a built-in icon.
     pub icon: String,
     pub family: Option<Family>,
@@ -115,9 +203,15 @@ impl AgentInfo {
         let agents = data_dir().join("agents");
         match &self.source {
             Source::Unknown => None,
-            Source::Download { folder, cmd } => {
-                let program = agents.join(folder).join(cmd.trim_start_matches("./"));
-                Some(if program.is_file() {
+            Source::Download {
+                folder,
+                cmd,
+                package,
+            } => {
+                let folder = agents.join(folder);
+                let program = folder.join(cmd.trim_start_matches("./"));
+                let npm = |package: &String| self.npm_ready(&folder, package);
+                Some(if program.is_file() || package.as_ref().is_some_and(npm) {
                     Readiness::Cached
                 } else if program_on_path(program_name(cmd)).is_some() {
                     Readiness::OnPath
@@ -126,8 +220,10 @@ impl AgentInfo {
                 })
             }
             Source::Npm { folder, package } => {
-                Some(if npm_program(&agents.join(folder), package).is_some() {
+                Some(if self.npm_ready(&agents.join(folder), package) {
                     Readiness::Cached
+                } else if installed_npm_program(package).is_some() {
+                    Readiness::OnPath
                 } else if on_path(&[command_file("npm")]).is_some() {
                     Readiness::Downloads
                 } else {
@@ -136,13 +232,38 @@ impl AgentInfo {
             }
         }
     }
+
+    /// Whether the npm install in `folder` holds the program of `package` and what it runs.
+    fn npm_ready(&self, folder: &Path, package: &str) -> bool {
+        npm_program(folder, package).is_some()
+            && adapter(&self.id).is_none_or(|adapter| {
+                adapter.bundled(folder) || program_on_path(adapter.program).is_some()
+            })
+    }
+
+    /// The program on the `PATH` that the agent connects to the panel, such as `pi` for `pi-acp`.
+    pub fn adapted(&self) -> Option<&str> {
+        self.id
+            .strip_suffix("-acp")
+            .filter(|name| program_on_path(name).is_some())
+    }
 }
 
-/// The first file with one of the `names` in the folders of the `PATH`. Relative folders are
-/// skipped.
+/// The folders of the `PATH`. Relative folders are skipped.
+fn path_folders() -> Vec<PathBuf> {
+    std::env::var_os("PATH")
+        .map(|path| {
+            std::env::split_paths(&path)
+                .filter(|dir| dir.is_absolute())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The first file with one of the `names` in the folders of the `PATH`.
 fn on_path(names: &[String]) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .filter(|dir| dir.is_absolute())
+    path_folders()
+        .into_iter()
         .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
         .find(|path| path.is_file())
 }
@@ -156,12 +277,36 @@ fn program_on_path(name: &str) -> Option<PathBuf> {
     })
 }
 
-/// The name of the program `cmd` of the registry without its folder and Windows extension.
-fn program_name(cmd: &str) -> &str {
+/// The name of the program `cmd` of the registry without its folder, system and Windows extension.
+pub fn program_name(cmd: &str) -> &str {
     let name = cmd.rsplit(['/', '\\']).next().unwrap_or(cmd);
-    name.strip_suffix(".exe")
+    let name = name
+        .strip_suffix(".exe")
         .or_else(|| name.strip_suffix(".cmd"))
-        .unwrap_or(name)
+        .unwrap_or(name);
+    ["-darwin-", "-linux-", "-windows-"]
+        .iter()
+        .find_map(|system| name.split_once(system))
+        .map_or(name, |(name, _)| name)
+}
+
+/// The names that the program of an npm package can have, such as `gemini` for
+/// `@google/gemini-cli`.
+pub fn package_programs(package: &str) -> Vec<&str> {
+    let last = package.rsplit('/').next().unwrap_or(package);
+    let short = last
+        .strip_suffix("-cli")
+        .or_else(|| last.strip_suffix("-code"));
+    std::iter::once(last)
+        .filter(|name| *name != "cli")
+        .chain(short)
+        .collect()
+}
+
+/// Whether the agent is started by a command of the user.
+pub fn is_custom(id: &str) -> bool {
+    id.strip_prefix(CUSTOM)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
 }
 
 fn family_of(id: &str) -> Option<Family> {
@@ -173,21 +318,44 @@ fn family_of(id: &str) -> Option<Family> {
     }
 }
 
-fn custom_entry(ctx: &Ctx) -> AgentInfo {
-    AgentInfo {
-        id: CUSTOM.to_owned(),
-        name: ctx.tr(UI_CUSTOM),
+/// Replaces the custom agents of `list` by those of `memory` and ends it with the entry that adds
+/// one.
+pub fn with_customs(ctx: &Ctx, mut list: Vec<AgentInfo>, memory: &Memory) -> Vec<AgentInfo> {
+    let entry = |id: &str, name: String| AgentInfo {
+        id: id.to_owned(),
+        name,
+        description: String::new(),
         icon: "winc:code".to_owned(),
         family: None,
         source: Source::Unknown,
+    };
+    list.retain(|agent| !is_custom(&agent.id));
+    let customs = memory.customs.iter();
+    list.extend(customs.map(|custom| entry(&custom.id, custom.label())));
+    list.push(entry(CUSTOM_NEW, ctx.tr(UI_CUSTOM_SETUP_ENTRY)));
+    list
+}
+
+/// Hands the custom agents that the chat has stored to all chats.
+pub fn publish_customs(ctx: &Ctx) {
+    let customs = ctx.lock().memory.customs.clone();
+    for chat in chats::all(ctx) {
+        {
+            let mut state = chat.lock();
+            state.memory.customs.clone_from(&customs);
+            let list = std::mem::take(&mut state.agents);
+            state.agents = with_customs(ctx, list, &state.memory);
+        }
+        page::touch(&chat, &[Dirty::Status, Dirty::Picker]);
     }
 }
 
 /// The agents offered when no registry has been loaded yet.
-fn fallback(ctx: &Ctx) -> Vec<AgentInfo> {
+fn fallback() -> Vec<AgentInfo> {
     let entry = |id: &str, name: &str| AgentInfo {
         id: id.to_owned(),
         name: name.to_owned(),
+        description: String::new(),
         icon: cached_icon(id),
         family: family_of(id),
         source: Source::Unknown,
@@ -196,7 +364,6 @@ fn fallback(ctx: &Ctx) -> Vec<AgentInfo> {
         entry("claude-acp", "Claude"),
         entry("codex-acp", "Codex"),
         entry("gemini", "Gemini CLI"),
-        custom_entry(ctx),
     ]
 }
 
@@ -224,8 +391,7 @@ fn listed(registry: &Value) -> Vec<&Value> {
                     let legacy = agent["name"]
                         .as_str()
                         .is_some_and(|name| name.to_ascii_lowercase().contains("legacy"));
-                    agent["id"].is_string()
-                        && agent["id"] != CUSTOM
+                    agent["id"].as_str().is_some_and(|id| !is_custom(id))
                         && agent["name"].is_string()
                         && startable
                         && !legacy
@@ -240,18 +406,22 @@ fn listed(registry: &Value) -> Vec<&Value> {
 fn source_of(id: &str, agent: &Value) -> Source {
     let version = agent["version"].as_str().unwrap_or_default();
     let distribution = &agent["distribution"];
+    let package = distribution["npx"]["package"]
+        .as_str()
+        .map(|package| package_name(package).to_owned());
     if let Some(cmd) =
         binary_for_system(&distribution["binary"]).and_then(|binary| binary["cmd"].as_str())
     {
         return Source::Download {
             folder: folder_label(id, version),
             cmd: cmd.to_owned(),
+            package,
         };
     }
-    match distribution["npx"]["package"].as_str() {
+    match package {
         Some(package) => Source::Npm {
             folder: folder_label(id, version),
-            package: package_name(&pinned(package, version)).to_owned(),
+            package,
         },
         None => Source::Unknown,
     }
@@ -265,7 +435,7 @@ fn cached_icon(id: &str) -> String {
     }
 }
 
-fn list_from(ctx: &Ctx, registry: &Value) -> Vec<AgentInfo> {
+fn list_from(registry: &Value) -> Vec<AgentInfo> {
     let mut agents: Vec<AgentInfo> = listed(registry)
         .into_iter()
         .map(|agent| {
@@ -275,6 +445,7 @@ fn list_from(ctx: &Ctx, registry: &Value) -> Vec<AgentInfo> {
                 id: id.to_owned(),
                 // Every entry of the list is an agent, so the word is left out of the names.
                 name: name.strip_suffix(" Agent").unwrap_or(name).to_owned(),
+                description: agent["description"].as_str().unwrap_or_default().to_owned(),
                 icon: cached_icon(id),
                 family: family_of(id),
                 source: source_of(id, agent),
@@ -288,7 +459,6 @@ fn list_from(ctx: &Ctx, registry: &Value) -> Vec<AgentInfo> {
             .unwrap_or(POPULAR.len());
         (rank, agent.name.to_lowercase())
     });
-    agents.push(custom_entry(ctx));
     agents
 }
 
@@ -300,10 +470,10 @@ fn cached_registry() -> Option<Value> {
 }
 
 /// The agents of the cached registry, or the built-in few when there is none.
-pub fn load_list(ctx: &Ctx) -> Vec<AgentInfo> {
+pub fn load_list() -> Vec<AgentInfo> {
     match cached_registry() {
-        Some(registry) => list_from(ctx, &registry),
-        None => fallback(ctx),
+        Some(registry) => list_from(&registry),
+        None => fallback(),
     }
 }
 
@@ -316,6 +486,7 @@ pub fn find(agents: &[AgentInfo], id: &str) -> AgentInfo {
         .unwrap_or_else(|| AgentInfo {
             id: id.to_owned(),
             name: id.to_owned(),
+            description: String::new(),
             icon: cached_icon(id),
             family: family_of(id),
             source: Source::Unknown,
@@ -360,8 +531,8 @@ pub fn prepare(
     if let Some(host) = host {
         return remote::prepare(ctx, &host, agent, settings, report).map_err(PrepareError::Failed);
     }
-    let mut launch = if agent.id == CUSTOM {
-        let mut launch = custom(ctx).map_err(PrepareError::Failed)?;
+    let mut launch = if is_custom(&agent.id) {
+        let mut launch = custom(ctx, &agent.id).map_err(PrepareError::Failed)?;
         // Windows adds only .exe to a bare name, and npm installs .cmd files.
         if cfg!(windows)
             && Path::new(&launch.program).file_name() == Some(OsStr::new(&launch.program))
@@ -386,21 +557,18 @@ pub fn prepare(
     Ok(launch)
 }
 
-pub fn custom(ctx: &Ctx) -> Result<Launch, String> {
-    let (command, args) = {
-        let state = ctx.lock();
-        (
-            state.memory.custom_command.clone(),
-            state.memory.custom_args.clone(),
-        )
-    };
-    let program = command.trim();
-    if program.is_empty() {
-        return Err(ctx.tr(ERROR_CUSTOM));
-    }
-    Ok(Launch {
-        program: program.to_owned(),
-        args: args
+/// The stored command of the custom agent `id`.
+pub fn custom(ctx: &Ctx, id: &str) -> Result<Launch, String> {
+    let state = ctx.lock();
+    let known = state.memory.custom(id);
+    known.map(custom_launch).ok_or_else(|| ctx.tr(ERROR_CUSTOM))
+}
+
+pub fn custom_launch(custom: &Custom) -> Launch {
+    Launch {
+        program: custom.command.trim().to_owned(),
+        args: custom
+            .args
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty())
@@ -408,7 +576,7 @@ pub fn custom(ctx: &Ctx) -> Result<Launch, String> {
             .collect(),
         env: Vec::new(),
         input: String::new(),
-    })
+    }
 }
 
 /// The variable that hands the key in the key file of the user to an agent. Claude Code gets
@@ -482,6 +650,24 @@ fn from_registry(
         .ok_or_else(|| PrepareError::Failed(ctx.format(ERROR_NO_AGENT, &[("name", name)])))?;
     let version = entry["version"].as_str().unwrap_or_default();
     let distribution = &entry["distribution"];
+    let npm = |light| {
+        let package = distribution["npx"]["package"].as_str()?;
+        Some(install_npm(
+            ctx,
+            (id, version, name),
+            &pinned(package, version),
+            &distribution["npx"],
+            (allow_install, light),
+            report,
+            cancelled,
+        ))
+    };
+    // The package alone is enough for a program that is on the `PATH`.
+    let light = adapter(id).is_some_and(|adapter| program_on_path(adapter.program).is_some())
+        && on_path(&[command_file("npm")]).is_some();
+    if light && let Some(done @ (Ok(_) | Err(PrepareError::Cancelled))) = npm(true) {
+        return done;
+    }
     if let Some(binary) = binary_for_system(&distribution["binary"]) {
         return install(
             ctx,
@@ -492,20 +678,11 @@ fn from_registry(
             cancelled,
         );
     }
-    if let Some(package) = distribution["npx"]["package"].as_str() {
-        return install_npm(
-            ctx,
-            (id, version, name),
-            &pinned(package, version),
-            &distribution["npx"],
-            allow_install,
-            report,
-            cancelled,
-        );
-    }
-    Err(PrepareError::Failed(
-        ctx.format(ERROR_NO_DOWNLOAD, &[("name", name)]),
-    ))
+    npm(false).unwrap_or_else(|| {
+        Err(PrepareError::Failed(
+            ctx.format(ERROR_NO_DOWNLOAD, &[("name", name)]),
+        ))
+    })
 }
 
 /// The package with its version. A package without a version gets the version of the agent.
@@ -815,9 +992,12 @@ pub fn refresh(ctx: &Ctx) {
 }
 
 fn publish_list(ctx: &Ctx, registry: &Value) {
-    let list = list_from(ctx, registry);
+    let list = list_from(registry);
     for chat in chats::all(ctx) {
-        chat.lock().agents.clone_from(&list);
+        {
+            let mut state = chat.lock();
+            state.agents = with_customs(ctx, list.clone(), &state.memory);
+        }
         page::touch(&chat, &[Dirty::Status, Dirty::Picker]);
     }
 }
@@ -1015,10 +1195,41 @@ pub fn pick_bin(bin: &Value, package: &str) -> Option<String> {
 /// The program in `node_modules/.bin` of an npm install in `root` for `package`.
 fn npm_program(root: &Path, package: &str) -> Option<PathBuf> {
     let modules = root.join("node_modules");
+    package_program(&modules, &modules.join(".bin"), package)
+}
+
+/// The program of `package` when npm installed it globally into a folder of the `PATH`.
+fn global_npm_program(package: &str) -> Option<PathBuf> {
+    path_folders().into_iter().find_map(|dir| {
+        let modules = if cfg!(windows) {
+            dir.join("node_modules")
+        } else {
+            dir.parent()?.join("lib/node_modules")
+        };
+        package_program(&modules, &dir, package)
+    })
+}
+
+/// The program of `package` on the `PATH`, also when something other than npm installed it.
+fn installed_npm_program(package: &str) -> Option<PathBuf> {
+    global_npm_program(package).or_else(|| {
+        package_programs(package)
+            .into_iter()
+            .find_map(program_on_path)
+    })
+}
+
+/// The manifest of `package` in the folder `modules`.
+fn manifest(modules: &Path, package: &str) -> Option<Value> {
     let manifest = fs::read(modules.join(package).join("package.json")).ok()?;
-    let manifest = serde_json::from_slice::<Value>(&manifest).ok()?;
+    serde_json::from_slice(&manifest).ok()
+}
+
+/// The program in the folder `bins` that the manifest of `package` in `modules` names.
+fn package_program(modules: &Path, bins: &Path, package: &str) -> Option<PathBuf> {
+    let manifest = manifest(modules, package)?;
     let bin = pick_bin(&manifest["bin"], package)?;
-    let program = modules.join(".bin").join(command_file(&bin));
+    let program = bins.join(command_file(&bin));
     program.is_file().then_some(program)
 }
 
@@ -1040,14 +1251,18 @@ pub fn tail(text: &str, max: usize) -> &str {
 }
 
 /// Installs the npm package `spec` into the data folder with npm and starts the program it
-/// provides. Nothing is installed when the folder of this version exists. When that fails, the
-/// version that is already installed is used.
+/// provides. Nothing is installed when the folder of this version exists. Without
+/// `allow_install` the program on the `PATH` is used. When the install fails, the version that is
+/// already installed is used.
+///
+/// An [`Adapter`] runs the program on the `PATH` when that is new enough. A `light` install leaves
+/// out the program of the package and fails when the one on the `PATH` does not fit.
 fn install_npm(
     ctx: &Ctx,
     (id, version, name): (&str, &str, &str),
     spec: &str,
     entry: &Value,
-    allow_install: bool,
+    (allow_install, light): (bool, bool),
     report: &dyn Fn(String),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Launch, PrepareError> {
@@ -1055,19 +1270,34 @@ fn install_npm(
     let agents = data_dir().join("agents");
     let label = folder_label(id, version);
     let folder = agents.join(&label);
+    let start = |program: PathBuf| Launch {
+        program: program.to_string_lossy().into_owned(),
+        args: strings(&entry["args"]),
+        env: environment(&entry["env"]),
+        input: String::new(),
+    };
     let launch = |folder: &Path| {
-        npm_program(folder, package).map(|program| Launch {
-            program: program.to_string_lossy().into_owned(),
-            args: strings(&entry["args"]),
-            env: environment(&entry["env"]),
-            input: String::new(),
-        })
+        let mut launch = npm_program(folder, package).map(start)?;
+        if let Some(adapter) = adapter(id).filter(|a| std::env::var_os(a.variable).is_none()) {
+            match adapter.installed(folder, package) {
+                Some(program) => launch.env.push((
+                    adapter.variable.to_owned(),
+                    program.to_string_lossy().into_owned(),
+                )),
+                None if !adapter.bundled(folder) => return None,
+                None => {}
+            }
+        }
+        Some(launch)
     };
     if let Some(launch) = launch(&folder) {
         return Ok(launch);
     }
     if !allow_install {
-        return Err(PrepareError::NeedsInstall);
+        return installed_npm_program(package)
+            .filter(|_| !light)
+            .map(start)
+            .ok_or(PrepareError::NeedsInstall);
     }
     let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
     if cancelled() {
@@ -1088,6 +1318,7 @@ fn install_npm(
             .args(["install", "--prefix"])
             .arg(&partial)
             .args(["--no-audit", "--no-fund", "--no-save"])
+            .args(light.then_some("--omit=optional"))
             .arg(spec);
         let output = run_cancellable(&mut command, cancelled).map_err(|err| match err {
             CancellableError::Cancelled => PrepareError::Cancelled,
@@ -1121,6 +1352,9 @@ fn install_npm(
         launch(&folder).ok_or_else(no_bin)
     })();
     let _ = fs::remove_dir_all(&partial);
+    if light && result.is_err() {
+        return result;
+    }
     settle(ctx, &agents, (id, &label), result, launch)
 }
 
@@ -1240,11 +1474,13 @@ mod tests {
         let uncached = AgentInfo {
             id: "demo-agent".to_owned(),
             name: "Demo".to_owned(),
+            description: String::new(),
             icon: FALLBACK_ICON.to_owned(),
             family: None,
             source: Source::Download {
                 folder: "nonexistent-demo-agent-0.0.0".to_owned(),
                 cmd: "./demo".to_owned(),
+                package: None,
             },
         };
         assert!(needs_install(&uncached, &local));
@@ -1253,6 +1489,7 @@ mod tests {
         let custom = AgentInfo {
             id: CUSTOM.to_owned(),
             name: "Custom".to_owned(),
+            description: String::new(),
             icon: FALLBACK_ICON.to_owned(),
             family: None,
             source: Source::Unknown,

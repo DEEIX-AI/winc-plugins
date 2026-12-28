@@ -12,6 +12,7 @@ use winc_plugin::Cancel;
 use crate::acp::AuthKind;
 use crate::acp::{self, AUTH_REQUIRED, AcpError, Choice, Connection, Incoming, METHOD_NOT_FOUND};
 use crate::agents::{self, AgentInfo};
+use crate::chats;
 use crate::context;
 use crate::files;
 use crate::history;
@@ -23,7 +24,7 @@ use crate::review;
 use crate::state::{
     Attachment, AuthRun, ContextItem, Ctx, Dirty, Item, Phase, State, Workspace, answer_cancelled,
 };
-use crate::store::Memory;
+use crate::store::{Custom, Memory, temp_suffix};
 use crate::terminals;
 use crate::text::*;
 use crate::winc;
@@ -71,11 +72,6 @@ fn connect_with(ctx: &Ctx, allow_install: bool) {
         if !allowed {
             return;
         }
-        if state.provider == agents::CUSTOM && state.memory.custom_command.trim().is_empty() {
-            drop(state);
-            page::touch(ctx, &Dirty::ALL);
-            return;
-        }
         let waiting = state.end_turn(false);
         let lost = state
             .workspace
@@ -112,6 +108,7 @@ fn connect_with(ctx: &Ctx, allow_install: bool) {
         state.launch = None;
         state.auth.clear();
         state.choices.clear();
+        state.usage = None;
         state.commands.clear();
         answer_cancelled(waiting);
         (state.generation, agent, state.settings.clone(), workspace)
@@ -409,6 +406,7 @@ pub fn dispose(ctx: &Ctx) {
         let turn = state.session.take().filter(|_| working);
         state.auth.clear();
         state.choices.clear();
+        state.usage = None;
         state.commands.clear();
         state.launch = None;
         state.replaying = false;
@@ -501,6 +499,7 @@ pub fn pick_agent(ctx: &Ctx, id: &str) {
             state.picking = false;
             state.history_open = false;
             state.confirm = None;
+            state.custom_draft = None;
             state.filter.clear();
             state.picker_at = 0;
         }
@@ -523,49 +522,101 @@ fn select_provider(ctx: &Ctx, id: &str) {
     dispose(ctx);
     let mut state = ctx.lock();
     state.provider = id.to_owned();
-    state.editing_custom = false;
+    state.custom_draft = None;
     let waiting = state.reset_chat();
     answer_cancelled(waiting);
 }
 
-/// Shows the setup view of the custom agent with the stored command and arguments.
-pub fn edit_custom(ctx: &Ctx) {
+/// Shows the setup view of the custom agent `id`, or of a new one.
+pub fn edit_custom(ctx: &Ctx, id: Option<&str>) {
     {
         let mut state = ctx.lock();
-        state.custom_draft = (
-            state.memory.custom_command.clone(),
-            state.memory.custom_args.clone(),
-        );
-        state.editing_custom = true;
-        state.picking = false;
+        let known = id.and_then(|id| state.memory.custom(id)).cloned();
+        state.custom_draft = Some(known.unwrap_or_else(|| Custom {
+            id: format!("{}:{}", agents::CUSTOM, temp_suffix()),
+            ..Custom::default()
+        }));
+        clear_overlays(&mut state);
         state.viewing = None;
     }
     page::render(ctx);
 }
 
-/// Leaves the setup view of the custom agent and keeps the stored command.
+/// Leaves the setup view of a custom agent without storing anything.
 pub fn cancel_custom(ctx: &Ctx) {
-    ctx.lock().editing_custom = false;
+    {
+        let mut state = ctx.lock();
+        state.custom_draft = None;
+        state.confirm = None;
+    }
     page::touch(ctx, &Dirty::ALL);
 }
 
-/// Stores the command and arguments typed in the setup view of the custom agent and connects.
-/// A running agent ends first. Nothing happens while the command is empty.
+/// Stores the custom agent of the setup view. A new one is picked. The chat starts the agent it
+/// uses again when that has another command or does not run. Nothing happens while the command is
+/// empty.
 pub fn save_custom(ctx: &Ctx) {
-    {
+    let (id, new, again) = {
         let mut state = ctx.lock();
-        let command = state.custom_draft.0.trim().to_owned();
-        if command.is_empty() {
+        let Some(mut custom) = state.custom_draft.clone() else {
+            return;
+        };
+        for text in [&mut custom.name, &mut custom.command] {
+            *text = text.trim().to_owned();
+        }
+        if custom.command.is_empty() {
             return;
         }
-        let args = state.custom_draft.1.clone();
-        state.memory.update(|memory| {
-            memory.custom_command = command;
-            memory.custom_args = args;
-        });
-        state.editing_custom = false;
+        let known = state.memory.custom(&custom.id);
+        let new = known.is_none();
+        let changed =
+            known.is_none_or(|known| known.command != custom.command || known.args != custom.args);
+        let running = matches!(
+            state.phase,
+            Phase::Ready | Phase::Working(_) | Phase::NeedAuth
+        );
+        let id = custom.id.clone();
+        let again = state.provider == id && (changed || !running);
+        state.custom_draft = None;
+        state.confirm = None;
+        state.memory.update(|memory| memory.save_custom(custom));
+        (id, new, again)
+    };
+    agents::publish_customs(ctx);
+    if new {
+        chats::pick_agent(ctx, &id);
+    } else {
+        if again {
+            restart(ctx);
+        }
+        page::touch(ctx, &Dirty::ALL);
     }
-    restart(ctx);
+}
+
+/// Forgets the custom agent of the setup view and ends the chats that use it. The picker shows
+/// when this chat did.
+pub fn remove_custom(ctx: &Ctx) {
+    let Some(custom) = ctx.lock().custom_draft.take() else {
+        return;
+    };
+    let id = custom.id;
+    let used = {
+        let mut state = ctx.lock();
+        state.memory.update(|memory| memory.remove_custom(&id));
+        state.provider == id
+    };
+    for chat in chats::all(ctx) {
+        if chat.lock().provider == id {
+            select_provider(&chat, agents::DEFAULT_AGENT);
+            page::touch(&chat, &Dirty::ALL);
+        }
+    }
+    agents::publish_customs(ctx);
+    if used {
+        toggle_picker(ctx);
+    } else {
+        page::touch(ctx, &Dirty::ALL);
+    }
 }
 
 /// Stops the agent and starts it again.
@@ -1431,6 +1482,7 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
             | acp::Update::Plan(_)
             | acp::Update::Options(_)
             | acp::Update::Commands(_)
+            | acp::Update::Usage { .. }
             | acp::Update::Title(_)
             | acp::Update::Mode(_)
                 if owner.is_some() => {}
@@ -1525,6 +1577,10 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
             acp::Update::Commands(commands) => {
                 state.commands = commands;
                 dirty.extend([Dirty::Commands, Dirty::Status]);
+            }
+            acp::Update::Usage { used, size } => {
+                state.usage = Some((used, size));
+                dirty.push(Dirty::Actions);
             }
             acp::Update::Title(title) => {
                 state.session_title = Some(history::title_of(&title));

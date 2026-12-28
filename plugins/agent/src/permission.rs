@@ -57,7 +57,7 @@ pub fn ask(ctx: &Ctx, request: &Value, params: &Value) -> Result<Asked, AcpError
         // The card shows at the end of the view of another session.
         let elsewhere = owner != state.viewing;
         state.last_activity = Instant::now();
-        let dirty = if std::mem::take(&mut state.quiet) || created || elsewhere {
+        let dirty = if std::mem::take(&mut state.quiet) || created || elsewhere || state.concise() {
             Dirty::Chat
         } else {
             Dirty::Tool(at)

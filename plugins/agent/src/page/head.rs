@@ -223,72 +223,71 @@ fn auth_nodes(ctx: &Ctx, state: &State, agent: &AgentInfo) -> Vec<Value> {
     children
 }
 
-/// Whether the custom agent asks for its command in a setup view.
+/// Whether the setup view of a custom agent is shown.
 pub fn custom_setup_shown(state: &State) -> bool {
-    state.provider == agents::CUSTOM
-        && (state.editing_custom || state.memory.custom_command.trim().is_empty())
+    state.custom_draft.is_some()
 }
 
-/// The button that saves the command of the custom agent. It needs a command.
+/// The button that saves the custom agent. It needs a command.
 pub(super) fn save_node(ctx: &Ctx, state: &State) -> Value {
+    let command = state.custom_draft.as_ref().map(|custom| &custom.command);
     disabled(
         button(SAVE.to_owned(), ctx.tr(UI_CUSTOM_SAVE), true),
-        state.custom_draft.0.trim().is_empty(),
+        command.is_none_or(|command| command.trim().is_empty()),
     )
 }
 
-/// The inputs for the command and arguments of the custom agent and the buttons that save them.
-fn custom_setup_nodes(ctx: &Ctx, state: &State) -> Vec<Value> {
-    let field = |label: String, input: Value| json!({"type": "box", "gap": 4, "children": [muted(label), input]});
+/// The inputs for the name, the command and the arguments of a custom agent and its buttons.
+fn custom_setup_nodes(ctx: &Ctx, state: &State, custom: &Custom) -> Vec<Value> {
+    let field = |label: &str, input: Value| json!({"type": "box", "gap": 4, "children": [muted(ctx.tr(label)), input]});
     let mut head = vec![bold(ctx.tr(UI_CUSTOM_SETUP))];
-    if state.connection.is_some() {
+    if state.connection.is_some() && state.provider == custom.id {
         head.push(muted(ctx.tr(UI_CUSTOM_RECONNECT_NOTE)));
     }
-    let mut nodes = vec![
+    let mut buttons = vec![
+        save_node(ctx, state),
+        subtle_button("customcancel".to_owned(), ctx.tr(UI_CANCEL)),
+    ];
+    if state.memory.custom(&custom.id).is_some() {
+        buttons.push(subtle_button("customremove".to_owned(), ctx.tr(UI_REMOVE)));
+    }
+    vec![
         json!({"type": "box", "gap": 4, "children": head}),
         field(
-            ctx.tr(UI_CUSTOM_COMMAND),
+            UI_CUSTOM_COMMAND,
             json!({
                 "type": "input",
                 "id": CUSTOM_COMMAND,
                 "placeholder": ctx.tr(UI_CUSTOM_COMMAND_HINT),
-                "value": state.custom_draft.0,
+                "value": custom.command,
             }),
         ),
         field(
-            ctx.tr(UI_CUSTOM_ARGS),
+            UI_CUSTOM_ARGS,
             json!({
                 "type": "input",
                 "id": CUSTOM_ARGS,
                 "multiline": true,
                 "placeholder": ctx.tr(UI_CUSTOM_ARGS_HINT),
-                "value": state.custom_draft.1,
+                "value": custom.args,
             }),
         ),
-    ];
-    let mut buttons = vec![save_node(ctx, state)];
-    if !state.memory.custom_command.trim().is_empty() {
-        buttons.push(subtle_button("customcancel".to_owned(), ctx.tr(UI_CANCEL)));
-    }
-    nodes.push(json!({"type": "box", "direction": "row", "gap": 8, "children": buttons}));
-    nodes
+        field(
+            UI_CUSTOM_NAME,
+            json!({
+                "type": "input",
+                "id": CUSTOM_NAME,
+                "placeholder": ctx.tr(UI_CUSTOM_NAME_HINT),
+                "value": custom.name,
+            }),
+        ),
+        json!({"type": "box", "direction": "row", "gap": 8, "children": buttons}),
+    ]
 }
 
-/// The stored command of the custom agent as a muted line.
-fn custom_command_line(state: &State) -> Value {
-    let launch = Launch {
-        program: state.memory.custom_command.trim().to_owned(),
-        args: state
-            .memory
-            .custom_args
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-            .map(str::to_owned)
-            .collect(),
-        env: Vec::new(),
-        input: String::new(),
-    };
+/// The stored command of a custom agent as a muted line.
+fn custom_command_line(custom: &Custom) -> Value {
+    let launch = agents::custom_launch(custom);
     muted(cut(&command_line(&launch, &[]), MAX_TEXT))
 }
 
@@ -332,20 +331,20 @@ fn failure_nodes(ctx: &Ctx, state: &State, agent: &AgentInfo, message: &str) -> 
 /// What the thread area shows when the agent is not ready for a chat. The icon of an empty chat
 /// sits here too.
 pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
-    if custom_setup_shown(state) {
-        let form = custom_setup_nodes(ctx, state);
+    if let Some(custom) = &state.custom_draft {
+        let form = custom_setup_nodes(ctx, state, custom);
         return json!({"type": "box", "id": CENTER, "gap": 12, "children": form});
     }
     let agent = agents::find(&state.agents, &state.provider);
-    let saved = agent.id == agents::CUSTOM;
+    let custom = state.memory.custom(&agent.id);
     let mut children = Vec::new();
     if chat_empty(state) && !chat_compact(state) {
         children.push(icons::background(&agent));
     }
     match &state.phase {
         Phase::Ready => {
-            if chat_empty(state) && saved {
-                children.push(custom_command_line(state));
+            if chat_empty(state) {
+                children.extend(custom.map(custom_command_line));
             }
         }
         Phase::Failed(_) if state.workspace.is_none() => {}
@@ -366,9 +365,10 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
                     ctx.tr(UI_DOWNLOAD_INSTALL),
                 ));
             }
-            if saved {
-                children.push(custom_command_line(state));
-                let mut edit = subtle_button("customedit".to_owned(), ctx.tr(UI_CUSTOM_EDIT));
+            if let Some(custom) = custom {
+                children.push(custom_command_line(custom));
+                let id = format!("customedit:{}", custom.id);
+                let mut edit = subtle_button(id, ctx.tr(UI_CUSTOM_EDIT));
                 edit["icon"] = json!("winc:configure");
                 children.push(edit);
             }
@@ -376,13 +376,18 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
         Phase::NeedsInstall => {
             let needs_node = agent.readiness() == Some(Readiness::NeedsNode);
             let is_npm = matches!(agent.source, agents::Source::Npm { .. });
+            let adapted = agent.adapted();
             let title = if needs_node {
                 ctx.format(UI_INSTALL_NEEDS_NODE, &[("agent", &agent.name)])
+            } else if adapted.is_some() {
+                ctx.format(UI_ADAPTER_NOT_INSTALLED, &[("agent", &agent.name)])
             } else {
                 ctx.format(UI_NOT_INSTALLED, &[("agent", &agent.name)])
             };
             let note = if needs_node {
                 ctx.tr(REQUIRES_NODE)
+            } else if let Some(program) = adapted {
+                ctx.format(UI_INSTALL_ADAPTER_NOTE, &[("program", program)])
             } else if is_npm {
                 ctx.tr(UI_INSTALL_NPM_NOTE)
             } else {
@@ -396,6 +401,9 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
                 ctx.tr(UI_DOWNLOAD_INSTALL)
             };
             children.push(json!({"type": "text", "text": title}));
+            if !agent.description.is_empty() {
+                children.push(muted(cut_line(&agent.description, MAX_REASON)));
+            }
             children.push(muted(note));
             children.push(json!({
                 "type": "box",

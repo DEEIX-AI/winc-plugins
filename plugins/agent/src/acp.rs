@@ -602,9 +602,13 @@ fn environment(value: &Value) -> Vec<(String, String)> {
 pub struct Choice {
     pub id: String,
     pub name: String,
+    /// What the option does, empty where the agent does not say.
+    pub about: String,
     pub category: Option<String>,
     /// `(value, name)` pairs.
     pub values: Vec<(String, String)>,
+    /// The description of each value, empty where the agent gives none.
+    pub notes: Vec<String>,
     pub current: String,
     /// Whether the values are session modes, which are set with `session/set_mode`.
     pub legacy_mode: bool,
@@ -625,6 +629,7 @@ pub fn config_options(value: &Value) -> Vec<Choice> {
         .filter(|item| item["type"] == "select")
         .filter_map(|item| {
             let mut values = Vec::new();
+            let mut notes = Vec::new();
             for entry in item["options"].as_array()? {
                 let group = entry["options"].as_array();
                 for option in group.map_or(std::slice::from_ref(entry), Vec::as_slice) {
@@ -632,16 +637,21 @@ pub fn config_options(value: &Value) -> Vec<Choice> {
                         option["value"].as_str()?.to_owned(),
                         option["name"].as_str().unwrap_or_default().to_owned(),
                     ));
+                    let note = option["description"].as_str().unwrap_or_default();
+                    notes.push(note.trim().to_owned());
                 }
             }
             let id = item["id"].as_str()?.to_owned();
             let name = item["name"].as_str().unwrap_or(&id).to_owned();
+            let about = item["description"].as_str().unwrap_or_default();
             Some(Choice {
+                about: about.trim().to_owned(),
                 category: item["category"].as_str().map(str::to_owned),
                 current: item["currentValue"].as_str()?.to_owned(),
                 id,
                 name,
                 values,
+                notes,
                 legacy_mode: false,
             })
         })
@@ -665,7 +675,9 @@ pub fn session_modes(value: &Value) -> Option<Choice> {
     (!values.is_empty()).then(|| Choice {
         id: "mode".to_owned(),
         name: "Mode".to_owned(),
+        about: String::new(),
         category: Some("mode".to_owned()),
+        notes: vec![String::new(); values.len()],
         values,
         current,
         legacy_mode: true,
@@ -786,6 +798,11 @@ pub enum Update {
     Options(Vec<Choice>),
     Mode(String),
     Commands(Vec<AgentCommand>),
+    /// The tokens in the context of the session and the most it holds.
+    Usage {
+        used: u64,
+        size: u64,
+    },
     /// The title that the agent gives the session.
     Title(String),
     /// What a session reports about a child session in which a subagent works.
@@ -1041,6 +1058,10 @@ pub fn update(update: &Value) -> Update {
         Some("available_commands_update") => {
             Update::Commands(commands(&update["availableCommands"]))
         }
+        Some("usage_update") => match (update["used"].as_u64(), update["size"].as_u64()) {
+            (Some(used), Some(size)) if size > 0 => Update::Usage { used, size },
+            _ => Update::Ignored,
+        },
         Some("session_info_update") => session_title(update).map_or(Update::Ignored, Update::Title),
         Some("current_mode_update") => update["currentModeId"]
             .as_str()

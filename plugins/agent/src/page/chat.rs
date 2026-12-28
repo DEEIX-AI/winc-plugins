@@ -63,10 +63,24 @@ fn shown_end(state: &State) -> usize {
     state.shown_end.map_or(len, |end| end.min(len))
 }
 
+/// Whether the concise view leaves the entry out: a thought, or a tool call that asks nothing.
+fn left_out(state: &State, item: &Item) -> bool {
+    state.concise()
+        && match item {
+            Item::Thought { .. } => true,
+            Item::Tool(at) => (state.tools.get(*at)).is_none_or(|tool| tool.prompt.is_none()),
+            _ => false,
+        }
+}
+
 /// The index of the oldest entry that fits in the page together with the entries up to `end`.
 fn first_visible(state: &State, end: usize) -> usize {
-    let (mut bytes, mut lines) = (0, 0);
+    let (mut bytes, mut lines, mut entries) = (0, 0, 0);
     for (at, item) in state.shown_items()[..end].iter().enumerate().rev() {
+        if left_out(state, item) {
+            continue;
+        }
+        entries += 1;
         let (size, count) = match item {
             Item::User(text) | Item::Notice { text, .. } => (text.len(), 2),
             Item::Agent { text, .. } | Item::Thought { text, .. } => (
@@ -83,8 +97,8 @@ fn first_visible(state: &State, end: usize) -> usize {
             Item::Image { .. } => (0, IMAGE_LINES),
             Item::Plan(_) => (0, 0),
         };
-        let last = at + 1 == end;
-        let over = bytes + size > MAX_BYTES || lines + count > MAX_LINES || end - at > MAX_ITEMS;
+        let last = entries == 1;
+        let over = bytes + size > MAX_BYTES || lines + count > MAX_LINES || entries > MAX_ITEMS;
         if over && !last {
             return at + 1;
         }
@@ -130,6 +144,9 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
     let mut calls = false;
     while let Some(item) = items.get(at) {
         at += 1;
+        if left_out(state, item) {
+            continue;
+        }
         let row = match item {
             Item::Tool(at) => match state.tools.get(*at) {
                 Some(tool) => Some(tool_node(ctx, state, *at, tool)),
@@ -228,7 +245,7 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
         "gap": 10,
         "children": children,
     });
-    if root && composer_open(state) {
+    if root && composer_writable(state) {
         node["drop"] = json!(true);
     }
     if root && chat_empty(state) && !chat_compact(state) && !custom_setup_shown(state) {
@@ -247,11 +264,19 @@ pub(super) fn chat_id(state: &State) -> String {
 
 /// Whether the working line shows at the end of the chat.
 fn working_line(state: &State) -> bool {
+    if state.concise() {
+        let writing = !state.quiet && matches!(state.items.last(), Some(Item::Agent { .. }));
+        return state.prompting && !writing && !state.waiting_approval();
+    }
     state.viewing.is_none() && state.prompting && state.quiet && streaming_thought(state).is_none()
 }
 
-/// The id of the thought that is still streaming: the last entry while the session works.
+/// The id of the thought that is still streaming: the last entry while the session works. The
+/// concise view shows none.
 fn streaming_thought(state: &State) -> Option<u64> {
+    if state.concise() {
+        return None;
+    }
     match state.shown_items().last() {
         Some(Item::Thought { id, text, .. }) if state.shown_active() && !text.trim().is_empty() => {
             Some(*id)
@@ -308,7 +333,7 @@ pub(super) fn text_node(ctx: &Ctx, state: &State, id: u64) -> Option<Value> {
         })),
         Item::Thought {
             id: at, text, open, ..
-        } if *at == id => Some(json!({
+        } if *at == id && !state.concise() => Some(json!({
             "type": "tabs",
             "kind": "disclosure",
             "id": format!("t{id}"),

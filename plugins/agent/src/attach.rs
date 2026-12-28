@@ -82,13 +82,19 @@ pub fn dropped(ctx: &Ctx, paths: &[String]) {
         let _ = winc::focus_input(&ctx.host, &Cancel::default(), page::INPUT);
         return;
     }
+    insert(ctx, &named);
+}
+
+/// Adds `names` to the end of the message being written, each followed by a space, and puts the
+/// caret in the input.
+pub fn insert(ctx: &Ctx, names: &[String]) {
     let text = {
         let mut state = ctx.lock();
         if !state.input.is_empty() && !state.input.ends_with(char::is_whitespace) {
             state.input.push(' ');
         }
-        for name in named {
-            state.input.push_str(&name);
+        for name in names {
+            state.input.push_str(name);
             state.input.push(' ');
         }
         state.input.clone()
@@ -106,7 +112,7 @@ fn is_image(path: &str) -> bool {
 }
 
 /// `path` relative to the folder `root`, or as it is when it lies outside.
-fn name_in(root: &Workspace, path: &str) -> String {
+pub fn name_in(root: &Workspace, path: &str) -> String {
     root.resolve(path)
         .and_then(|file| {
             let name = Path::new(&file).strip_prefix(&root.path).ok()?;

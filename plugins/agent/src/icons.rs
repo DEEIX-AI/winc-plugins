@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use crate::agents::{AgentInfo, CUSTOM, FALLBACK_ICON};
+use crate::agents::{AgentInfo, FALLBACK_ICON, is_custom};
 
 /// The size of a small icon in the thread. The extra height centres it on a line of text.
 const SMALL: (u32, u32) = (16, 20);
@@ -133,6 +133,17 @@ pub fn status(status: &str, tip: &str, click: Option<&str>) -> Value {
     }
 }
 
+/// A ring filled to `percent` in the height of a button.
+pub fn share(percent: u64, tip: &str) -> Value {
+    let length = 2.0 * std::f64::consts::PI * 5.25;
+    let filled = length * percent as f64 / 100.0;
+    let body = format!(
+        r#"<circle cx="8" cy="8" r="5.25" stroke-width="2" opacity="0.45"/><circle cx="8" cy="8" r="5.25" stroke-width="2" stroke-linecap="butt" stroke-dasharray="{filled:.2} {length:.2}" transform="rotate(-90 8 8)"/>"#
+    );
+    let source = wrap(&calm(&body)).replace("0 -2 16 20", "0 -6 16 28");
+    icon(source, (16, 28), tip, None)
+}
+
 /// The status icon for a plan step: live spinner only while actively working, a calm target
 /// ring-dot when paused on an in-progress step (never a frozen spinner), a checkmark when done,
 /// and a clean open circle when pending.
@@ -189,7 +200,7 @@ pub fn spacer(width: u32, height: u32) -> Value {
 
 /// The downloaded icon of an agent, when there is one.
 fn agent_file(agent: &AgentInfo) -> Option<String> {
-    (agent.id != CUSTOM && agent.icon != FALLBACK_ICON)
+    (!is_custom(&agent.id) && agent.icon != FALLBACK_ICON)
         .then(|| fs::read_to_string(Path::new(&agent.icon)).ok())
         .flatten()
         .filter(|text| text.trim_start().starts_with("<svg"))
@@ -197,7 +208,7 @@ fn agent_file(agent: &AgentInfo) -> Option<String> {
 
 /// The drawing for an agent without a downloaded icon.
 fn agent_drawing(agent: &AgentInfo) -> String {
-    if agent.id == CUSTOM {
+    if is_custom(&agent.id) {
         wrap(r#"<path d="m5 4-4 4 4 4m6-8 4 4-4 4"/>"#)
     } else {
         wrap(CHIP)

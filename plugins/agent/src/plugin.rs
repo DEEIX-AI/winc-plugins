@@ -66,7 +66,7 @@ impl Handler for Agent {
         match method {
             "winc/initialize" => {
                 let memory = Memory::load().unwrap_or_default();
-                let list = agents::load_list(&ctx);
+                let list = agents::with_customs(&ctx, agents::load_list(), &memory);
                 let mut state = ctx.lock();
                 state.settings = Settings::read(&params["settings"]);
                 state.workspace = folder(&params["workspace"]);
@@ -82,14 +82,19 @@ impl Handler for Agent {
                 let settings = Settings::read(&params["settings"]);
                 for chat in chats::all(&ctx) {
                     let mut state = chat.lock();
+                    let concise = std::mem::replace(&mut state.settings.concise, settings.concise);
                     let changed = state.settings != settings;
                     state.settings = settings.clone();
                     // The agent reads its key when it starts. A past chat that loads goes on.
                     let starting =
                         matches!(state.phase, Phase::Working(_)) && state.session.is_none();
                     let stuck = matches!(state.phase, Phase::NeedAuth | Phase::Failed(_));
+                    drop(state);
                     if changed && (starting || stuck) {
                         run(&chat, session::restart);
+                    }
+                    if concise != settings.concise {
+                        page::touch(&chat, &[Dirty::Chat]);
                     }
                 }
             }
@@ -217,16 +222,26 @@ impl Handler for Agent {
             "winc/input" if params["id"] == page::CUSTOM_COMMAND => {
                 let changed = {
                     let mut state = ctx.lock();
-                    let was_empty = state.custom_draft.0.trim().is_empty();
-                    state.custom_draft.0 = params["value"].as_str().unwrap_or_default().to_owned();
-                    was_empty != state.custom_draft.0.trim().is_empty()
+                    let Some(custom) = &mut state.custom_draft else {
+                        return;
+                    };
+                    let was_empty = custom.command.trim().is_empty();
+                    custom.command = params["value"].as_str().unwrap_or_default().to_owned();
+                    was_empty != custom.command.trim().is_empty()
                 };
                 if changed {
                     page::touch(&ctx, &[Dirty::Setup]);
                 }
             }
             "winc/input" if params["id"] == page::CUSTOM_ARGS => {
-                ctx.lock().custom_draft.1 = params["value"].as_str().unwrap_or_default().to_owned();
+                if let Some(custom) = &mut ctx.lock().custom_draft {
+                    custom.args = params["value"].as_str().unwrap_or_default().to_owned();
+                }
+            }
+            "winc/input" if params["id"] == page::CUSTOM_NAME => {
+                if let Some(custom) = &mut ctx.lock().custom_draft {
+                    custom.name = params["value"].as_str().unwrap_or_default().to_owned();
+                }
             }
             "winc/input" if params["id"] == page::FILTER => {
                 {
@@ -376,8 +391,8 @@ impl Agent {
             "agentbtn" | "chooseagent" => run(ctx, session::toggle_picker),
             "history" => run(ctx, history::toggle),
             "customsave" => run(ctx, session::save_custom),
-            "customedit" => run(ctx, session::edit_custom),
             "customcancel" => run(ctx, session::cancel_custom),
+            "customremove" => run(ctx, confirm::remove_custom),
             "earlier" => page::show_earlier(ctx),
             "latest" => page::show_latest(ctx),
             "keepall" => run(ctx, |ctx| review::keep(ctx, None)),
@@ -415,6 +430,9 @@ impl Agent {
         {
             let subagent = *subagent;
             run(ctx, move |ctx| subagents::open(ctx, subagent));
+        } else if let Some([at, value]) = numbers(id, "speed:").as_deref() {
+            let (at, value) = (*at, *value);
+            run(ctx, move |ctx| session::set_choice(ctx, at, value));
         } else if let Some([queued]) = numbers(id, "qs:").as_deref() {
             let queued = *queued as u64;
             run(ctx, move |ctx| session::send_now(ctx, queued));
@@ -433,6 +451,9 @@ impl Agent {
         } else if let Some(name) = id.strip_prefix("cmd:") {
             let name = name.to_owned();
             run(ctx, move |ctx| slash::pick(ctx, &name));
+        } else if let Some(agent) = id.strip_prefix("customedit:") {
+            let agent = agent.to_owned();
+            run(ctx, move |ctx| session::edit_custom(ctx, Some(&agent)));
         } else if let Some(agent) = id.strip_prefix("pick:") {
             let agent = agent.to_owned();
             run(ctx, move |ctx| chats::pick_agent(ctx, &agent));

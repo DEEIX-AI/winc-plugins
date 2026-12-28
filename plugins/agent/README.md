@@ -18,7 +18,7 @@ Each row has the icon and the name of the agent, a muted remark behind the name 
 and a check at the right end for the current agent. The remark says **Needs Node.js**
 when the agent is an npm package that is not installed and `npm` is not on the `PATH`. For a folder on an SSH host no remark shows, because
 the agents are cached on the host.
-**Custom** stays below a separator. The search matches the
+The agents you have used come first, above a separator. **Add custom…** stays below the list. The search matches the
 names, and **No matching agents** shows when none does. An empty chat switches to the
 agent, and otherwise the agent opens in a new tab. Choose the close button, press **Escape** in the search box or choose the agent button
 again to return to the chat without switching.
@@ -36,7 +36,7 @@ dropped above the buttons **Close chat** and **Cancel**. The tabs last until Win
 closed chats stay in the history.
 
 The first time you open the panel it shows the picker, and nothing is downloaded or started until
-you choose an agent. If you go back to the chat without choosing, your first message or
+you choose an agent. If you go back to the chat without choosing,
 **Reconnect** starts the agent named in the top bar. Later the agent starts when the panel opens
 and again when you pick another agent. While the chat is
 empty, the panel shows the icon of the agent, large and faded, in the colour of its brand, and
@@ -49,8 +49,7 @@ button at the right end of the status bar. The panel sits on the right of the ed
 drag its edge to resize it.
 
 While the agent is not running, the chat shows a **Reconnect** button. If the agent program ends or cannot start, the chat says **Not connected
-to** the agent with a short reason and a **Reconnect** button. A longer text is under **Details**, and the status dot tells the reason on hover. Sending the next message starts the agent
-again before it is sent. If the agent starts again while the chat shows an earlier conversation,
+to** the agent with a short reason and a **Reconnect** button. A longer text is under **Details**, and the status dot tells the reason on hover. If the agent starts again while the chat shows an earlier conversation,
 the chat adds a notice that the agent starts a new chat and cannot see the messages above.
 
 ## Messages and commands
@@ -63,8 +62,9 @@ and afterwards it reads **Thought**. The working line sits above any queued mess
 queue stays last.
 
 The input stays enabled while the agent works, and its placeholder reads **Queue a follow-up…**,
-or **Waiting for approval** while a permission request is open. While the agent starts, you
-can already type a message, which is sent when the agent is ready.
+or **Waiting for approval** while a permission request is open. While the agent starts or asks you
+to sign in, and after it failed, you can already write a message. It stays in the input, and
+**Send** works once the agent is ready.
 A message sent with **Enter** during a reply joins the queue and appears in the chat with the word
 **Queued** and two icon buttons at the right end, **Stop and send** and **Remove**. **Stop and send**
 stops the current reply, waits for it to end and sends that message. When a reply ends normally,
@@ -74,6 +74,13 @@ the queued messages are sent one at a time in order. **Stop** ends the reply wit
 when you send another message, until you choose **Send now**. Queued messages are dropped when you close the chat.
 
 A link to a file of the folder in a message opens the file, at its line when the link names one.
+
+**Alt+Cmd+I** on macOS and **Ctrl+Alt+I** on Linux and Windows add the text you selected in the editor to
+the message. When nothing is selected, they put the file and the line of the caret into the input,
+such as `src/main.rs:42`.
+
+With **Concise chat** in the settings, the chat leaves out thoughts and tool calls and ends with
+**Thinking** while the agent works. Messages, subagents, permission requests and the changed files still show.
 
 Each tool call is one row with its icon, title, line counts and status. A command is shown in
 coloured monospaced text, and its output in muted monospaced text. Choose a row to show or hide its details. The details show what the row
@@ -172,7 +179,8 @@ folder when your settings leave connection sharing unset. The panel shows **Conn
 host while it starts. Hosts must run Linux or macOS. For a Windows host the panel says that agents
 cannot run there.
 
-Agents are installed on the host, in `~/.cache/winc-agent/agents`, once for each version. A program
+A program that is already installed on the host is used there, as on this machine. Other agents are
+installed on the host, in `~/.cache/winc-agent/agents`, once for each version. A program
 from the registry is downloaded there with `curl`, checked with `sha256sum` or `shasum` and
 unpacked with `unzip` or `tar`, using the build for the system that `uname` reports. An npm
 package is installed there with `npm` and starts without network access. A custom command runs on
@@ -192,8 +200,8 @@ stalls, the agent ends and the chat shows the error with a **Reconnect** button.
 ## Agents and sign in
 
 The agent does the signing in. After it starts, it may list sign in methods. The chat then shows
-the heading **Sign in to** the agent and the methods as buttons, and the placeholder of the input
-and the status dot say **Sign in first**.
+the heading **Sign in to** the agent and the methods as buttons, and the status dot says **Sign in
+first**.
 
 - An agent method, such as signing in with a ChatGPT or Google account, is started by the agent,
   usually in your browser. Wait for it to finish.
@@ -203,12 +211,12 @@ and the status dot say **Sign in first**.
 
 The list holds every agent of the registry that is published as a program or as an npm package,
 except entries marked legacy. Popular agents appear first, followed by the rest in alphabetical
-order. **Custom** stays below the list even when you search or scroll.
+order. **Add custom…** stays below the list even when you search or scroll.
 Agents that need `uvx`, such as fast-agent and
 minion-code, are not listed. The plugin keeps the last registry in its own folder, so the list
 appears at once and works offline, and it loads the registry and the icons again in the
 background. Without a registry and without a network, the list holds Claude Code, Codex, Gemini
-CLI and Custom.
+CLI and your custom agents.
 
 | Agent | How it starts | Subscription | API billing |
 | ----- | ------------- | ------------ | ----------- |
@@ -218,19 +226,20 @@ CLI and Custom.
 | Other agents of the registry | The program or the npm package of the registry | The sign in methods of the agent | Up to the agent |
 | Custom | The command saved in the panel | Up to the agent | Up to the agent |
 
-### Custom agent
+### Custom agents
 
-Choose **Custom** to run a command of your own. It must speak the Agent Client Protocol on standard
-input and output. While no command is saved, the picker offers **Custom…** and the
-panel shows a setup view with a **Command** box and an **Arguments** box that takes one argument
-per line. **Save and connect**, which starts the
-agent, stays dimmed while the command is empty. The composer stays disabled until a command is
-saved. The command and arguments are kept in the data folder of the plugin.
-Once a command is saved, the chat shows it as a muted line, and a chat that is not running shows
-an **Edit command** button below it that brings the setup view back. The Custom entry of the picker has an
-**Edit command** button for a saved command, also while the agent runs. Saving a new command then
-reconnects the agent and ends the current chat, as the note says, and **Cancel** leaves the
-setup view.
+Choose **Add custom…** to run a command of your own. It must speak the Agent Client Protocol on
+standard input and output. The panel shows a setup view with a **Command** box, an **Arguments** box
+that takes one argument per line, and a **Name** box. Without a name, the agent is called like the
+file of its command. **Save** stays dimmed while the command is empty and starts a new agent.
+You can add as many as you like. They show in the picker and match the search like the others, and
+are kept in the data folder of the plugin.
+
+An empty chat shows the command as a muted line. The **Edit** button in the picker, and below the
+command while the agent does not run, brings the setup view back. A new name keeps the chats, the
+history and the chosen model. A new command starts the agent of the chat you are in again and ends
+that chat, as the note says. Other chats with the agent use it the next time they connect.
+**Remove** first asks, then forgets the agent and its history in the plugin and ends its chats.
 
 ### API keys
 
@@ -245,11 +254,19 @@ empty, so a key from the environment is not used by accident.
 The plugin loads the list of agents from `cdn.agentclientprotocol.com` in the background, at most
 once a day, and downloads the icon of each agent into the `.winc-agents/icons` folder inside the
 plugin folder.
-When the program of an agent, such as `opencode`, is already on the `PATH`, the plugin starts that
-one and downloads nothing. If it does not connect, for example because it is too old, choose
-**Download and install** below **Reconnect** to use a copy of the plugin instead.
+When the program of an agent, such as `opencode`, `codex` or `gemini`, is already on the `PATH`, the
+plugin uses that one, also when `npm install -g` put it there. An agent that speaks the protocol
+itself starts at once and nothing is downloaded. Claude Code, Codex and pi need an adapter, which is an npm
+package. The plugin then installs only the adapter and lets it run your `claude`, `codex` or `pi`,
+so the sign in and the version are those you know from the terminal. A `claude` or `codex` that is
+older than the adapter needs stays unused, and the plugin installs its own copy. If a program does not
+connect, for example because it is too old, choose **Download and install** below **Reconnect** to use
+a copy of the plugin instead.
+
 Otherwise, the first time an agent that is a program starts, the plugin downloads the program with `curl`, checks
-its SHA-256 against the list with `shasum`, `sha256sum` or `certutil`, and unpacks it with `tar`.
+its SHA-256 against the list with `shasum`, `sha256sum` or `certutil`, and unpacks it with `tar`. The
+plugin does not download a program that the list gives no SHA-256 for, such as Cursor. Install it yourself
+and connect again.
 The program is kept in the data folder of the plugin, together with the list and the choices the
 plugin remembers. That folder is `~/.cache/winc-agent` on macOS and Linux and
 `%LOCALAPPDATA%\winc-agent` on Windows, so it stays when the plugin is updated or removed. Agents
@@ -259,16 +276,21 @@ network access, and a newer version replaces the older one.
 
 ## Model and mode
 
-Compact dropdowns beside **Send** set the model, thinking level and mode the agent offers, in that
-order. They form one group on the left of the line with **Send**, or **Stop** during a reply, at
+Compact dropdowns below the input set the model, thinking level and mode the agent offers, in that
+order. The lightning button near **Send** turns the fast mode of Claude Code and Codex on and off for models that
+have one, which may cost more. Its icon is filled while fast mode is on. When the model has more speeds, each click chooses the next one, and the icon shows two bolts for the fastest. The dropdowns form one group on the left of the line with **Send**, or **Stop** during a reply, at
 the right. Each shows only its current value, with the names of the agent in full, and hovering
-over it shows its name and value, such as Mode: Manual. The menus open upwards. A dropdown is
+over it shows its name and value, such as Mode: Manual, with the description of the agent. A short
+description, such as the price of a model, also stands behind the name in the menu. The menus open upwards. A dropdown is
 left out when the agent offers no choice for it. In a narrow panel the dropdowns wrap, and
 **Send** keeps its place. When the
 agent refuses a change, the chat says which setting failed. The
-plugin remembers the model and the thinking level for each agent and applies them in the next
+plugin remembers the model, the thinking level and the speed for each agent and applies them in the next
 session and again when you load a past chat. The mode holds for one chat only, so a mode without
 permission questions never carries over.
+
+A ring beside **Send** shows how full the context of the chat is. It stays empty until the agent reports it. Hover
+over it to see the tokens in use and the most that fit.
 
 ## Permissions and file changes
 
@@ -351,6 +373,7 @@ you do. It never pastes on a request of the agent.
 | Anthropic API key file | A file with an Anthropic API key for Claude Code. |
 | OpenAI API key file | A file with an OpenAI API key for Codex. |
 | Gemini API key file | A file with a Gemini API key for Gemini CLI. |
+| Concise chat | Leave out thoughts and tool calls. Off by default. |
 
 ## Requirements
 
