@@ -204,9 +204,14 @@ fn marked(ctx: &Ctx, state: &State, agent: &AgentInfo) -> bool {
 
 fn picker_list(ctx: &Ctx, state: &State) -> Value {
     let mut rows: Vec<Value> = Vec::new();
+    let mut used = false;
     for agent in picker::choices(state) {
         if agent.id == agents::CUSTOM_NEW {
             continue;
+        }
+        let was_used = std::mem::replace(&mut used, picker::used(state, agent));
+        if was_used && !used {
+            rows.push(json!({"type": "separator"}));
         }
         let trailing = agents::is_custom(&agent.id).then(|| {
             icon_button(

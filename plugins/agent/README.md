@@ -18,7 +18,7 @@ Each row has the icon and the name of the agent, a muted remark behind the name 
 and a check at the right end for the current agent. The remark says **Needs Node.js**
 when the agent is an npm package that is not installed and `npm` is not on the `PATH`. For a folder on an SSH host no remark shows, because
 the agents are cached on the host.
-**Custom** stays below a separator. The search matches the
+The agents you have used come first, above a separator. **Add custom…** stays below the list. The search matches the
 names, and **No matching agents** shows when none does. An empty chat switches to the
 agent, and otherwise the agent opens in a new tab. Choose the close button, press **Escape** in the search box or choose the agent button
 again to return to the chat without switching.
