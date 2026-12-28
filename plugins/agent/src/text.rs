@@ -23,6 +23,7 @@ pub const UI_INSTALL_DOWNLOAD_NOTE: &str = "ui.installDownloadNote";
 pub const UI_INSTALL_NPM_NOTE: &str = "ui.installNpmNote";
 pub const UI_ADAPTER_NOT_INSTALLED: &str = "ui.adapterNotInstalled";
 pub const UI_CONTEXT: &str = "ui.context";
+pub const UI_CONTEXT_UNKNOWN: &str = "ui.contextUnknown";
 pub const UI_INSTALL_ADAPTER_NOTE: &str = "ui.installAdapterNote";
 pub const UI_DOWNLOAD_INSTALL: &str = "ui.downloadInstall";
 pub const UI_INSTALL: &str = "ui.install";

@@ -242,18 +242,19 @@ pub(super) fn actions_node(ctx: &Ctx, state: &State) -> Value {
         });
         children.extend(speeds.map(|(at, choice)| speed_node(at, choice)));
     }
-    if let Some((used, size)) = state.usage {
-        let percent = (used * 100 / size).min(100);
-        let tip = ctx.format(
-            UI_CONTEXT,
-            &[
-                ("percent", &percent.to_string()),
-                ("used", &tokens(used)),
-                ("size", &tokens(size)),
-            ],
-        );
-        children.push(icons::share(percent, &tip));
-    }
+    let (percent, tip) = match state.usage {
+        Some((used, size)) => {
+            let percent = (used * 100 / size).min(100);
+            let values = [
+                ("percent", &*percent.to_string()),
+                ("used", &*tokens(used)),
+                ("size", &*tokens(size)),
+            ];
+            (percent, ctx.format(UI_CONTEXT, &values))
+        }
+        None => (0, ctx.tr(UI_CONTEXT_UNKNOWN)),
+    };
+    children.push(icons::share(percent, &tip));
     children.push(if state.busy() {
         let label = ctx.tr(UI_STOP);
         json!({

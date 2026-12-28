@@ -187,6 +187,7 @@
   "ui.notInstalled": "{agent} is not installed",
   "ui.adapterNotInstalled": "The {agent} adapter is not installed",
   "ui.context": "Context {percent}% · {used} of {size}",
+  "ui.contextUnknown": "Context: no data yet",
   "ui.installNeedsNode": "{agent} requires Node.js",
   "ui.installDownloadNote": "Download and install locally before first use",
   "ui.installNpmNote": "Install locally with npm before first use",

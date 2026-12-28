@@ -138,7 +138,7 @@ pub fn share(percent: u64, tip: &str) -> Value {
     let length = 2.0 * std::f64::consts::PI * 5.25;
     let filled = length * percent as f64 / 100.0;
     let body = format!(
-        r#"<circle cx="8" cy="8" r="5.25" stroke-width="2" opacity="0.25"/><circle cx="8" cy="8" r="5.25" stroke-width="2" stroke-linecap="butt" stroke-dasharray="{filled:.2} {length:.2}" transform="rotate(-90 8 8)"/>"#
+        r#"<circle cx="8" cy="8" r="5.25" stroke-width="2" opacity="0.45"/><circle cx="8" cy="8" r="5.25" stroke-width="2" stroke-linecap="butt" stroke-dasharray="{filled:.2} {length:.2}" transform="rotate(-90 8 8)"/>"#
     );
     let source = wrap(&calm(&body)).replace("0 -2 16 20", "0 -6 16 28");
     icon(source, (16, 28), tip, None)

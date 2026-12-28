@@ -187,6 +187,7 @@
   "ui.notInstalled": "尚未安装 {agent}",
   "ui.adapterNotInstalled": "尚未安装 {agent} 适配器",
   "ui.context": "上下文 {percent}% · {used} / {size}",
+  "ui.contextUnknown": "上下文：暂无数据",
   "ui.installNeedsNode": "安装 {agent} 需要 Node.js",
   "ui.installDownloadNote": "首次使用需下载并安装到本地缓存目录",
   "ui.installNpmNote": "首次使用需通过 npm 安装到本地缓存目录",
