@@ -8,6 +8,8 @@
   "setting.openaiApiKeyFile.description": "A file that holds only an OpenAI API key, handed to Codex as CODEX_API_KEY. When Codex asks you to sign in, choose its API key method.",
   "setting.geminiApiKeyFile.title": "Gemini API key file",
   "setting.geminiApiKeyFile.description": "A file that holds only a Gemini API key, handed to Gemini CLI as GEMINI_API_KEY. When Gemini CLI asks you to sign in, choose its API key method.",
+  "setting.conciseChat.title": "Concise chat",
+  "setting.conciseChat.description": "Leave out thoughts and tool calls. The chat shows that the agent is thinking, its messages and its permission requests.",
   "requires.node": "Agents published as npm packages, such as Codex and Gemini CLI, need Node.js. Install it and restart Winc.",
   "fault.method": "This request is not supported.",
   "fault.cancelled": "The request was cancelled.",

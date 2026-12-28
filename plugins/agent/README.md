@@ -365,6 +365,7 @@ you do. It never pastes on a request of the agent.
 | Anthropic API key file | A file with an Anthropic API key for Claude Code. |
 | OpenAI API key file | A file with an OpenAI API key for Codex. |
 | Gemini API key file | A file with a Gemini API key for Gemini CLI. |
+| Concise chat | Leave out thoughts and tool calls. Off by default. |
 
 ## Requirements
 

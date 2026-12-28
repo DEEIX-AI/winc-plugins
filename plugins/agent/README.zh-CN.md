@@ -243,6 +243,7 @@ Winc 不允许命令设置 `PATH`、`HOME` 或 `USERPROFILE`，因此插件会�
 | Anthropic API 密钥文件 | 供 Claude Code 使用的 Anthropic API 密钥文件。 |
 | OpenAI API 密钥文件 | 供 Codex 使用的 OpenAI API 密钥文件。 |
 | Gemini API 密钥文件 | 供 Gemini CLI 使用的 Gemini API 密钥文件。 |
+| 简洁模式 | 隐藏思考过程和工具调用。默认关闭。 |
 
 ## 运行环境
 

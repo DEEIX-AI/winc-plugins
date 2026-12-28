@@ -287,7 +287,7 @@ fn flush_nodes(ctx: &Ctx) {
                     }
                 }
                 Dirty::Tool(at) if !chat => {
-                    if let Some(tool) = state.tools.get(at) {
+                    if let Some(tool) = state.tools.get(at).filter(|_| !state.concise()) {
                         if tool.owner == state.viewing || tool.prompt.is_some() {
                             push(format!("tool{at}"), tool_node(ctx, &state, at, tool));
                         } else if let Some(row) = state.row_of(tool.owner) {

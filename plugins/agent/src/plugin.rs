@@ -82,14 +82,19 @@ impl Handler for Agent {
                 let settings = Settings::read(&params["settings"]);
                 for chat in chats::all(&ctx) {
                     let mut state = chat.lock();
+                    let concise = std::mem::replace(&mut state.settings.concise, settings.concise);
                     let changed = state.settings != settings;
                     state.settings = settings.clone();
                     // The agent reads its key when it starts. A past chat that loads goes on.
                     let starting =
                         matches!(state.phase, Phase::Working(_)) && state.session.is_none();
                     let stuck = matches!(state.phase, Phase::NeedAuth | Phase::Failed(_));
+                    drop(state);
                     if changed && (starting || stuck) {
                         run(&chat, session::restart);
+                    }
+                    if concise != settings.concise {
+                        page::touch(&chat, &[Dirty::Chat]);
                     }
                 }
             }

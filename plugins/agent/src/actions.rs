@@ -137,7 +137,7 @@ pub fn choose(ctx: &Ctx, tool: usize, option: usize) {
                 None
             }
         };
-        let part = if state.tools[tool].owner == state.viewing {
+        let part = if state.tools[tool].owner == state.viewing && !state.concise() {
             Dirty::Tool(tool)
         } else {
             Dirty::Chat

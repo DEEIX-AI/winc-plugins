@@ -84,6 +84,13 @@
         "description": "%setting.geminiApiKeyFile.description%",
         "type": "file",
         "default": ""
+      },
+      {
+        "key": "conciseChat",
+        "title": "%setting.conciseChat.title%",
+        "description": "%setting.conciseChat.description%",
+        "type": "boolean",
+        "default": false
       }
     ],
     "menus": [

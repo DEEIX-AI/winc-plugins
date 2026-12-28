@@ -8,6 +8,8 @@
   "setting.openaiApiKeyFile.description": "仅包含 OpenAI API 密钥的文件，会作为 CODEX_API_KEY 交给 Codex。Codex 要求登录时，请选择其 API 密钥方式。",
   "setting.geminiApiKeyFile.title": "Gemini API 密钥文件",
   "setting.geminiApiKeyFile.description": "仅包含 Gemini API 密钥的文件，会作为 GEMINI_API_KEY 交给 Gemini CLI。Gemini CLI 要求登录时，请选择其 API 密钥方式。",
+  "setting.conciseChat.title": "简洁模式",
+  "setting.conciseChat.description": "隐藏思考过程和工具调用，只显示正在思考、回复和权限请求。",
   "requires.node": "以 npm 包形式提供的智能体（例如 Codex 和 Gemini CLI）需要 Node.js。请安装后重启 Winc。",
   "fault.method": "不支持此请求。",
   "fault.cancelled": "请求已取消。",

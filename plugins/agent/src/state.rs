@@ -26,6 +26,8 @@ pub struct Settings {
     pub anthropic_key_file: String,
     pub openai_key_file: String,
     pub gemini_key_file: String,
+    /// Whether the chat leaves out thoughts and tool calls.
+    pub concise: bool,
 }
 
 impl Settings {
@@ -35,6 +37,7 @@ impl Settings {
             anthropic_key_file: text("anthropicApiKeyFile"),
             openai_key_file: text("openaiApiKeyFile"),
             gemini_key_file: text("geminiApiKeyFile"),
+            concise: values["conciseChat"].as_bool().unwrap_or_default(),
         }
     }
 }
@@ -732,6 +735,12 @@ impl State {
     /// Whether the user has chosen the agent `id`. The default agent counts once it is started.
     pub fn chosen(&self, id: &str) -> bool {
         self.provider == id && self.memory.provider.is_some()
+    }
+
+    /// Whether the shown entries leave out thoughts and tool calls. The view of a subagent shows
+    /// them all.
+    pub fn concise(&self) -> bool {
+        self.settings.concise && self.viewing.is_none()
     }
 
     /// Whether a permission request waits for the user.
