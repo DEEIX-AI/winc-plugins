@@ -167,6 +167,7 @@ Claude Code、Codex、Gemini CLI 和自定义。
 
 插件会在后台从 `cdn.agentclientprotocol.com` 加载智能体列表（每天最多一次），并把各智能体的图标下载到
 插件文件夹内的 `.winc-agents/icons` 文件夹。如果智能体的程序（例如 `opencode`）已在 `PATH` 中，插件会直接启动它，不会下载。
+用 `npm install -g` 安装到 `PATH` 中的 npm 包也是如此。
 如果它无法连接，例如版本太旧，可选择**重新连接**下方的**下载并安装**，改用插件自己的一份。
 **pi ACP** 是单独的适配器包 `pi-acp`，因此即使已有 `pi` 也需要安装。
 否则，首次启动以程序形式提供的智能体时，插件用 `curl` 下载程序，用 `shasum`、`sha256sum` 或 `certutil` 按列表中的 SHA-256 校验，再用 `tar` 解压。

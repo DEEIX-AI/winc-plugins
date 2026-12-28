@@ -89,7 +89,7 @@ pub enum Source {
 pub enum Readiness {
     /// The program is in the cache.
     Cached,
-    /// The program is not in the cache, but one with its name is on the PATH.
+    /// The program is not in the cache, but it is on the PATH.
     OnPath,
     /// The program is downloaded or installed the first time the agent starts.
     Downloads,
@@ -130,6 +130,8 @@ impl AgentInfo {
             Source::Npm { folder, package } => {
                 Some(if npm_program(&agents.join(folder), package).is_some() {
                     Readiness::Cached
+                } else if global_npm_program(package).is_some() {
+                    Readiness::OnPath
                 } else if on_path(&[command_file("npm")]).is_some() {
                     Readiness::Downloads
                 } else {
@@ -140,11 +142,21 @@ impl AgentInfo {
     }
 }
 
-/// The first file with one of the `names` in the folders of the `PATH`. Relative folders are
-/// skipped.
+/// The folders of the `PATH`. Relative folders are skipped.
+fn path_folders() -> Vec<PathBuf> {
+    std::env::var_os("PATH")
+        .map(|path| {
+            std::env::split_paths(&path)
+                .filter(|dir| dir.is_absolute())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The first file with one of the `names` in the folders of the `PATH`.
 fn on_path(names: &[String]) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .filter(|dir| dir.is_absolute())
+    path_folders()
+        .into_iter()
         .flat_map(|dir| names.iter().map(move |name| dir.join(name)))
         .find(|path| path.is_file())
 }
@@ -1021,10 +1033,27 @@ pub fn pick_bin(bin: &Value, package: &str) -> Option<String> {
 /// The program in `node_modules/.bin` of an npm install in `root` for `package`.
 fn npm_program(root: &Path, package: &str) -> Option<PathBuf> {
     let modules = root.join("node_modules");
+    package_program(&modules, &modules.join(".bin"), package)
+}
+
+/// The program of `package` when npm installed it globally into a folder of the `PATH`.
+fn global_npm_program(package: &str) -> Option<PathBuf> {
+    path_folders().into_iter().find_map(|dir| {
+        let modules = if cfg!(windows) {
+            dir.join("node_modules")
+        } else {
+            dir.parent()?.join("lib/node_modules")
+        };
+        package_program(&modules, &dir, package)
+    })
+}
+
+/// The program in the folder `bins` that the manifest of `package` in `modules` names.
+fn package_program(modules: &Path, bins: &Path, package: &str) -> Option<PathBuf> {
     let manifest = fs::read(modules.join(package).join("package.json")).ok()?;
     let manifest = serde_json::from_slice::<Value>(&manifest).ok()?;
     let bin = pick_bin(&manifest["bin"], package)?;
-    let program = modules.join(".bin").join(command_file(&bin));
+    let program = bins.join(command_file(&bin));
     program.is_file().then_some(program)
 }
 
@@ -1046,8 +1075,9 @@ pub fn tail(text: &str, max: usize) -> &str {
 }
 
 /// Installs the npm package `spec` into the data folder with npm and starts the program it
-/// provides. Nothing is installed when the folder of this version exists. When that fails, the
-/// version that is already installed is used.
+/// provides. Nothing is installed when the folder of this version exists. Without
+/// `allow_install` a global install on the `PATH` is used. When the install fails, the version
+/// that is already installed is used.
 fn install_npm(
     ctx: &Ctx,
     (id, version, name): (&str, &str, &str),
@@ -1061,19 +1091,20 @@ fn install_npm(
     let agents = data_dir().join("agents");
     let label = folder_label(id, version);
     let folder = agents.join(&label);
-    let launch = |folder: &Path| {
-        npm_program(folder, package).map(|program| Launch {
-            program: program.to_string_lossy().into_owned(),
-            args: strings(&entry["args"]),
-            env: environment(&entry["env"]),
-            input: String::new(),
-        })
+    let start = |program: PathBuf| Launch {
+        program: program.to_string_lossy().into_owned(),
+        args: strings(&entry["args"]),
+        env: environment(&entry["env"]),
+        input: String::new(),
     };
+    let launch = |folder: &Path| npm_program(folder, package).map(start);
     if let Some(launch) = launch(&folder) {
         return Ok(launch);
     }
     if !allow_install {
-        return Err(PrepareError::NeedsInstall);
+        return global_npm_program(package)
+            .map(start)
+            .ok_or(PrepareError::NeedsInstall);
     }
     let _installing = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
     if cancelled() {

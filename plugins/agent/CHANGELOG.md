@@ -2,6 +2,7 @@
 
 ## 1.1.2
 
+- Start an agent that `npm install -g` put on the `PATH`, such as Gemini CLI, instead of asking to install it again.
 - Show the description of the agent before it is installed, so an adapter such as **pi ACP** is not mistaken for the `pi` program.
 
 ## 1.1.1
