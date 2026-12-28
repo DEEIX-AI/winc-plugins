@@ -130,6 +130,8 @@ winc-plugins/
 
 Each plugin lives in `plugins/<directory>/` with its own manifest, `README.md`, license and version. Translated READMEs and changelogs are optional. Icons used by a plugin are kept in its own `icons/` folder.
 
+Set `categories` in each official `plugin.json` so users can filter the catalog. Choose one or more distinct categories from the [manifest schema](https://winc.si/schema/plugin.schema.json). When changing categories, bump the plugin version and update its changelog.
+
 Run `python3 scripts/validate.py` to check the official plugins. The check focuses on required files, manifest structure and referenced files. It does not establish that a plugin is safe or its license is valid.
 
 Run `winc plugin check .` from the repository root to check all plugins with Winc’s runtime
@@ -162,6 +164,8 @@ Blood、C 与 C++、Go、JavaScript 与 TypeScript、LaTeX、Lua、Python、QML 
 
 Winc 按官方插件列表中的版本安装和检查更新，并提示插件弃用、下架或封禁。
 测试源码时可从 Git、ZIP 或本地文件夹安装。从 Git 安装的插件跟随仓库默认分支更新，不接收官方列表的状态提示。
+
+在官方插件的 `plugin.json` 中填写 `categories`，方便用户按分类筛选插件。可从[清单规范](https://winc.si/schema/plugin.schema.json)中选择一个或多个不同的分类。修改分类时请提升插件版本并更新日志。
 
 在仓库根目录运行 `winc plugin check .`，可使用 Winc 的运行时校验检查全部插件，
 也可运行 `winc plugin check plugins/python` 检查单个插件。

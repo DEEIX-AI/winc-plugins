@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1
+
+- List this plugin under `languages`, `formatters` in the Winc plugin catalog.
+
 ## 1.2.0
 
 - Use the language server of the Dart SDK for completion, navigation, problems and Format Document.

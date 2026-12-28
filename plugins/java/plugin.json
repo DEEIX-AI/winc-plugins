@@ -5,9 +5,10 @@
   "license": "MIT",
   "id": "winc.java",
   "name": "%plugin.name%",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "winc": ">=0.2.713",
   "description": "%plugin.description%",
+  "categories": ["languages", "snippets"],
   "permissions": [
     { "kind": "process", "command": "java" },
     { "kind": "process", "command": "javac" },

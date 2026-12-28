@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.4
+
+- List this plugin under `languages` in the Winc plugin catalog.
+
 ## 1.1.3
 
 - Remove a wrong statement about language servers and formatters from the README.

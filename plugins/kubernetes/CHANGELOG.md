@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.4
+
+- List this plugin under `tools`, `snippets` in the Winc plugin catalog.
+
 ## 1.2.3
 
 - The Ingress, Job and CronJob snippets offer a list for the path type and the restart policy.

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1
+
+- List this plugin under `languages`, `debuggers`, `snippets` in the Winc plugin catalog.
+
 ## 1.5.0
 
 - Run Code Block runs the Python code block at the cursor of a Markdown file.
