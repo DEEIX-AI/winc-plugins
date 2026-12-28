@@ -276,9 +276,9 @@ network access, and a newer version replaces the older one.
 
 ## Model and mode
 
-Compact dropdowns beside **Send** set the model, thinking level, speed and mode the agent offers, in that
-order. The speed has a lightning icon and turns on the fast mode of Claude Code and Codex for models that have
-one, which may cost more. They form one group on the left of the line with **Send**, or **Stop** during a reply, at
+Compact dropdowns below the input set the model, thinking level and mode the agent offers, in that
+order. The lightning button near **Send** turns the fast mode of Claude Code and Codex on and off for models that
+have one, which may cost more. It is filled while fast mode is on, and a dropdown when there are more than two speeds. The dropdowns form one group on the left of the line with **Send**, or **Stop** during a reply, at
 the right. Each shows only its current value, with the names of the agent in full, and hovering
 over it shows its name and value, such as Mode: Manual, with the description of the agent. A short
 description, such as the price of a model, also stands behind the name in the menu. The menus open upwards. A dropdown is

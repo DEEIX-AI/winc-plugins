@@ -6,6 +6,11 @@ use super::*;
 /// The most characters of the description of an option that shows behind its name.
 const SHORT_NOTE: usize = 24;
 
+/// Whether the choice is a speed with two values, which has a button instead of a dropdown.
+fn is_switch(choice: &Choice) -> bool {
+    choice.category.as_deref() == Some(SPEED) && choice.values.len() == 2
+}
+
 /// The dropdowns for the choices the agent offers: model, thinking level, speed,
 /// then mode. Each is a compact select with its name and value as the tooltip. A choice without
 /// values is left out. They wrap inside their own box, so Send stays at the right end.
@@ -19,7 +24,9 @@ fn selects_node(state: &State) -> Value {
                     .iter()
                     .enumerate()
                     .filter(|(_, choice)| {
-                        choice.category.as_deref() == Some(category) && !choice.values.is_empty()
+                        choice.category.as_deref() == Some(category)
+                            && !choice.values.is_empty()
+                            && !is_switch(choice)
                     })
                     .map(|(at, choice)| select_node(at, choice)),
             );
@@ -56,6 +63,8 @@ fn split_option(raw: &str, category: Option<&str>, choice_name: &str) -> (String
     (text.to_owned(), None)
 }
 
+/// The dropdown of a choice, or the button of a speed with two values, whose icon is filled while
+/// the faster one is chosen.
 fn select_node(at: usize, choice: &Choice) -> Value {
     let raw_names: Vec<String> = choice
         .values
@@ -85,6 +94,12 @@ fn select_node(at: usize, choice: &Choice) -> Value {
     };
     if !note.is_empty() {
         tooltip = format!("{tooltip}\n{note}");
+    }
+    if is_switch(choice) {
+        let fast = current == Some(1);
+        let id = format!("speed:{at}:{}", usize::from(!fast));
+        let icon = if fast { SPEED_ON_ICON } else { SPEED_ICON };
+        return icon_button(&id, tooltip, icon, false);
     }
     let grouped = parsed.iter().any(|(_, group)| group.is_some());
     let options: Vec<Value> = parsed
@@ -228,6 +243,11 @@ pub(super) fn actions_node(ctx: &Ctx, state: &State) -> Value {
         icon_button("attach", ctx.tr(UI_ATTACH), ATTACH_ICON, false),
         selects_node(state),
     ];
+    if state.phase == Phase::Ready {
+        let choices = state.choices.iter().enumerate();
+        let switches = choices.filter(|(_, choice)| is_switch(choice));
+        children.extend(switches.map(|(at, choice)| select_node(at, choice)));
+    }
     if let Some((used, size)) = state.usage {
         let percent = (used * 100 / size).min(100);
         let tip = ctx.format(
@@ -275,7 +295,6 @@ pub(super) fn composer_node(ctx: &Ctx, state: &State) -> Value {
         ],
     });
     if composer_writable(state) {
-        node["style"] = json!("card");
         node["drop"] = json!(true);
     }
     node

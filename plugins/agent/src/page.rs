@@ -71,6 +71,7 @@ const CHANGES: &str = "cb";
 const SUBAGENT_BAR: &str = "subbar";
 const ATTACH_ICON: &str = "icons/attach.svg";
 const SPEED_ICON: &str = "icons/speed.svg";
+const SPEED_ON_ICON: &str = "icons/speed-on.svg";
 const CLOSE_ICON: &str = "icons/close.svg";
 const BACK_ICON: &str = "icons/back.svg";
 /// The link at the end of an earlier part of the chat.
@@ -315,7 +316,7 @@ fn flush_nodes(ctx: &Ctx) {
                         push(DOCK.to_owned(), dock_node(ctx, &state));
                     }
                     let look = input_look(ctx, &state);
-                    if look != state.input_look {
+                    if look != state.input_look && !dirty.contains(&Dirty::Status) {
                         push(INPUT.to_owned(), input_node(ctx, &state));
                         state.input_look = look;
                     }

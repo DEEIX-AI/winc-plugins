@@ -10,12 +10,13 @@
 - Write a message while the agent starts, asks you to sign in or has failed. The draft stays in the input until the agent is ready.
 - **Add selection to Agent chat** puts the file and line of the caret, such as `src/main.rs:42`, into the input when nothing is selected.
 - Show the description of an option, such as the credits of a model, in its dropdown and tooltip.
-- Choose the speed, such as the fast mode of Claude Code and Codex, beside **Send** when the model has one.
+- A lightning button beside **Send** turns the fast mode of Claude Code and Codex on and off when the model has one.
 - A ring beside **Send** shows how full the context of the chat is.
 - Add the setting **Concise chat**, which leaves out thoughts and tool calls.
 - Show the diff of a tool call for a file outside the folder.
 - End the agent on an SSH host when the connection closes.
 - Show the number of changed files beside **Keep all**, which opens the list of them. It was missing.
+- The input looks the same after connecting and after closing the list of agents.
 - **Keep** removes a file from the list that only the agent reported, also when Winc no longer tracks it.
 
 ## 1.1.1

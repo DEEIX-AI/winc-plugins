@@ -430,6 +430,9 @@ impl Agent {
         {
             let subagent = *subagent;
             run(ctx, move |ctx| subagents::open(ctx, subagent));
+        } else if let Some([at, value]) = numbers(id, "speed:").as_deref() {
+            let (at, value) = (*at, *value);
+            run(ctx, move |ctx| session::set_choice(ctx, at, value));
         } else if let Some([queued]) = numbers(id, "qs:").as_deref() {
             let queued = *queued as u64;
             run(ctx, move |ctx| session::send_now(ctx, queued));
