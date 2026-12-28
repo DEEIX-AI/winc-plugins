@@ -376,13 +376,18 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
         Phase::NeedsInstall => {
             let needs_node = agent.readiness() == Some(Readiness::NeedsNode);
             let is_npm = matches!(agent.source, agents::Source::Npm { .. });
+            let adapted = agent.adapted();
             let title = if needs_node {
                 ctx.format(UI_INSTALL_NEEDS_NODE, &[("agent", &agent.name)])
+            } else if adapted.is_some() {
+                ctx.format(UI_ADAPTER_NOT_INSTALLED, &[("agent", &agent.name)])
             } else {
                 ctx.format(UI_NOT_INSTALLED, &[("agent", &agent.name)])
             };
             let note = if needs_node {
                 ctx.tr(REQUIRES_NODE)
+            } else if let Some(program) = adapted {
+                ctx.format(UI_INSTALL_ADAPTER_NOTE, &[("program", program)])
             } else if is_npm {
                 ctx.tr(UI_INSTALL_NPM_NOTE)
             } else {

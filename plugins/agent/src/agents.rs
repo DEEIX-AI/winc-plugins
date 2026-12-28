@@ -18,13 +18,15 @@ use crate::chats;
 use crate::page;
 use crate::remote;
 use crate::state::{Ctx, Dirty, Settings, Workspace};
-use crate::store::{data_dir, icon_dir, temp_suffix};
+use crate::store::{Custom, Memory, data_dir, icon_dir, temp_suffix};
 use crate::text::*;
 
 const REGISTRY_URL: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 const REGISTRY_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const REGISTRY_MAX_BYTES: &str = "16000000";
 const DOWNLOAD_SECONDS: &str = "1800";
+/// The longest wait for a program that prints its version.
+const VERSION_WAIT: Duration = Duration::from_secs(10);
 
 /// Held while an agent is installed, so that a second start waits for the first.
 static INSTALLING: Mutex<()> = Mutex::new(());
@@ -73,13 +75,94 @@ const POPULAR: &[&str] = &[
     "qoder",
 ];
 
+/// An agent whose npm package runs the command line program of another package, which it brings
+/// along as an optional dependency.
+pub struct Adapter {
+    id: &'static str,
+    /// The command line program.
+    pub program: &'static str,
+    /// The variable that names the program to run in place of the one of the package.
+    pub variable: &'static str,
+    /// The field of the package manifest with the oldest version of the program that works.
+    minimum: &'static str,
+    /// The start of the path of the optional dependency in `node_modules`.
+    pub bundle: &'static str,
+}
+
+const ADAPTERS: [Adapter; 2] = [
+    Adapter {
+        id: "claude-acp",
+        program: "claude",
+        variable: "CLAUDE_CODE_EXECUTABLE",
+        minimum: "minimumClaudeCodeVersion",
+        bundle: "@anthropic-ai/claude-agent-sdk-",
+    },
+    Adapter {
+        id: "codex-acp",
+        program: "codex",
+        variable: "CODEX_PATH",
+        minimum: "minimumCodexVersion",
+        bundle: "@openai/codex-",
+    },
+];
+
+pub fn adapter(id: &str) -> Option<&'static Adapter> {
+    ADAPTERS.iter().find(|adapter| adapter.id == id)
+}
+
+impl Adapter {
+    /// Whether a program that prints `version` is new enough for the package with `manifest`.
+    pub fn accepts(&self, manifest: &Value, version: &str) -> bool {
+        manifest[self.minimum]
+            .as_str()
+            .and_then(version_in)
+            .is_some_and(|least| version_in(version).is_some_and(|version| version >= least))
+    }
+
+    /// Whether the npm install in `folder` holds the program of the package.
+    fn bundled(&self, folder: &Path) -> bool {
+        let Some((scope, start)) = self.bundle.split_once('/') else {
+            return false;
+        };
+        fs::read_dir(folder.join("node_modules").join(scope))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().starts_with(start))
+    }
+
+    /// The program on the `PATH` when it is new enough for the npm install in `folder`.
+    fn installed(&self, folder: &Path, package: &str) -> Option<PathBuf> {
+        let program = program_on_path(self.program)?;
+        let manifest = manifest(&folder.join("node_modules"), package)?;
+        let mut command = Command::new(&program);
+        command.arg("--version");
+        let version = remote::output_within(&mut command, VERSION_WAIT)?;
+        self.accepts(&manifest, &version).then_some(program)
+    }
+}
+
+/// The first version such as `1.2.3` in `text`.
+fn version_in(text: &str) -> Option<[u64; 3]> {
+    text.split(|c: char| !c.is_ascii_digit() && c != '.')
+        .find_map(|word| {
+            let mut parts = word.split('.').map(|part| part.parse().ok());
+            Some([parts.next()??, parts.next()??, parts.next()??])
+        })
+}
+
 /// Where the program of an agent comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     /// Not known: the custom command, or an agent the registry does not describe.
     Unknown,
-    /// A download. The program is `cmd` in the folder `folder` of the agents folder.
-    Download { folder: String, cmd: String },
+    /// A download. The program is `cmd` in the folder `folder` of the agents folder, or the one
+    /// of the npm package `package` in that folder.
+    Download {
+        folder: String,
+        cmd: String,
+        package: Option<String>,
+    },
     /// An npm package installed into the folder `folder` of the agents folder.
     Npm { folder: String, package: String },
 }
@@ -117,9 +200,15 @@ impl AgentInfo {
         let agents = data_dir().join("agents");
         match &self.source {
             Source::Unknown => None,
-            Source::Download { folder, cmd } => {
-                let program = agents.join(folder).join(cmd.trim_start_matches("./"));
-                Some(if program.is_file() {
+            Source::Download {
+                folder,
+                cmd,
+                package,
+            } => {
+                let folder = agents.join(folder);
+                let program = folder.join(cmd.trim_start_matches("./"));
+                let npm = |package: &String| self.npm_ready(&folder, package);
+                Some(if program.is_file() || package.as_ref().is_some_and(npm) {
                     Readiness::Cached
                 } else if program_on_path(program_name(cmd)).is_some() {
                     Readiness::OnPath
@@ -128,9 +217,9 @@ impl AgentInfo {
                 })
             }
             Source::Npm { folder, package } => {
-                Some(if npm_program(&agents.join(folder), package).is_some() {
+                Some(if self.npm_ready(&agents.join(folder), package) {
                     Readiness::Cached
-                } else if global_npm_program(package).is_some() {
+                } else if installed_npm_program(package).is_some() {
                     Readiness::OnPath
                 } else if on_path(&[command_file("npm")]).is_some() {
                     Readiness::Downloads
@@ -139,6 +228,21 @@ impl AgentInfo {
                 })
             }
         }
+    }
+
+    /// Whether the npm install in `folder` holds the program of `package` and what it runs.
+    fn npm_ready(&self, folder: &Path, package: &str) -> bool {
+        npm_program(folder, package).is_some()
+            && adapter(&self.id).is_none_or(|adapter| {
+                adapter.bundled(folder) || program_on_path(adapter.program).is_some()
+            })
+    }
+
+    /// The program on the `PATH` that the agent connects to the panel, such as `pi` for `pi-acp`.
+    pub fn adapted(&self) -> Option<&str> {
+        self.id
+            .strip_suffix("-acp")
+            .filter(|name| program_on_path(name).is_some())
     }
 }
 
@@ -170,12 +274,36 @@ fn program_on_path(name: &str) -> Option<PathBuf> {
     })
 }
 
-/// The name of the program `cmd` of the registry without its folder and Windows extension.
-fn program_name(cmd: &str) -> &str {
+/// The name of the program `cmd` of the registry without its folder, system and Windows extension.
+pub fn program_name(cmd: &str) -> &str {
     let name = cmd.rsplit(['/', '\\']).next().unwrap_or(cmd);
-    name.strip_suffix(".exe")
+    let name = name
+        .strip_suffix(".exe")
         .or_else(|| name.strip_suffix(".cmd"))
-        .unwrap_or(name)
+        .unwrap_or(name);
+    ["-darwin-", "-linux-", "-windows-"]
+        .iter()
+        .find_map(|system| name.split_once(system))
+        .map_or(name, |(name, _)| name)
+}
+
+/// The names that the program of an npm package can have, such as `gemini` for
+/// `@google/gemini-cli`.
+pub fn package_programs(package: &str) -> Vec<&str> {
+    let last = package.rsplit('/').next().unwrap_or(package);
+    let short = last
+        .strip_suffix("-cli")
+        .or_else(|| last.strip_suffix("-code"));
+    std::iter::once(last)
+        .filter(|name| *name != "cli")
+        .chain(short)
+        .collect()
+}
+
+/// Whether the agent is started by a command of the user.
+pub fn is_custom(id: &str) -> bool {
+    id.strip_prefix(CUSTOM)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
 }
 
 fn family_of(id: &str) -> Option<Family> {
@@ -256,18 +384,22 @@ fn listed(registry: &Value) -> Vec<&Value> {
 fn source_of(id: &str, agent: &Value) -> Source {
     let version = agent["version"].as_str().unwrap_or_default();
     let distribution = &agent["distribution"];
+    let package = distribution["npx"]["package"]
+        .as_str()
+        .map(|package| package_name(package).to_owned());
     if let Some(cmd) =
         binary_for_system(&distribution["binary"]).and_then(|binary| binary["cmd"].as_str())
     {
         return Source::Download {
             folder: folder_label(id, version),
             cmd: cmd.to_owned(),
+            package,
         };
     }
-    match distribution["npx"]["package"].as_str() {
+    match package {
         Some(package) => Source::Npm {
             folder: folder_label(id, version),
-            package: package_name(&pinned(package, version)).to_owned(),
+            package,
         },
         None => Source::Unknown,
     }
@@ -500,6 +632,24 @@ fn from_registry(
         .ok_or_else(|| PrepareError::Failed(ctx.format(ERROR_NO_AGENT, &[("name", name)])))?;
     let version = entry["version"].as_str().unwrap_or_default();
     let distribution = &entry["distribution"];
+    let npm = |light| {
+        let package = distribution["npx"]["package"].as_str()?;
+        Some(install_npm(
+            ctx,
+            (id, version, name),
+            &pinned(package, version),
+            &distribution["npx"],
+            (allow_install, light),
+            report,
+            cancelled,
+        ))
+    };
+    // The package alone is enough for a program that is on the `PATH`.
+    let light = adapter(id).is_some_and(|adapter| program_on_path(adapter.program).is_some())
+        && on_path(&[command_file("npm")]).is_some();
+    if light && let Some(done @ (Ok(_) | Err(PrepareError::Cancelled))) = npm(true) {
+        return done;
+    }
     if let Some(binary) = binary_for_system(&distribution["binary"]) {
         return install(
             ctx,
@@ -510,20 +660,11 @@ fn from_registry(
             cancelled,
         );
     }
-    if let Some(package) = distribution["npx"]["package"].as_str() {
-        return install_npm(
-            ctx,
-            (id, version, name),
-            &pinned(package, version),
-            &distribution["npx"],
-            allow_install,
-            report,
-            cancelled,
-        );
-    }
-    Err(PrepareError::Failed(
-        ctx.format(ERROR_NO_DOWNLOAD, &[("name", name)]),
-    ))
+    npm(false).unwrap_or_else(|| {
+        Err(PrepareError::Failed(
+            ctx.format(ERROR_NO_DOWNLOAD, &[("name", name)]),
+        ))
+    })
 }
 
 /// The package with its version. A package without a version gets the version of the agent.
@@ -1048,10 +1189,24 @@ fn global_npm_program(package: &str) -> Option<PathBuf> {
     })
 }
 
+/// The program of `package` on the `PATH`, also when something other than npm installed it.
+fn installed_npm_program(package: &str) -> Option<PathBuf> {
+    global_npm_program(package).or_else(|| {
+        package_programs(package)
+            .into_iter()
+            .find_map(program_on_path)
+    })
+}
+
+/// The manifest of `package` in the folder `modules`.
+fn manifest(modules: &Path, package: &str) -> Option<Value> {
+    let manifest = fs::read(modules.join(package).join("package.json")).ok()?;
+    serde_json::from_slice(&manifest).ok()
+}
+
 /// The program in the folder `bins` that the manifest of `package` in `modules` names.
 fn package_program(modules: &Path, bins: &Path, package: &str) -> Option<PathBuf> {
-    let manifest = fs::read(modules.join(package).join("package.json")).ok()?;
-    let manifest = serde_json::from_slice::<Value>(&manifest).ok()?;
+    let manifest = manifest(modules, package)?;
     let bin = pick_bin(&manifest["bin"], package)?;
     let program = bins.join(command_file(&bin));
     program.is_file().then_some(program)
@@ -1076,14 +1231,17 @@ pub fn tail(text: &str, max: usize) -> &str {
 
 /// Installs the npm package `spec` into the data folder with npm and starts the program it
 /// provides. Nothing is installed when the folder of this version exists. Without
-/// `allow_install` a global install on the `PATH` is used. When the install fails, the version
-/// that is already installed is used.
+/// `allow_install` the program on the `PATH` is used. When the install fails, the version that is
+/// already installed is used.
+///
+/// An [`Adapter`] runs the program on the `PATH` when that is new enough. A `light` install leaves
+/// out the program of the package and fails when the one on the `PATH` does not fit.
 fn install_npm(
     ctx: &Ctx,
     (id, version, name): (&str, &str, &str),
     spec: &str,
     entry: &Value,
-    allow_install: bool,
+    (allow_install, light): (bool, bool),
     report: &dyn Fn(String),
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Launch, PrepareError> {
@@ -1097,12 +1255,26 @@ fn install_npm(
         env: environment(&entry["env"]),
         input: String::new(),
     };
-    let launch = |folder: &Path| npm_program(folder, package).map(start);
+    let launch = |folder: &Path| {
+        let mut launch = npm_program(folder, package).map(start)?;
+        if let Some(adapter) = adapter(id).filter(|a| std::env::var_os(a.variable).is_none()) {
+            match adapter.installed(folder, package) {
+                Some(program) => launch.env.push((
+                    adapter.variable.to_owned(),
+                    program.to_string_lossy().into_owned(),
+                )),
+                None if !adapter.bundled(folder) => return None,
+                None => {}
+            }
+        }
+        Some(launch)
+    };
     if let Some(launch) = launch(&folder) {
         return Ok(launch);
     }
     if !allow_install {
-        return global_npm_program(package)
+        return installed_npm_program(package)
+            .filter(|_| !light)
             .map(start)
             .ok_or(PrepareError::NeedsInstall);
     }
@@ -1125,6 +1297,7 @@ fn install_npm(
             .args(["install", "--prefix"])
             .arg(&partial)
             .args(["--no-audit", "--no-fund", "--no-save"])
+            .args(light.then_some("--omit=optional"))
             .arg(spec);
         let output = run_cancellable(&mut command, cancelled).map_err(|err| match err {
             CancellableError::Cancelled => PrepareError::Cancelled,
@@ -1158,6 +1331,9 @@ fn install_npm(
         launch(&folder).ok_or_else(no_bin)
     })();
     let _ = fs::remove_dir_all(&partial);
+    if light && result.is_err() {
+        return result;
+    }
     settle(ctx, &agents, (id, &label), result, launch)
 }
 
@@ -1283,6 +1459,7 @@ mod tests {
             source: Source::Download {
                 folder: "nonexistent-demo-agent-0.0.0".to_owned(),
                 cmd: "./demo".to_owned(),
+                package: None,
             },
         };
         assert!(needs_install(&uncached, &local));

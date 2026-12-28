@@ -172,7 +172,8 @@ folder when your settings leave connection sharing unset. The panel shows **Conn
 host while it starts. Hosts must run Linux or macOS. For a Windows host the panel says that agents
 cannot run there.
 
-Agents are installed on the host, in `~/.cache/winc-agent/agents`, once for each version. A program
+A program that is already installed on the host is used there, as on this machine. Other agents are
+installed on the host, in `~/.cache/winc-agent/agents`, once for each version. A program
 from the registry is downloaded there with `curl`, checked with `sha256sum` or `shasum` and
 unpacked with `unzip` or `tar`, using the build for the system that `uname` reports. An npm
 package is installed there with `npm` and starts without network access. A custom command runs on
@@ -245,13 +246,19 @@ empty, so a key from the environment is not used by accident.
 The plugin loads the list of agents from `cdn.agentclientprotocol.com` in the background, at most
 once a day, and downloads the icon of each agent into the `.winc-agents/icons` folder inside the
 plugin folder.
-When the program of an agent, such as `opencode`, is already on the `PATH`, the plugin starts that
-one and downloads nothing. The same holds for an npm package that `npm install -g` put there.
-If it does not connect, for example because it is too old, choose
-**Download and install** below **Reconnect** to use a copy of the plugin instead.
-**pi ACP** is an adapter with its own package, `pi-acp`, so it is installed even when `pi` is there.
+When the program of an agent, such as `opencode`, `codex` or `gemini`, is already on the `PATH`, the
+plugin uses that one, also when `npm install -g` put it there. An agent that speaks the protocol
+itself starts at once and nothing is downloaded. Claude Code, Codex and pi need an adapter, which is an npm
+package. The plugin then installs only the adapter and lets it run your `claude`, `codex` or `pi`,
+so the sign in and the version are those you know from the terminal. A `claude` or `codex` that is
+older than the adapter needs stays unused, and the plugin installs its own copy. If a program does not
+connect, for example because it is too old, choose **Download and install** below **Reconnect** to use
+a copy of the plugin instead.
+
 Otherwise, the first time an agent that is a program starts, the plugin downloads the program with `curl`, checks
-its SHA-256 against the list with `shasum`, `sha256sum` or `certutil`, and unpacks it with `tar`.
+its SHA-256 against the list with `shasum`, `sha256sum` or `certutil`, and unpacks it with `tar`. The
+plugin does not download a program that the list gives no SHA-256 for, such as Cursor. Install it yourself
+and connect again.
 The program is kept in the data folder of the plugin, together with the list and the choices the
 plugin remembers. That folder is `~/.cache/winc-agent` on macOS and Linux and
 `%LOCALAPPDATA%\winc-agent` on Windows, so it stays when the plugin is updated or removed. Agents
