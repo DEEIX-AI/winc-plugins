@@ -6,10 +6,10 @@ use serde_json::{Value, json};
 use winc_plugin::Cancel;
 
 use crate::actions::name_of;
-use crate::page;
 use crate::state::{ContextItem, Ctx, Dirty};
 use crate::text::*;
 use crate::winc::{self, Document, Position};
+use crate::{attach, page};
 
 /// The most items in one message.
 const MAX_ITEMS: usize = 8;
@@ -160,8 +160,21 @@ fn selected_text(text: &str, a: Position, b: Position) -> Option<&str> {
     (!selected.is_empty()).then_some(selected)
 }
 
-/// Adds the selections of the active document to the message being written. A notice tells
-/// when there is nothing to add and why a selection is not added, once for each reason.
+/// The file and the line of the caret in `document`, such as `src/main.rs:12`. The path is
+/// relative to the folder of the window when the file lies in it. `None` for an unsaved document.
+fn caret_reference(ctx: &Ctx, document: &Document) -> Option<String> {
+    let path = document.path.as_ref()?;
+    let (_, caret) = document.selections.first()?;
+    let name = match &ctx.lock().workspace {
+        Some(root) => attach::name_in(root, path),
+        None => path.clone(),
+    };
+    Some(format!("{name}:{}", caret.line))
+}
+
+/// Adds the selections of the active document to the message being written, or the file and line
+/// of the caret when nothing is selected. A notice tells when there is nothing to add and why a
+/// selection is not added, once for each reason.
 pub fn add_selection(ctx: &Ctx) {
     let document = match winc::get_document(&ctx.host, &Cancel::default()) {
         Ok(document) => document,
@@ -189,7 +202,15 @@ pub fn add_selection(ctx: &Ctx) {
         }
     }
     if !found {
-        winc::notify(&ctx.host, &ctx.tr(CONTEXT_NONE), true);
+        let line = document
+            .as_ref()
+            .and_then(|document| caret_reference(ctx, document));
+        if let Some(line) = line {
+            attach::insert(ctx, &[line]);
+            winc::notify(&ctx.host, &ctx.tr(CONTEXT_ADDED), false);
+        } else {
+            winc::notify(&ctx.host, &ctx.tr(CONTEXT_NONE), true);
+        }
     }
     notify_refusals(ctx, &reasons);
     if added > 0 {

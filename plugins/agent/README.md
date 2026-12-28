@@ -75,6 +75,13 @@ when you send another message, until you choose **Send now**. Queued messages ar
 
 A link to a file of the folder in a message opens the file, at its line when the link names one.
 
+**Alt+Cmd+I** on macOS and **Ctrl+Alt+I** on Linux and Windows add the text you selected in the editor to
+the message. When nothing is selected, they put the file and the line of the caret into the input,
+such as `src/main.rs:42`.
+
+With **Concise chat** in the settings, the chat leaves out thoughts and tool calls and ends with
+**Thinking** while the agent works. Messages, subagents, permission requests and the changed files still show.
+
 Each tool call is one row with its icon, title, line counts and status. A command is shown in
 coloured monospaced text, and its output in muted monospaced text. Choose a row to show or hide its details. The details show what the row
 does not say: a title that was cut, the full command, the last 4 lines of the output, with **…** above them when
