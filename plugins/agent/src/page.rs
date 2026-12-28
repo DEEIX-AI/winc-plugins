@@ -70,8 +70,11 @@ const VIEW: &str = "view";
 const CHANGES: &str = "cb";
 const SUBAGENT_BAR: &str = "subbar";
 const ATTACH_ICON: &str = "icons/attach.svg";
-const SPEED_ICON: &str = "icons/speed.svg";
-const SPEED_ON_ICON: &str = "icons/speed-on.svg";
+const SPEED_ICONS: [&str; 3] = [
+    "icons/speed.svg",
+    "icons/speed-on.svg",
+    "icons/speed-max.svg",
+];
 const CLOSE_ICON: &str = "icons/close.svg";
 const BACK_ICON: &str = "icons/back.svg";
 /// The link at the end of an earlier part of the chat.
@@ -119,9 +122,7 @@ const COMMAND_WIDTH: usize = 30;
 /// How long changes are collected before the page is updated.
 const FLUSH_DELAY: Duration = Duration::from_millis(50);
 /// The categories of session options that get a control.
-const SHOWN_CATEGORIES: [&str; 4] = ["model", "thought_level", SPEED, "mode"];
-/// The category of the option that makes a model answer faster.
-const SPEED: &str = "speed";
+const SHOWN_CATEGORIES: [&str; 3] = ["model", "thought_level", "mode"];
 
 /// Held while nodes are made and sent, so that none of a chat that is no longer shown follow the
 /// page of another.

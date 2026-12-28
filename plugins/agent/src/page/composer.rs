@@ -6,12 +6,24 @@ use super::*;
 /// The most characters of the description of an option that shows behind its name.
 const SHORT_NOTE: usize = 24;
 
-/// Whether the choice is a speed with two values, which has a button instead of a dropdown.
-fn is_switch(choice: &Choice) -> bool {
-    choice.category.as_deref() == Some(SPEED) && choice.values.len() == 2
+/// The button of the speed of the model. A click chooses the next speed, and the first one after
+/// the last. The icon is an outline for the first speed, filled for the second and doubled above.
+fn speed_node(at: usize, choice: &Choice) -> Value {
+    let current = (choice.values.iter())
+        .position(|(value, _)| *value == choice.current)
+        .unwrap_or(0);
+    let next = (current + 1) % choice.values.len();
+    let icon = SPEED_ICONS[current.min(SPEED_ICONS.len() - 1)];
+    let mut tooltip = format!("{}: {}", choice.name, choice.values[current].1);
+    // The agent says in the text of the choice why a faster speed is not available.
+    let note = [&choice.notes[current], &choice.about];
+    if let Some(note) = note.into_iter().find(|note| !note.is_empty()) {
+        tooltip = format!("{tooltip}\n{note}");
+    }
+    icon_button(&format!("speed:{at}:{next}"), tooltip, icon, false)
 }
 
-/// The dropdowns for the choices the agent offers: model, thinking level, speed,
+/// The dropdowns for the choices the agent offers: model, thinking level,
 /// then mode. Each is a compact select with its name and value as the tooltip. A choice without
 /// values is left out. They wrap inside their own box, so Send stays at the right end.
 fn selects_node(state: &State) -> Value {
@@ -24,9 +36,7 @@ fn selects_node(state: &State) -> Value {
                     .iter()
                     .enumerate()
                     .filter(|(_, choice)| {
-                        choice.category.as_deref() == Some(category)
-                            && !choice.values.is_empty()
-                            && !is_switch(choice)
+                        choice.category.as_deref() == Some(category) && !choice.values.is_empty()
                     })
                     .map(|(at, choice)| select_node(at, choice)),
             );
@@ -63,8 +73,6 @@ fn split_option(raw: &str, category: Option<&str>, choice_name: &str) -> (String
     (text.to_owned(), None)
 }
 
-/// The dropdown of a choice, or the button of a speed with two values, whose icon is filled while
-/// the faster one is chosen.
 fn select_node(at: usize, choice: &Choice) -> Value {
     let raw_names: Vec<String> = choice
         .values
@@ -84,22 +92,10 @@ fn select_node(at: usize, choice: &Choice) -> Value {
         },
         None => choice.name.clone(),
     };
-    let speed = choice.category.as_deref() == Some(SPEED);
-    let note = current.map_or("", |index| choice.notes[index].as_str());
-    // The agent says there why a faster speed is not available.
-    let note = if note.is_empty() && speed {
-        &choice.about
-    } else {
-        note
-    };
-    if !note.is_empty() {
+    if let Some(note) = current.map(|index| &choice.notes[index])
+        && !note.is_empty()
+    {
         tooltip = format!("{tooltip}\n{note}");
-    }
-    if is_switch(choice) {
-        let fast = current == Some(1);
-        let id = format!("speed:{at}:{}", usize::from(!fast));
-        let icon = if fast { SPEED_ON_ICON } else { SPEED_ICON };
-        return icon_button(&id, tooltip, icon, false);
     }
     let grouped = parsed.iter().any(|(_, group)| group.is_some());
     let options: Vec<Value> = parsed
@@ -132,7 +128,7 @@ fn select_node(at: usize, choice: &Choice) -> Value {
             }
         })
         .collect();
-    let mut node = json!({
+    json!({
         "type": "select",
         "id": format!("cfg:{at}"),
         "compact": true,
@@ -140,11 +136,7 @@ fn select_node(at: usize, choice: &Choice) -> Value {
         "tooltip": cut_chars(&tooltip, MAX_TOOLTIP),
         "options": options,
         "value": current,
-    });
-    if speed {
-        node["icon"] = json!(SPEED_ICON);
-    }
-    node
+    })
 }
 
 /// Whether the input takes text: in an open workspace once the agent has been asked to start.
@@ -245,8 +237,10 @@ pub(super) fn actions_node(ctx: &Ctx, state: &State) -> Value {
     ];
     if state.phase == Phase::Ready {
         let choices = state.choices.iter().enumerate();
-        let switches = choices.filter(|(_, choice)| is_switch(choice));
-        children.extend(switches.map(|(at, choice)| select_node(at, choice)));
+        let speeds = choices.filter(|(_, choice)| {
+            choice.category.as_deref() == Some("speed") && !choice.values.is_empty()
+        });
+        children.extend(speeds.map(|(at, choice)| speed_node(at, choice)));
     }
     if let Some((used, size)) = state.usage {
         let percent = (used * 100 / size).min(100);
