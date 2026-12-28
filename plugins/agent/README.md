@@ -172,6 +172,8 @@ folder when your settings leave connection sharing unset. The panel shows **Conn
 host while it starts. Hosts must run Linux or macOS. For a Windows host the panel says that agents
 cannot run there.
 
+When the program of an agent is already on the `PATH` of the host, the plugin starts that one. In
+WSL, programs of Windows are left out. Otherwise the panel asks before it installs the agent.
 Agents are installed on the host, in `~/.cache/winc-agent/agents`, once for each version. A program
 from the registry is downloaded there with `curl`, checked with `sha256sum` or `shasum` and
 unpacked with `unzip` or `tar`, using the build for the system that `uname` reports. An npm
@@ -245,7 +247,7 @@ empty, so a key from the environment is not used by accident.
 The plugin loads the list of agents from `cdn.agentclientprotocol.com` in the background, at most
 once a day, and downloads the icon of each agent into the `.winc-agents/icons` folder inside the
 plugin folder.
-When the program of an agent, such as `opencode`, is already on the `PATH`, the plugin starts that
+When the program of an agent, such as `opencode` or `agy` for Antigravity, is already on the `PATH`, the plugin starts that
 one and downloads nothing. If it does not connect, for example because it is too old, choose
 **Download and install** below **Reconnect** to use a copy of the plugin instead.
 Otherwise, the first time an agent that is a program starts, the plugin downloads the program with `curl`, checks

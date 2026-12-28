@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.2
+
+- Start the program of an agent that is already on the `PATH` of the WSL distribution, Docker container or SSH host of the folder instead of downloading it there.
+- Find Antigravity CLI under the name `agy`.
+- Ask before an agent is downloaded or installed in a WSL distribution, in a Docker container or on an SSH host.
+
 ## 1.1.1
 
 - Run agents, sign-in commands and terminals inside the WSL distribution or the Docker container of the folder. Both were taken for an SSH host before.

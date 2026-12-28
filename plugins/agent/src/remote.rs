@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::acp::Launch;
-use crate::agents::{self, AgentInfo};
+use crate::agents::{self, AgentInfo, PrepareError};
 use crate::state::{Ctx, Settings};
 use crate::text::*;
 
@@ -25,6 +25,7 @@ const NO_HASH: i32 = 11;
 const BAD_SUM: i32 = 12;
 const NO_CURL: i32 = 13;
 const NO_NPM: i32 = 16;
+const NOT_INSTALLED: i32 = 17;
 /// The exit code of `ssh` when it fails itself.
 const SSH_FAILED: i32 = 255;
 
@@ -471,25 +472,43 @@ fn cache_dir(label: &str) -> String {
     format!("\"$HOME/{CACHE}/\"{}", sq(label))
 }
 
+/// Whether `launch` starts a program from the cache of the host.
+pub fn from_cache(launch: &Launch) -> bool {
+    launch.program.contains(&format!("/{CACHE}/"))
+}
+
 /// Downloads the program of `binary`, checks it against its checksum and unpacks it into the
-/// cache of the host. Nothing is downloaded when the folder of this version exists.
+/// cache of the host. Nothing is downloaded when the folder of this version exists. Without
+/// `allow_install` the program on the `PATH` of the host is used.
 fn install_binary(
     ctx: &Ctx,
     host: &str,
     (id, version, name): (&str, &str, &str),
     binary: &Value,
+    allow_install: bool,
     report: &dyn Fn(String),
-) -> Result<Launch, String> {
+) -> Result<Launch, PrepareError> {
     let (Some(url), Some(cmd)) = (binary["archive"].as_str(), binary["cmd"].as_str()) else {
-        return Err(ctx.format(ERROR_NO_DOWNLOAD, &[("name", name)]));
+        return Err(ctx.format(ERROR_NO_DOWNLOAD, &[("name", name)]).into());
     };
     let Some(expected) = binary["sha256"]
         .as_str()
         .filter(|hash| hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()))
     else {
-        return Err(ctx.format(ERROR_NO_CHECKSUM, &[("name", name)]));
+        return Err(ctx.format(ERROR_NO_CHECKSUM, &[("name", name)]).into());
     };
     let label = agents::folder_label(id, version);
+    // WSL appends the PATH of Windows, whose programs cannot serve as the agent of the distribution.
+    let installed = if allow_install {
+        String::new()
+    } else {
+        format!(
+            "found=$(command -v {} || true)\n\
+             case \"$found\" in /mnt/[a-z]/*) ;; /*) printf '%s\\n' \"$found\"; exit 0;; esac\n\
+             exit {NOT_INSTALLED}\n",
+            sq(agents::program_name(id, cmd)),
+        )
+    };
     let cmd = cmd.trim_start_matches("./");
     let lower = url
         .split(['?', '#'])
@@ -512,6 +531,7 @@ fn install_binary(
          dir={dir}\n\
          prog=\"$dir\"/{cmd}\n\
          if [ -f \"$prog\" ]; then printf '%s\\n' \"$prog\"; exit 0; fi\n\
+         {installed}\
          command -v curl >/dev/null 2>&1 || exit {NO_CURL}\n\
          mkdir -p \"$HOME/{CACHE}\"\n\
          part=\"$dir.$$.partial\"; file=\"$dir.$$.download\"\n\
@@ -531,22 +551,27 @@ fn install_binary(
         url = sq(url),
         sum = sq(&expected.to_ascii_lowercase()),
     );
-    report(ctx.format(STEP_DOWNLOAD, &[("name", name)]));
+    if allow_install {
+        report(ctx.format(STEP_DOWNLOAD, &[("name", name)]));
+    }
     let ended = exec(host, &script).map_err(|error| failure(ctx, host, &error))?;
     match ended.code {
         0 => {}
-        SSH_FAILED => return Err(failure(ctx, host, &ended.err)),
-        NO_HASH => return Err(ctx.tr(ERROR_NO_HASH)),
-        BAD_SUM => return Err(ctx.format(ERROR_CHECKSUM, &[("name", name)])),
-        NO_CURL => return Err(ctx.format(ERROR_REMOTE_NO_CURL, &[("host", host)])),
+        NOT_INSTALLED => return Err(PrepareError::NeedsInstall),
+        SSH_FAILED => return Err(failure(ctx, host, &ended.err).into()),
+        NO_HASH => return Err(ctx.tr(ERROR_NO_HASH).into()),
+        BAD_SUM => return Err(ctx.format(ERROR_CHECKSUM, &[("name", name)]).into()),
+        NO_CURL => return Err(ctx.format(ERROR_REMOTE_NO_CURL, &[("host", host)]).into()),
         _ => {
             let error = agents::tail(&ended.err, 600).trim().to_owned();
-            return Err(ctx.format(ERROR_DOWNLOAD, &[("name", name), ("error", &error)]));
+            return Err(ctx
+                .format(ERROR_DOWNLOAD, &[("name", name), ("error", &error)])
+                .into());
         }
     }
     let program = ended.out.lines().last().unwrap_or_default().trim();
     if program.is_empty() {
-        return Err(ctx.format(ERROR_NO_BIN, &[("name", name)]));
+        return Err(ctx.format(ERROR_NO_BIN, &[("name", name)]).into());
     }
     Ok(Launch {
         program: program.to_owned(),
@@ -584,15 +609,17 @@ fn npm_program(host: &str, dir: &str, package: &str) -> Result<Option<String>, S
 }
 
 /// Installs the npm package `spec` into the cache of the host and returns the launch of the
-/// program it provides. Nothing is installed when the folder of this version exists.
+/// program it provides. Nothing is installed when the folder of this version exists or without
+/// `allow_install`.
 fn install_npm(
     ctx: &Ctx,
     host: &str,
     (id, version, name): (&str, &str, &str),
     spec: &str,
     launch: &Value,
+    allow_install: bool,
     report: &dyn Fn(String),
-) -> Result<Launch, String> {
+) -> Result<Launch, PrepareError> {
     let package = agents::package_name(spec);
     let label = agents::folder_label(id, version);
     let fail = |error: &str| ctx.format(ERROR_DOWNLOAD, &[("name", name), ("error", error)]);
@@ -600,6 +627,7 @@ fn install_npm(
     let dir = cache_dir(&label);
     let found = match program(&dir)? {
         Some(program) => program,
+        None if !allow_install => return Err(PrepareError::NeedsInstall),
         None => {
             report(ctx.format(STEP_NPM, &[("name", name)]));
             let partial = cache_dir(&format!("{label}.{}.partial", crate::store::temp_suffix()));
@@ -615,23 +643,23 @@ fn install_npm(
             let ended = exec(host, &script).map_err(|error| failure(ctx, host, &error))?;
             match ended.code {
                 0 => {}
-                SSH_FAILED => return Err(failure(ctx, host, &ended.err)),
-                NO_NPM => return Err(ctx.format(ERROR_REMOTE_NO_NPM, &[("host", host)])),
+                SSH_FAILED => return Err(failure(ctx, host, &ended.err).into()),
+                NO_NPM => return Err(ctx.format(ERROR_REMOTE_NO_NPM, &[("host", host)]).into()),
                 _ => {
                     let _ = exec(host, &format!("rm -rf -- {partial}"));
-                    return Err(fail(agents::tail(&ended.err, 600).trim()));
+                    return Err(fail(agents::tail(&ended.err, 600).trim()).into());
                 }
             }
             if program(&partial)?.is_none() {
                 let _ = exec(host, &format!("rm -rf -- {partial}"));
-                return Err(ctx.format(ERROR_NO_BIN, &[("name", name)]));
+                return Err(ctx.format(ERROR_NO_BIN, &[("name", name)]).into());
             }
             let finish = format!(
                 "set -e\ndir={dir}\npart={partial}\ntrap 'rm -rf -- \"$part\"' EXIT\nif [ ! -d \"$dir\" ]; then mv \"$part\" \"$dir\" 2>/dev/null || [ -d \"$dir/node_modules\" ] || {{ rm -rf \"$dir\"; mv \"$part\" \"$dir\"; }}; elif [ ! -d \"$dir/node_modules\" ]; then rm -rf \"$dir\"; mv \"$part\" \"$dir\"; fi\n"
             );
             let ended = exec(host, &finish).map_err(|error| failure(ctx, host, &error))?;
             if ended.code != 0 {
-                return Err(fail(&ended.err));
+                return Err(fail(&ended.err).into());
             }
             program(&dir)?.ok_or_else(|| ctx.format(ERROR_NO_BIN, &[("name", name)]))?
         }
@@ -644,15 +672,17 @@ fn install_npm(
     })
 }
 
-/// Makes the launch description of `agent` for the host: the program in the cache of the host,
-/// installed first when it is not there yet. `report` receives the step in progress.
+/// Makes the launch description of `agent` for the host: the program in the cache of the host or
+/// on its `PATH`, or installed first when `allow_install` is true. `report` receives the step in
+/// progress.
 pub fn prepare(
     ctx: &Ctx,
     host: &str,
     agent: &AgentInfo,
     settings: &Settings,
+    allow_install: bool,
     report: &dyn Fn(String),
-) -> Result<Launch, String> {
+) -> Result<Launch, PrepareError> {
     report(ctx.format(STEP_REMOTE, &[("host", host)]));
     let platform = probe(ctx, host)?;
     let mut launch = if agent.id == agents::CUSTOM {
@@ -672,12 +702,22 @@ pub fn prepare(
             platform.arch,
             platform.musl,
         ) {
-            install_binary(ctx, host, names, binary, report)?
+            install_binary(ctx, host, names, binary, allow_install, report)?
         } else if let Some(package) = distribution["npx"]["package"].as_str() {
             let spec = agents::pinned(package, version);
-            install_npm(ctx, host, names, &spec, &distribution["npx"], report)?
+            install_npm(
+                ctx,
+                host,
+                names,
+                &spec,
+                &distribution["npx"],
+                allow_install,
+                report,
+            )?
         } else {
-            return Err(ctx.format(ERROR_NO_DOWNLOAD, &[("name", &agent.name)]));
+            return Err(ctx
+                .format(ERROR_NO_DOWNLOAD, &[("name", &agent.name)])
+                .into());
         }
     };
     launch

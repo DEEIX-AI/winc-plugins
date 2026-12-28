@@ -20,6 +20,7 @@ pub const UI_NOT_INSTALLED: &str = "ui.notInstalled";
 pub const UI_INSTALL_NEEDS_NODE: &str = "ui.installNeedsNode";
 pub const UI_INSTALL_DOWNLOAD_NOTE: &str = "ui.installDownloadNote";
 pub const UI_INSTALL_NPM_NOTE: &str = "ui.installNpmNote";
+pub const UI_INSTALL_REMOTE_NOTE: &str = "ui.installRemoteNote";
 pub const UI_DOWNLOAD_INSTALL: &str = "ui.downloadInstall";
 pub const UI_INSTALL: &str = "ui.install";
 pub const UI_INSTALL_RETRY: &str = "ui.installRetry";

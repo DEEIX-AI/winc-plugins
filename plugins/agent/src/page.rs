@@ -22,8 +22,9 @@ use crate::agents::{self, AgentInfo, Readiness, command_line};
 use crate::chats;
 use crate::icons;
 use crate::picker;
+use crate::remote;
 use crate::slash;
-use crate::state::{Confirm, Ctx, Dirty, Item, Phase, Queued, State, Tool};
+use crate::state::{Confirm, Ctx, Dirty, Item, Phase, Queued, State, Tool, Workspace};
 use crate::text::*;
 use crate::winc;
 

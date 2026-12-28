@@ -49,7 +49,7 @@ fn current(ctx: &Ctx, generation: u64) -> bool {
 }
 
 /// Starts the agent of the chosen provider and opens a session, asking for confirmation first
-/// when the agent is not cached locally yet.
+/// when the agent is not installed yet.
 pub fn connect(ctx: &Ctx) {
     connect_with(ctx, false);
 }

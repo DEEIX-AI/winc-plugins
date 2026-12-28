@@ -184,6 +184,7 @@
   "ui.installNeedsNode": "{agent} requires Node.js",
   "ui.installDownloadNote": "Download and install locally before first use",
   "ui.installNpmNote": "Install locally with npm before first use",
+  "ui.installRemoteNote": "Install on {host} before first use",
   "ui.downloadInstall": "Download and install",
   "ui.install": "Install",
   "ui.installRetry": "Try installing",

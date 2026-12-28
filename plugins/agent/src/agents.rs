@@ -119,7 +119,7 @@ impl AgentInfo {
                 let program = agents.join(folder).join(cmd.trim_start_matches("./"));
                 Some(if program.is_file() {
                     Readiness::Cached
-                } else if program_on_path(program_name(cmd)).is_some() {
+                } else if program_on_path(program_name(&self.id, cmd)).is_some() {
                     Readiness::OnPath
                 } else {
                     Readiness::Downloads
@@ -156,8 +156,13 @@ fn program_on_path(name: &str) -> Option<PathBuf> {
     })
 }
 
-/// The name of the program `cmd` of the registry without its folder and Windows extension.
-fn program_name(cmd: &str) -> &str {
+/// The name under which the program `cmd` of the registry agent `id` is installed on the `PATH`,
+/// without its folder and Windows extension.
+pub fn program_name<'a>(id: &str, cmd: &'a str) -> &'a str {
+    // The installer of Antigravity CLI names it `agy`. `antigravity` can be the desktop editor.
+    if id == "antigravity-acp" {
+        return "agy";
+    }
     let name = cmd.rsplit(['/', '\\']).next().unwrap_or(cmd);
     name.strip_suffix(".exe")
         .or_else(|| name.strip_suffix(".cmd"))
@@ -324,7 +329,7 @@ pub fn find(agents: &[AgentInfo], id: &str) -> AgentInfo {
 
 /// Why preparing an agent launch did not produce a command to start.
 pub enum PrepareError {
-    /// The agent is not cached locally yet and requires explicit user confirmation before downloading.
+    /// The agent is not installed where it runs and requires explicit user confirmation before downloading.
     NeedsInstall,
     /// The user cancelled while downloading or installing.
     Cancelled,
@@ -332,7 +337,14 @@ pub enum PrepareError {
     Failed(String),
 }
 
-/// Whether `agent` is not installed locally yet and should ask before downloading.
+impl From<String> for PrepareError {
+    fn from(message: String) -> Self {
+        Self::Failed(message)
+    }
+}
+
+/// Whether `agent` is not installed locally yet and should ask before downloading. For a folder
+/// on a host only [`remote::prepare`] can tell.
 pub fn needs_install(agent: &AgentInfo, workspace: &Workspace) -> bool {
     workspace.host.is_none()
         && matches!(
@@ -358,7 +370,7 @@ pub fn prepare(
         .as_ref()
         .and_then(|workspace| workspace.host.clone());
     if let Some(host) = host {
-        return remote::prepare(ctx, &host, agent, settings, report).map_err(PrepareError::Failed);
+        return remote::prepare(ctx, &host, agent, settings, allow_install, report);
     }
     let mut launch = if agent.id == CUSTOM {
         let mut launch = custom(ctx).map_err(PrepareError::Failed)?;
@@ -919,7 +931,7 @@ fn install(
         return Ok(launch);
     }
     if !allow_install {
-        return program_on_path(program_name(cmd))
+        return program_on_path(program_name(id, cmd))
             .map(start)
             .ok_or(PrepareError::NeedsInstall);
     }

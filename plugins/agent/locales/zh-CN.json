@@ -184,6 +184,7 @@
   "ui.installNeedsNode": "安装 {agent} 需要 Node.js",
   "ui.installDownloadNote": "首次使用需下载并安装到本地缓存目录",
   "ui.installNpmNote": "首次使用需通过 npm 安装到本地缓存目录",
+  "ui.installRemoteNote": "首次使用需安装到 {host}",
   "ui.downloadInstall": "下载并安装",
   "ui.install": "安装",
   "ui.installRetry": "重试安装",

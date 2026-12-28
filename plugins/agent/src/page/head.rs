@@ -355,12 +355,15 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
             } else if state.workspace.is_some() {
                 children.push(button("retry".to_owned(), ctx.tr(UI_RECONNECT), true));
             }
-            if state
-                .workspace
-                .as_ref()
-                .is_some_and(|workspace| workspace.host.is_none())
-                && agent.readiness() == Some(Readiness::OnPath)
-            {
+            let on_path = match &state.workspace {
+                Some(Workspace { host: Some(_), .. }) => {
+                    matches!(agent.source, agents::Source::Download { .. })
+                        && (state.launch.as_ref()).is_some_and(|launch| !remote::from_cache(launch))
+                }
+                Some(_) => agent.readiness() == Some(Readiness::OnPath),
+                None => false,
+            };
+            if on_path {
                 children.push(subtle_button(
                     "install".to_owned(),
                     ctx.tr(UI_DOWNLOAD_INSTALL),
@@ -374,14 +377,17 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
             }
         }
         Phase::NeedsInstall => {
-            let needs_node = agent.readiness() == Some(Readiness::NeedsNode);
+            let host = (state.workspace.as_ref()).and_then(|workspace| workspace.host.as_deref());
+            let needs_node = host.is_none() && agent.readiness() == Some(Readiness::NeedsNode);
             let is_npm = matches!(agent.source, agents::Source::Npm { .. });
             let title = if needs_node {
                 ctx.format(UI_INSTALL_NEEDS_NODE, &[("agent", &agent.name)])
             } else {
                 ctx.format(UI_NOT_INSTALLED, &[("agent", &agent.name)])
             };
-            let note = if needs_node {
+            let note = if let Some(host) = host {
+                ctx.format(UI_INSTALL_REMOTE_NOTE, &[("host", host)])
+            } else if needs_node {
                 ctx.tr(REQUIRES_NODE)
             } else if is_npm {
                 ctx.tr(UI_INSTALL_NPM_NOTE)
