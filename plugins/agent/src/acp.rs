@@ -605,6 +605,8 @@ pub struct Choice {
     pub category: Option<String>,
     /// `(value, name)` pairs.
     pub values: Vec<(String, String)>,
+    /// The description of each value, empty where the agent gives none.
+    pub notes: Vec<String>,
     pub current: String,
     /// Whether the values are session modes, which are set with `session/set_mode`.
     pub legacy_mode: bool,
@@ -625,6 +627,7 @@ pub fn config_options(value: &Value) -> Vec<Choice> {
         .filter(|item| item["type"] == "select")
         .filter_map(|item| {
             let mut values = Vec::new();
+            let mut notes = Vec::new();
             for entry in item["options"].as_array()? {
                 let group = entry["options"].as_array();
                 for option in group.map_or(std::slice::from_ref(entry), Vec::as_slice) {
@@ -632,6 +635,8 @@ pub fn config_options(value: &Value) -> Vec<Choice> {
                         option["value"].as_str()?.to_owned(),
                         option["name"].as_str().unwrap_or_default().to_owned(),
                     ));
+                    let note = option["description"].as_str().unwrap_or_default();
+                    notes.push(note.trim().to_owned());
                 }
             }
             let id = item["id"].as_str()?.to_owned();
@@ -642,6 +647,7 @@ pub fn config_options(value: &Value) -> Vec<Choice> {
                 id,
                 name,
                 values,
+                notes,
                 legacy_mode: false,
             })
         })
@@ -666,6 +672,7 @@ pub fn session_modes(value: &Value) -> Option<Choice> {
         id: "mode".to_owned(),
         name: "Mode".to_owned(),
         category: Some("mode".to_owned()),
+        notes: vec![String::new(); values.len()],
         values,
         current,
         legacy_mode: true,

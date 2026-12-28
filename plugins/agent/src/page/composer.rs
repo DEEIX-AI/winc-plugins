@@ -3,7 +3,10 @@
 
 use super::*;
 
-/// The dropdowns for the choices the agent offers: model, thinking level,
+/// The most characters of the description of an option that shows behind its name.
+const SHORT_NOTE: usize = 24;
+
+/// The dropdowns for the choices the agent offers: model, thinking level, speed,
 /// then mode. Each is a compact select with its name and value as the tooltip. A choice without
 /// values is left out. They wrap inside their own box, so Send stays at the right end.
 fn selects_node(state: &State) -> Value {
@@ -65,13 +68,17 @@ fn select_node(at: usize, choice: &Choice) -> Value {
         .iter()
         .map(|name| split_option(name, choice.category.as_deref(), &choice.name))
         .collect();
-    let tooltip = match current {
+    let mut tooltip = match current {
         Some(index) => match &parsed[index] {
             (label, Some(group)) => format!("{}: {} ({group})", choice.name, label),
             (label, None) => format!("{}: {}", choice.name, label),
         },
         None => choice.name.clone(),
     };
+    let note = current.map_or("", |index| choice.notes[index].as_str());
+    if !note.is_empty() {
+        tooltip = format!("{tooltip}\n{note}");
+    }
     let grouped = parsed.iter().any(|(_, group)| group.is_some());
     let options: Vec<Value> = parsed
         .into_iter()
@@ -80,7 +87,16 @@ fn select_node(at: usize, choice: &Choice) -> Value {
             let shown = if current == Some(index) {
                 cut_line(&label, 24)
             } else {
-                cut_chars(&label, MAX_NODE_TEXT)
+                // A short note, such as the price of a model, helps to choose. A sentence would
+                // widen the list.
+                let note = &choice.notes[index];
+                let short = !note.is_empty() && note.chars().count() <= SHORT_NOTE;
+                let note = if short {
+                    format!("  {note}")
+                } else {
+                    String::new()
+                };
+                cut_chars(&format!("{label}{note}"), MAX_NODE_TEXT)
             };
             if grouped {
                 match group {

@@ -271,7 +271,8 @@ network access, and a newer version replaces the older one.
 Compact dropdowns beside **Send** set the model, thinking level and mode the agent offers, in that
 order. They form one group on the left of the line with **Send**, or **Stop** during a reply, at
 the right. Each shows only its current value, with the names of the agent in full, and hovering
-over it shows its name and value, such as Mode: Manual. The menus open upwards. A dropdown is
+over it shows its name and value, such as Mode: Manual, with the description of the agent. A short
+description, such as the price of a model, also stands behind the name in the menu. The menus open upwards. A dropdown is
 left out when the agent offers no choice for it. In a narrow panel the dropdowns wrap, and
 **Send** keeps its place. When the
 agent refuses a change, the chat says which setting failed. The
