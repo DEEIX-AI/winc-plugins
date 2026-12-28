@@ -950,7 +950,13 @@ fn apply(ctx: &Ctx, change: &Change, reject: bool) -> Result<(), Failure> {
     let paths = Some(std::slice::from_ref(path));
     let gone = change.created() && missing(&place, path);
     if !reject || gone {
-        return release(ctx, path, false);
+        let kept = release(ctx, path, false);
+        // Winc has nothing to drop for a file that only the agent reported.
+        return if change.winc_created.is_none() {
+            Ok(())
+        } else {
+            kept
+        };
     }
     let id = ctx.lock().chat;
     let Some(report) = change
