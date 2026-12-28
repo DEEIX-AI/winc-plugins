@@ -251,16 +251,12 @@ fn review_node(ctx: &Ctx, state: &State) -> Option<Value> {
             "gap": 6,
             "children": [
                 {
-                    "type": "box",
-                    "gap": 0,
-                    "children": [{
-                        "type": "tabs",
-                        "kind": "disclosure",
-                        "id": CHANGES,
-                        "titles": [title],
-                        "selected": state.changes_open.then_some(0),
-                        "children": [{"type": "box", "gap": 0, "children": []}],
-                    }],
+                    "type": "tabs",
+                    "kind": "disclosure",
+                    "id": CHANGES,
+                    "titles": [title],
+                    "selected": state.changes_open.then_some(0),
+                    "children": [{"type": "box", "gap": 0, "children": []}],
                 },
                 button("keepall".to_owned(), ctx.tr(UI_KEEP_ALL), false),
                 subtle_button("rejectall".to_owned(), ctx.tr(UI_REJECT_ALL)),

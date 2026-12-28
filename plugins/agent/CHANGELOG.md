@@ -15,6 +15,7 @@
 - Add the setting **Concise chat**, which leaves out thoughts and tool calls.
 - Show the diff of a tool call for a file outside the folder.
 - End the agent on an SSH host when the connection closes.
+- Show the number of changed files beside **Keep all**, which opens the list of them. It was missing.
 - **Keep** removes a file from the list that only the agent reported, also when Winc no longer tracks it.
 
 ## 1.1.1
