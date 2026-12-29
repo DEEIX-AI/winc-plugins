@@ -80,10 +80,10 @@ the message. When nothing is selected, they put the file and the line of the car
 such as `src/main.rs:42`.
 
 With **Concise chat** in the settings, the chat leaves out thoughts and tool calls and ends with
-**Thinking** while the agent works. Messages, subagents, permission requests and the changed files still show.
+the current tool call or **Thinking** while the agent works. Messages, subagents, permission requests and the changed files still show.
 
 Each tool call is one row with its icon, title, line counts and status. A command is shown in
-coloured monospaced text, and its output in muted monospaced text. Choose a row to show or hide its details. The details show what the row
+coloured monospaced text, and its output in muted monospaced text. Choose a row with an arrow to show or hide its details. The details show what the row
 does not say: a title that was cut, the full command, the last 4 lines of the output, with **…** above them when
 the output is longer, and a **Diff** button, with the path and the line counts of
 each file when there are several. They say how many more diffs are not shown when there are more
@@ -166,6 +166,10 @@ cannot reopen chats and a **Back to history** button. If the agent cannot open t
 starts empty with a notice that it is a new one. Replayed
 file changes are shown on their tool calls but are not added to the list of changes under the
 chat. **New chat** always opens a fresh session.
+
+The delete button of a row asks first, then removes the chat from the agent and from the list. A
+chat that is open in a tab has no such button, and neither do the chats of an agent that lists its
+sessions but cannot delete them.
 
 ## WSL, Docker and SSH workspaces
 
@@ -281,8 +285,9 @@ there. An agent that cannot start a chat with the servers starts without them, a
 why.
 
 The server `winc` is part of the plugin. It lets agents read the active document with its
-selections, a file with the changes that are not saved yet, and the list of changes you have not
-kept or rejected. It only reads, only in the open folder, and only for folders on this machine.
+selections, a file with the changes that are not saved yet, the list of changes you have not kept
+or rejected, and the paths of all folders in the window. It only reads, only in the open folder, and
+only for folders on this machine.
 
 ### API keys
 

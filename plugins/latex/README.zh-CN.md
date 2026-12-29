@@ -39,9 +39,14 @@
 | 设置 | 可选值 | 默认值 |
 | ---- | ------ | ------ |
 | TeX 引擎 | pdfLaTeX、XeLaTeX、LuaLaTeX | pdfLaTeX |
+| 输出文件夹 | 相对于文档所在文件夹、以 `/` 结尾的路径，例如 `build/` | 空 |
+| 辅助文件夹 | 文件夹路径，例如 `build/aux` | 空 |
 
 XeLaTeX 与 LuaLaTeX 支持 Unicode 文本和系统字体。编写中文、日文或韩文文档时，请选用其中之一，例如配合
 `ctex` 宏包使用。
+
+两个文件夹对应 latexmk 的 `$out_dir` 和 `$aux_dir`，对三个命令都有效。留空时由 latexmk 及其 `latexmkrc` 决定。
+“编译 PDF”会打开输出文件夹中的 PDF。
 
 ## 语言服务器
 

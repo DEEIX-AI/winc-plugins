@@ -403,11 +403,9 @@ pub(super) fn tool_row(id: Option<&str>, children: Vec<Value>) -> Value {
     row
 }
 
-pub(super) fn tool_node(ctx: &Ctx, state: &State, at: usize, tool: &Tool) -> Value {
-    if let Some(prompt) = &tool.prompt {
-        return permission_card(ctx, state, (at, tool), &prompt.options);
-    }
-    let raw_title = if tool.title.is_empty() {
+/// The title of a tool call, with its target when the title is a single word.
+fn tool_title(tool: &Tool) -> String {
+    if tool.title.is_empty() {
         tool.id.clone()
     } else if !tool.title.contains([' ', '/', '\\', ':'])
         && let Some(target) = tool.target.as_deref()
@@ -415,7 +413,24 @@ pub(super) fn tool_node(ctx: &Ctx, state: &State, at: usize, tool: &Tool) -> Val
         format!("{} {target}", tool.title)
     } else {
         tool.title.clone()
-    };
+    }
+}
+
+/// The title of a tool call as muted text in one line.
+pub(super) fn step_node(state: &State, tool: &Tool) -> Value {
+    let title = relative(state, &tool_title(tool));
+    if says_command(state, tool) {
+        json!({"type": "text", "muted": true, "mono": true, "text": cut_line(&title, COMMAND_WIDTH)})
+    } else {
+        json!({"type": "text", "muted": true, "text": short_name(&title, TOOL_WIDTH)})
+    }
+}
+
+pub(super) fn tool_node(ctx: &Ctx, state: &State, at: usize, tool: &Tool) -> Value {
+    if let Some(prompt) = &tool.prompt {
+        return permission_card(ctx, state, (at, tool), &prompt.options);
+    }
+    let raw_title = tool_title(tool);
     let title = relative(state, &raw_title);
     let (mut added, mut removed) = (0, 0);
     for content in &tool.content {
@@ -465,15 +480,13 @@ pub(super) fn tool_node(ctx: &Ctx, state: &State, at: usize, tool: &Tool) -> Val
     } else {
         tool.kind.as_str()
     };
-    let row = tool_row(
-        click,
-        vec![
-            icons::kind(icon_kind, &tip, click),
-            text,
-            icons::status(&tool.status, &status_name(ctx, &tool.status), click),
-        ],
-    );
-    let mut children = vec![row];
+    let mut parts = vec![
+        icons::kind(icon_kind, &tip, click),
+        text,
+        icons::status(&tool.status, &status_name(ctx, &tool.status), click),
+    ];
+    parts.extend(click.map(|_| icons::fold(tool.open)));
+    let mut children = vec![tool_row(click, parts)];
     let pics = tool_images(ctx, state, tool);
     if !pics.is_empty() {
         children.push(json!({

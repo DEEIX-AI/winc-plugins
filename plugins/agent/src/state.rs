@@ -226,6 +226,8 @@ pub enum Confirm {
     RejectAll,
     /// Forgetting the custom agent in the setup view.
     RemoveCustom,
+    /// Deleting the past session with this id.
+    DeleteChat(String),
 }
 
 /// An image that the user attached to the message being written.

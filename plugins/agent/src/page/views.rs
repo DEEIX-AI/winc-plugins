@@ -43,10 +43,19 @@ fn entry_title(ctx: &Ctx, title: &str) -> String {
     }
 }
 
-/// A compact past session row: title with muted relative time inline, and a check on the open one.
+/// A compact past session row: title with muted relative time inline, and a check on the open one
+/// or a button that deletes. The question before that takes the place of the row.
 fn entry_node(ctx: &Ctx, state: &State, at: usize) -> Value {
     let entry = &state.history[at];
     let title = cut_line(&entry_title(ctx, &entry.title), 72);
+    if matches!(&state.confirm, Some(Confirm::DeleteChat(id)) if *id == entry.id) {
+        let text = ctx.format(CONFIRM_DELETE_CHAT, &[("title", &title)]);
+        return question(
+            vec![json!({"type": "text", "text": text})],
+            (ctx.tr(UI_DELETE), false),
+            ctx.tr(UI_CANCEL),
+        );
+    }
     let mut spans = vec![span(title, None)];
     let ago = history::ago(ctx, entry.time);
     if !ago.is_empty() {
@@ -55,6 +64,9 @@ fn entry_node(ctx: &Ctx, state: &State, at: usize) -> Value {
     let mut children = vec![json!({"type": "text", "spans": spans})];
     if state.session.as_deref() == Some(entry.id.as_str()) {
         children.push(icons::mark("completed", &ctx.tr(UI_CURRENT_CHAT)));
+    } else if history::deletable(ctx, state, &entry.id) {
+        let id = format!("hd:{at}");
+        children.push(icon_button(&id, ctx.tr(UI_DELETE), "winc:delete", false));
     }
     json!({
         "type": "box",

@@ -196,6 +196,16 @@ pub fn mark(status: &str, alt: &str) -> Value {
     })
 }
 
+/// The arrow of a row that shows or hides its details.
+pub fn fold(open: bool) -> Value {
+    let body = if open {
+        r#"<path d="M4.5 6.5L8 10l3.5-3.5"/>"#
+    } else {
+        r#"<path d="M6.5 4.5L10 8l-3.5 3.5"/>"#
+    };
+    small(&calm(body), "", None)
+}
+
 /// A transparent node of `width` by `height` pixels.
 pub fn spacer(width: u32, height: u32) -> Value {
     json!({

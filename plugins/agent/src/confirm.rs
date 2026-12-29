@@ -1,6 +1,7 @@
 //! Inline confirmations before an action that discards work.
 
 use crate::chats;
+use crate::history;
 use crate::page;
 use crate::review;
 use crate::session;
@@ -44,6 +45,18 @@ pub fn remove_custom(ctx: &Ctx) {
     show(ctx);
 }
 
+/// Asks before the past chat at `index` of the history view is deleted.
+pub fn delete_chat(ctx: &Ctx, index: usize) {
+    {
+        let mut state = ctx.lock();
+        let Some(id) = state.history.get(index).map(|entry| entry.id.clone()) else {
+            return;
+        };
+        state.confirm = Some(Confirm::DeleteChat(id));
+    }
+    show(ctx);
+}
+
 /// Carries out the action that waits for a confirmation.
 pub fn accept(ctx: &Ctx) {
     let Some(confirm) = ctx.lock().confirm.take() else {
@@ -56,6 +69,7 @@ pub fn accept(ctx: &Ctx) {
             review::reject(ctx, None);
         }
         Confirm::RemoveCustom => session::remove_custom(ctx),
+        Confirm::DeleteChat(id) => history::delete(ctx, &id),
     }
 }
 
