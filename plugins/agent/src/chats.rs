@@ -71,6 +71,8 @@ impl Authors {
 #[derive(Default)]
 pub struct Chats {
     list: Vec<Chat>,
+    /// One background pre-warmed idle chat ready for instant takeover on `+`.
+    warm: Option<Chat>,
     /// The index of the chat that is shown.
     active: usize,
     last_id: u64,
@@ -111,6 +113,11 @@ impl Chats {
     /// Whether the page shows the chat `id`.
     pub fn shows(&self, id: u64) -> bool {
         self.opened && self.list.get(self.active).is_some_and(|chat| chat.id == id)
+    }
+
+    /// Whether the chat `id` belongs to the visible tab list (not a background pre-warmed slot).
+    pub fn is_listed(&self, id: u64) -> bool {
+        self.position(id).is_some()
     }
 
     /// The labels of all chats and the index of the one that is shown.
@@ -335,28 +342,137 @@ pub fn show(ctx: &Ctx, at: usize) {
     draw(&ctx.with(state));
 }
 
+/// Pre-warms one idle chat in the background for the current local workspace and agent so clicking
+/// `+` opens an already-ready session immediately.
+pub fn prewarm(ctx: &Ctx) {
+    let (id, workspace, provider, base) = {
+        let state = ctx.lock();
+        let Some(ws) = state.workspace.as_ref() else {
+            return;
+        };
+        if ws.host.is_some() {
+            return;
+        }
+        (
+            state.chat,
+            ws.clone(),
+            state.provider.clone(),
+            state.beside(),
+        )
+    };
+    let warm_state = {
+        let mut chats = ctx.chats();
+        if !chats.is_listed(id) || chats.warm.is_some() || chats.list.len() >= MAX_CHATS {
+            return;
+        }
+        let mut state = base;
+        if let Some(stored) = Memory::load() {
+            state.memory = stored;
+        }
+        chats.last_id += 1;
+        state.chat = chats.last_id;
+        state.workspace = Some(workspace);
+        state.provider = provider;
+        let arc = Arc::new(Mutex::new(state));
+        chats.warm = Some(Chat {
+            id: chats.last_id,
+            state: arc.clone(),
+            label: Label::default(),
+        });
+        arc
+    };
+    let warm_ctx = ctx.with(warm_state);
+    session::connect(&warm_ctx);
+}
+
 /// Opens another chat in a new tab, with the agent `provider` or that of this chat. With `entry`
 /// it continues that past session.
 fn open(ctx: &Ctx, provider: Option<&str>, entry: Option<HistoryEntry>) {
-    let mut state = ctx.lock().beside();
+    let (target_provider, target_workspace, mut fresh) = {
+        let state = ctx.lock();
+        let target_provider = provider
+            .map(str::to_owned)
+            .unwrap_or_else(|| state.provider.clone());
+        (target_provider, state.workspace.clone(), state.beside())
+    };
     if let Some(stored) = Memory::load() {
-        state.memory = stored;
+        fresh.memory = stored;
     }
     if let Some(id) = provider {
-        id.clone_into(&mut state.provider);
+        id.clone_into(&mut fresh.provider);
     }
-    state.resume = entry;
-    let state = {
+    fresh.resume = entry.clone();
+
+    let candidate = if entry.is_none() {
+        ctx.chats().warm.take()
+    } else {
+        None
+    };
+    let (adopted_warm, stale_warm) = match candidate {
+        Some(warm) => {
+            let usable = {
+                let mut s = warm.state.lock().unwrap_or_else(PoisonError::into_inner);
+                let ok = s.provider == target_provider
+                    && s.workspace == target_workspace
+                    && !matches!(
+                        s.phase,
+                        Phase::Failed(_) | Phase::NeedAuth | Phase::NeedsInstall
+                    );
+                if ok {
+                    s.memory = fresh.memory.clone();
+                }
+                ok
+            };
+            if usable {
+                (Some(warm), None)
+            } else {
+                (None, Some(warm))
+            }
+        }
+        None => (None, None),
+    };
+
+    let (adopted, state) = {
         let mut chats = ctx.chats();
         if chats.list.len() >= MAX_CHATS {
+            drop(chats);
+            if let Some(warm) = adopted_warm {
+                discard(&ctx.with(warm.state));
+            }
+            if let Some(stale) = stale_warm {
+                discard(&ctx.with(stale.state));
+            }
             return;
         }
-        chats.insert(state);
+        let adopted = if let Some(warm) = adopted_warm {
+            chats.list.push(warm);
+            true
+        } else {
+            chats.insert(fresh);
+            false
+        };
         chats.active = chats.list.len() - 1;
-        chats.shown()
+        (adopted, chats.shown())
     };
+    if let Some(stale) = stale_warm {
+        discard(&ctx.with(stale.state));
+    }
     let ctx = ctx.with(state);
-    session::connect(&ctx);
+    if adopted {
+        let ready_session = {
+            let s = ctx.lock();
+            (s.phase == Phase::Ready)
+                .then(|| s.session.clone())
+                .flatten()
+        };
+        if let Some(session_id) = ready_session {
+            history::note_session(&ctx, &session_id);
+            session::sync_memory(&ctx);
+            prewarm(&ctx);
+        }
+    } else {
+        session::connect(&ctx);
+    }
     draw(&ctx);
 }
 
@@ -492,7 +608,7 @@ fn discard(ctx: &Ctx) {
 /// Closes all chats but this one.
 pub fn close_others(ctx: &Ctx) {
     let id = ctx.lock().chat;
-    let gone: Vec<Chat> = {
+    let (gone, warm): (Vec<Chat>, Option<Chat>) = {
         let mut chats = ctx.chats();
         let (kept, gone) = std::mem::take(&mut chats.list)
             .into_iter()
@@ -500,17 +616,23 @@ pub fn close_others(ctx: &Ctx) {
         chats.list = kept;
         chats.active = 0;
         chats.authors.clear();
-        gone
+        (gone, chats.warm.take())
     };
     for chat in gone {
         discard(&ctx.with(chat.state));
+    }
+    if let Some(warm) = warm {
+        discard(&ctx.with(warm.state));
     }
 }
 
 /// Ends all agents when the plugin ends.
 pub fn shutdown(chats: &Mutex<Chats>) {
     let mut chats = chats.lock().unwrap_or_else(PoisonError::into_inner);
-    let list = std::mem::take(&mut chats.list);
+    let mut list = std::mem::take(&mut chats.list);
+    if let Some(warm) = chats.warm.take() {
+        list.push(warm);
+    }
     drop(chats);
     thread::scope(|scope| {
         for chat in &list {

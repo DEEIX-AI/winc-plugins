@@ -340,7 +340,14 @@ pub fn open_session(ctx: &Ctx, generation: u64, conn: &Arc<Connection>) -> Resul
         state.choices = choices;
         state.phase = Phase::Ready;
     }
-    history::note_session(ctx, session);
+    let listed = {
+        let id = ctx.lock().chat;
+        ctx.chats().is_listed(id)
+    };
+    if listed {
+        history::note_session(ctx, session);
+        crate::chats::prewarm(ctx);
+    }
     page::touch(ctx, &Dirty::ALL);
     let resume = ctx.lock().resume.take();
     match resume {
@@ -348,6 +355,40 @@ pub fn open_session(ctx: &Ctx, generation: u64, conn: &Arc<Connection>) -> Resul
         None => send_next(ctx),
     }
     Ok(())
+}
+
+/// Re-applies the latest remembered choices to an already-ready (e.g. pre-warmed) session.
+pub fn sync_memory(ctx: &Ctx) {
+    let (conn, session, memory, provider_id, generation, mut choices) = {
+        let state = ctx.lock();
+        let (Some(conn), Some(session)) = (state.connection.clone(), state.session.clone()) else {
+            return;
+        };
+        (
+            conn,
+            session,
+            state.memory.clone(),
+            state.provider.clone(),
+            state.generation,
+            state.choices.clone(),
+        )
+    };
+    let ctx = ctx.clone();
+    thread::spawn(move || {
+        let before = choices.clone();
+        apply_memory(&conn, &session, &memory, &provider_id, &mut choices);
+        if choices == before {
+            return;
+        }
+        {
+            let mut state = ctx.lock();
+            if state.generation != generation {
+                return;
+            }
+            state.choices = choices;
+        }
+        page::touch(&ctx, &[Dirty::Actions]);
+    });
 }
 
 /// Sets the values the user chose earlier for this provider.
