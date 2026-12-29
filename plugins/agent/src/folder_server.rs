@@ -131,6 +131,7 @@ fn answer(ctx: &Ctx, message: &Value) -> Value {
                 Some("get_active_editor") => active_editor(ctx),
                 Some("read_file") => read_file(ctx, arguments),
                 Some("list_changes") => list_changes(ctx),
+                Some("list_workspace_folders") => list_folders(ctx),
                 _ => return error(INVALID_PARAMS, "Unknown tool"),
             };
             let failed = done.is_err();
@@ -176,6 +177,13 @@ fn tools() -> Value {
             json!({}),
             json!([]),
         ),
+        tool(
+            "list_workspace_folders",
+            "The folders open in the Winc window, as absolute paths, with the working directory of \
+             the session marked. The files a task needs may also be in the other folders.",
+            json!({}),
+            json!([]),
+        ),
     ])
 }
 
@@ -186,6 +194,16 @@ fn folder(ctx: &Ctx) -> Result<Workspace, String> {
     place
         .filter(|place| place.host.is_none())
         .ok_or_else(|| "No folder of this machine is open.".to_owned())
+}
+
+fn list_folders(ctx: &Ctx) -> Result<String, String> {
+    let place = folder(ctx)?;
+    let mut lines = vec![format!("{} (session working directory)", place.path)];
+    lines.extend(ctx.chats().folders.iter().map(|folder| match &folder.host {
+        Some(host) => format!("{host}:{}", folder.path),
+        None => folder.path.clone(),
+    }));
+    Ok(lines.join("\n"))
 }
 
 /// At most [`MAX_RESULT`] bytes of `text` with a note about the rest.

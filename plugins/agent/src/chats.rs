@@ -11,7 +11,7 @@ use crate::history;
 use crate::page;
 use crate::review;
 use crate::session;
-use crate::state::{Ctx, Dirty, HistoryEntry, Phase, State, answer_cancelled};
+use crate::state::{Ctx, Dirty, HistoryEntry, Phase, State, Workspace, answer_cancelled};
 use crate::store::Memory;
 use crate::text::STATUS_APPROVAL_ITEM;
 use crate::winc;
@@ -78,6 +78,8 @@ pub struct Chats {
     pub opened: bool,
     /// The width of the content of the page in pixels, as Winc last told it.
     pub width: Option<f64>,
+    /// The folders added to the window besides its workspace.
+    pub folders: Vec<Workspace>,
     /// Who changed the files whose changes were neither kept nor rejected.
     authors: HashMap<String, Authors>,
     /// The text of the item in the status bar.
