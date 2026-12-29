@@ -61,7 +61,7 @@ pub fn measure() -> Test<()> {
         }
         world::local(&real).map(typst::foundations::Bytes::new)
     })?;
-    let doc = engine::compile(project).map_err(|e| {
+    let doc = engine::compile(project, None).map_err(|e| {
         e.first()
             .map_or_else(|| tr("limit").to_owned(), |d| d.message.clone())
     })?;

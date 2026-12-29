@@ -26,5 +26,15 @@
   "pages": "文档超过 4096 页。",
   "size": "页面尺寸过大，无法预览。",
   "unsaved": "请先保存文档，再引用其他文件",
-  "files": "文件过大，无法预览"
+  "files": "文件过大，无法预览",
+  "button.continuous": "切换分页或连续",
+  "button.export": "导出 Typst…",
+  "setting.continuous.title": "连续预览",
+  "setting.continuous.description": "预览不分页，页面宽度随预览区调整。",
+  "export.title": "导出",
+  "export.done": "已导出",
+  "export.unsaved": "请先保存文档。",
+  "export.used": "导出会覆盖文档正在使用的文件。",
+  "export.write": "无法写入导出的文件，请检查文件夹及其权限。",
+  "export.size": "导出的文件超过 16 MiB，Winc 无法写入 SSH 主机。"
 }

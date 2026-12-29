@@ -4,7 +4,7 @@ use std::sync::{LazyLock, Mutex};
 use typst::foundations::{Bytes, Regex};
 use typst::text::{Font, FontBook};
 use typst::utils::LazyHash;
-use typst::{Library, LibraryExt};
+use typst::{Feature, Library, LibraryExt};
 use typst_kit::fonts::{self, FontPath};
 
 pub static CJK: LazyLock<Regex> =
@@ -35,7 +35,11 @@ pub static CATALOGUE: LazyLock<Catalogue> = LazyLock::new(|| {
     }
     Catalogue {
         book: LazyHash::new(book),
-        library: LazyHash::new(Library::default()),
+        library: LazyHash::new(
+            Library::builder()
+                .with_features([Feature::Html].into_iter().collect())
+                .build(),
+        ),
         faces,
     }
 });

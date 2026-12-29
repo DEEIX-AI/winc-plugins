@@ -1,21 +1,24 @@
+use super::export::Export;
 use super::*;
 use crate::parts;
 use std::collections::VecDeque;
 use std::io::{BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{self, SyncSender};
 use std::thread;
 use winc_plugin::{Cancel, Id, Incoming, ReleaseView, TileRequest, Tiles, ViewKey};
 
 type Key = (u64, u64);
-enum Event {
+pub enum Event {
     Host(Incoming),
     Engine(u64, Option<Value>, Vec<u8>),
     File(u64, Value),
 }
 
-struct Process {
+pub struct Process {
     child: Child,
     serial: u64,
     snapshots: VecDeque<(u64, Value)>,
@@ -29,7 +32,7 @@ impl Drop for Process {
     }
 }
 impl Process {
-    fn spawn(serial: u64, tx: SyncSender<Event>) -> Result<Self, RpcError> {
+    pub fn spawn(serial: u64, tx: SyncSender<Event>) -> Result<Self, RpcError> {
         let mut child = Command::new(std::env::current_exe().map_err(|_| failed())?)
             .arg("--worker")
             // The allocator of macOS then returns freed large blocks at once.
@@ -68,10 +71,10 @@ impl Process {
         })
     }
     /// Whether the ended process reached its memory limit. A panic exits with a code of its own.
-    fn exhausted(&mut self) -> bool {
+    pub fn exhausted(&mut self) -> bool {
         self.child.wait().is_ok_and(|s| s.code() != Some(101))
     }
-    fn write(&mut self, v: &Value) -> Result<(), RpcError> {
+    pub fn write(&mut self, v: &Value) -> Result<(), RpcError> {
         wire::write(self.child.stdin.as_mut().unwrap(), v).map_err(|_| failed())
     }
 }
@@ -99,12 +102,26 @@ const SETTLE: Duration = Duration::from_millis(200);
 /// The longest wait for that pause while a file keeps changing.
 const LONGEST: Duration = Duration::from_secs(1);
 
+/// The preview width before Winc reports one.
+const WIDTH: f64 = 600.0;
+
 struct Tab {
     document: u64,
     /// Goes up with every layout the page asks for.
     layout: u64,
+    /// The width of the preview that Winc reports.
+    width: f64,
     /// When the page asks for the next one, and the latest time for that.
     refresh: Option<(Instant, Instant)>,
+}
+
+impl Tab {
+    /// Asks for a layout after a pause.
+    fn plan(&mut self) {
+        let now = Instant::now();
+        let end = self.refresh.map_or(now + LONGEST, |(_, end)| end);
+        self.refresh = Some(((now + SETTLE).min(end), end));
+    }
 }
 
 /// The path of a file for comparisons. Upper and lower case count as equal, some disks do not
@@ -118,6 +135,39 @@ fn folded(file: &Value) -> Option<PathBuf> {
 fn affects(changed: &Value, included: &Value) -> bool {
     changed["remote"]["host"] == included["remote"]["host"]
         && folded(changed).is_some_and(|p| folded(included).is_some_and(|i| i.starts_with(p)))
+}
+
+/// The innermost open folder with the file.
+pub fn root(folders: &[Value], file: &Value) -> Option<String> {
+    let place = |v: &Value| {
+        let remote = &v["remote"];
+        let path = if remote.is_null() { v } else { remote };
+        path["path"].as_str().map(str::to_owned)
+    };
+    let path = place(file)?;
+    folders
+        .iter()
+        .filter(|folder| folder["remote"]["host"] == file["remote"]["host"])
+        .filter_map(place)
+        .filter(|folder| Path::new(&path).starts_with(folder))
+        .max_by_key(String::len)
+}
+
+/// The containment root for reads requested while compiling the file.
+pub fn allowed_root(folders: &[Value], file: &Value) -> Option<PathBuf> {
+    if let Some(root) = root(folders, file) {
+        return Some(PathBuf::from(root));
+    }
+    let path = file["path"].as_str().or(file["remote"]["path"].as_str())?;
+    Path::new(path).parent().map(Path::to_path_buf)
+}
+
+/// The width in points of a page without breaks, shown with 96 pixels per inch. The reported
+/// width leaves out a margin of 12 pixels at each side of a narrow preview and of 32 pixels
+/// otherwise. A document view always has 32, and pages up to 860 pixels wide.
+fn flow_width(width: f64) -> f64 {
+    let page = if width < 560.0 { width - 40.0 } else { width };
+    (page.clamp(200.0, 860.0) * 0.75).round()
 }
 
 struct Server {
@@ -141,6 +191,9 @@ struct Server {
     folders: Vec<Value>,
     /// Files with warnings, for every view.
     warned: HashMap<u64, Vec<Value>>,
+    /// Whether the previews show one page without breaks.
+    continuous: bool,
+    exporting: Arc<AtomicBool>,
 }
 
 impl Server {
@@ -162,6 +215,8 @@ impl Server {
             warned_fonts: false,
             folders: vec![Value::Null],
             warned: HashMap::new(),
+            continuous: false,
+            exporting: Arc::default(),
         }
     }
 
@@ -260,7 +315,7 @@ impl Server {
         let (Some(document), Some(file)) = (buffer.path.as_str(), folded(file)) else {
             return false;
         };
-        let root = self.root(buffer).map(|root| root.to_lowercase());
+        let root = root(&self.folders, &buffer.file()).map(|root| root.to_lowercase());
         let document = document.to_lowercase();
         file != Path::new(&document)
             && file.extension().is_some_and(|e| e == "typ")
@@ -289,11 +344,48 @@ impl Server {
             .filter(|(view, files)| hit(self, **view, files));
         for view in views.map(|(view, _)| *view).collect::<Vec<_>>() {
             if let Some(tab) = self.mounts.get(&view).and_then(|t| self.tabs.get_mut(t)) {
-                let now = Instant::now();
-                let end = tab.refresh.map_or(now + LONGEST, |(_, end)| end);
-                tab.refresh = Some(((now + SETTLE).min(end), end));
+                tab.plan();
             }
         }
+    }
+
+    /// Switches all previews between their pages and one page without breaks.
+    fn flow(&mut self, continuous: bool) {
+        if self.continuous != continuous {
+            self.continuous = continuous;
+            let now = Instant::now();
+            for tab in self.tabs.values_mut() {
+                tab.refresh = Some((now, now));
+            }
+        }
+    }
+
+    /// Starts an export unless one is running.
+    fn export(&self, context: &Value) {
+        let file = json!({"path":context["path"],"remote":context["remote"]});
+        let notify = |host: &Host, message: &Value| {
+            host.notify("winc/notify", json!({"message":message,"level":"error"}));
+        };
+        if file["path"].is_null() && file["remote"].is_null() {
+            return notify(&self.host, &json!(self.host.tr("export.unsaved")));
+        }
+        if self.exporting.swap(true, Relaxed) {
+            return;
+        }
+        let exporting = self.exporting.clone();
+        let export = Export {
+            host: self.host.clone(),
+            spec: self.config.spec.clone(),
+            folders: self.folders.clone(),
+            file,
+        };
+        thread::spawn(move || {
+            let host = export.host.clone();
+            if let Err(error) = export.run() {
+                notify(&host, &error.to_value(host.messages())["message"]);
+            }
+            exporting.store(false, Relaxed);
+        });
     }
 
     /// Asks for the layouts that are due. Returns the time until the next one.
@@ -320,6 +412,18 @@ impl Server {
                 self.config = Config::init(&self.host.init());
                 self.folders = vec![p["workspace"].clone()];
                 self.add_folders(&p);
+                self.continuous = p["settings"]["continuous"] == true;
+            }
+            "winc/settingsChanged" => self.flow(p["settings"]["continuous"] == true),
+            "winc/action" if p["action"] == "continuous" => self.flow(!self.continuous),
+            "winc/action" if p["action"] == "export" => self.export(&p["context"]),
+            "winc/pageResized" if p["page"] == PAGE => {
+                let tab = self.tabs.get_mut(&number(&p["tab"])?).ok_or_else(stale)?;
+                let old = flow_width(tab.width);
+                tab.width = p["width"].as_f64().unwrap_or(tab.width);
+                if self.continuous && flow_width(tab.width) != old {
+                    tab.plan();
+                }
             }
             "winc/workspaceChanged" => self.folders[0] = p,
             "winc/foldersChanged" => {
@@ -341,6 +445,7 @@ impl Server {
                     Tab {
                         document: id,
                         layout: 0,
+                        width: p["width"].as_f64().unwrap_or(WIDTH),
                         refresh: None,
                     },
                 );
@@ -367,7 +472,7 @@ impl Server {
                 if name != "winc/documentOpened"
                     && let Some(b) = self.docs.0.get(&id)
                 {
-                    let file = json!({"path":b.path,"remote":b.remote});
+                    let file = b.file();
                     self.plan(|_, _, files| files.iter().any(|f| affects(&file, f)));
                 }
                 if name == "winc/documentClosed" {
@@ -473,7 +578,10 @@ impl Server {
             }
             let input = &j.params["input"];
             let doc = number(&input["document"])?;
-            let root = self.docs.0.get(&doc).and_then(|b| self.root(b));
+            let buffer = self.docs.0.get(&doc);
+            let root = buffer.and_then(|b| root(&self.folders, &b.file()));
+            let width = self.mounts.get(&j.key.0).and_then(|t| self.tabs.get(t));
+            let width = width.filter(|_| self.continuous);
             let b = self.docs.0.get_mut(&doc).ok_or_else(stale)?;
             if b.revision != input["revision"] {
                 return Err(stale());
@@ -487,6 +595,7 @@ impl Server {
             m["spec"]["remote"] = b.remote.clone();
             m["spec"]["document"] = json!(doc);
             m["spec"]["revision"] = json!(b.revision);
+            m["spec"]["width"] = json!(width.map(|tab| flow_width(tab.width)));
             if let std::collections::hash_map::Entry::Vacant(entry) = self.workers.entry(j.key.0) {
                 self.serial += 1;
                 let worker = match self.idle.take() {
@@ -581,7 +690,8 @@ impl Server {
                 self.answer_worker(Value::Null);
                 return;
             };
-            let allowed = self.allowed_root(source).is_some_and(|root| {
+            let root = allowed_root(&self.folders, &source.file());
+            let allowed = root.is_some_and(|root| {
                 parts::within_root(&root, Path::new(path), source.remote.is_null())
             });
             if !allowed {
@@ -698,36 +808,6 @@ impl Server {
     fn add_folders(&mut self, p: &Value) {
         let folders = p["folders"].as_array().into_iter().flatten();
         self.folders.extend(folders.cloned());
-    }
-
-    /// The innermost open folder with the document.
-    fn root(&self, buffer: &Buffer) -> Option<String> {
-        let place = |v: &Value| {
-            let remote = &v["remote"];
-            let path = if remote.is_null() { v } else { remote };
-            path["path"].as_str().map(str::to_owned)
-        };
-        let file = json!({"path":buffer.path,"remote":buffer.remote});
-        let path = place(&file)?;
-        self.folders
-            .iter()
-            .filter(|folder| folder["remote"]["host"] == file["remote"]["host"])
-            .filter_map(place)
-            .filter(|folder| Path::new(&path).starts_with(folder))
-            .max_by_key(String::len)
-    }
-
-    /// The containment root for reads requested while compiling `source`.
-    fn allowed_root(&self, source: &Buffer) -> Option<PathBuf> {
-        if let Some(root) = self.root(source) {
-            return Some(PathBuf::from(root));
-        }
-        let doc = if source.remote.is_null() {
-            source.path.as_str()
-        } else {
-            source.remote["path"].as_str()
-        }?;
-        Path::new(doc).parent().map(Path::to_path_buf)
     }
 
     /// Replaces the warnings of a view.

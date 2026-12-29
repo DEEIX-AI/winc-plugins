@@ -1,3 +1,4 @@
+use crate::flow::{self, Flow};
 use crate::fonts::CJK;
 use crate::map::{self, Anchor, Place, SourceMap};
 use crate::raster::{Rect, Strips};
@@ -5,13 +6,18 @@ use crate::world::Project;
 use std::cell::OnceCell;
 use std::path::PathBuf;
 use typst::diag::SourceDiagnostic;
+use typst::ecow::EcoVec;
 use typst::introspection::PagedPosition;
 use typst::layout::{Frame, FrameItem};
 use typst::model::Destination;
 use typst::syntax::{DiagSpan, FileId, Source};
 use typst::{World, WorldExt};
+use typst_html::{HtmlDocument, HtmlOptions};
 use typst_ide::{Jump, jump_from_click};
 use typst_layout::{Page, PagedDocument};
+use typst_pdf::PdfOptions;
+use typst_render::RenderOptions;
+use typst_svg::SvgOptions;
 
 pub type Cursor = (usize, usize);
 pub struct Location {
@@ -95,21 +101,67 @@ fn diagnostic(world: &Project, problem: SourceDiagnostic) -> Diagnostic {
     }
 }
 
-pub fn compile(world: Project) -> Result<Snapshot, Vec<Diagnostic>> {
-    let result = typst::compile::<PagedDocument>(&world);
-    let list = |problems: typst::ecow::EcoVec<SourceDiagnostic>| {
-        let problems = problems.into_iter().take(100);
-        problems.map(|p| diagnostic(&world, p)).collect::<Vec<_>>()
+fn diagnostics(world: &Project, problems: EcoVec<SourceDiagnostic>) -> Vec<Diagnostic> {
+    let problems = problems.into_iter().take(100);
+    problems.map(|p| diagnostic(world, p)).collect()
+}
+
+/// With a width in points the document has one page of that width instead of its own pages.
+pub fn compile(world: Project, width: Option<f64>) -> Result<Snapshot, Vec<Diagnostic>> {
+    let list = |problems| diagnostics(&world, problems);
+    let (output, warnings) = match width {
+        Some(width) => {
+            flow::set_width(width);
+            let result = typst::compile::<Flow>(&world);
+            (result.output.map(Flow::into_pages), result.warnings)
+        }
+        None => {
+            let result = typst::compile::<PagedDocument>(&world);
+            (result.output, result.warnings)
+        }
     };
-    let doc = result.output.map_err(list)?;
+    let doc = output.map_err(list)?;
     Ok(Snapshot {
         missing_cjk: doc.pages().iter().any(|page| missing_cjk(&page.frame)),
-        warnings: list(result.warnings),
+        warnings: list(warnings),
         world,
         doc,
         map: OnceCell::new(),
         strips: Strips::default(),
     })
+}
+
+/// The bytes of one file, or of one file for every page.
+pub fn export(world: &Project, format: &str) -> Result<Vec<Vec<u8>>, Vec<Diagnostic>> {
+    let list = |problems| diagnostics(world, problems);
+    if format == "html" {
+        let doc = typst::compile::<HtmlDocument>(world).output.map_err(list)?;
+        let html = typst_html::html(&doc, &HtmlOptions::default()).map_err(list)?;
+        return Ok(vec![html.into_bytes()]);
+    }
+    let doc = typst::compile::<PagedDocument>(world)
+        .output
+        .map_err(list)?;
+    if format == "pdf" {
+        let pdf = typst_pdf::pdf(&doc, &PdfOptions::default()).map_err(list)?;
+        return Ok(vec![pdf]);
+    }
+    let pages = doc.pages().iter();
+    Ok(pages
+        .map(|page| match format {
+            "svg" => typst_svg::svg(page, &SvgOptions::default()).into_bytes(),
+            _ => png(page),
+        })
+        .collect())
+}
+
+/// A picture with 144 pixels per inch.
+fn png(page: &Page) -> Vec<u8> {
+    let options = RenderOptions {
+        pixel_per_pt: 2.0.into(),
+        render_bleed: false,
+    };
+    typst_render::render(page, &options).encode_png().unwrap()
 }
 
 impl Snapshot {

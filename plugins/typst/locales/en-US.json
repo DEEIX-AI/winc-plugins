@@ -26,5 +26,15 @@
   "pages": "The document has more than 4,096 pages.",
   "size": "A page is too large to preview.",
   "unsaved": "save the document first to use other files",
-  "files": "the files are too large for the preview"
+  "files": "the files are too large for the preview",
+  "button.continuous": "Pages or Continuous",
+  "button.export": "Export Typst…",
+  "setting.continuous.title": "Continuous preview",
+  "setting.continuous.description": "Show one page without breaks that fits the width of the preview.",
+  "export.title": "Export",
+  "export.done": "Exported",
+  "export.unsaved": "Save the document first.",
+  "export.used": "The document uses a file that the export would replace.",
+  "export.write": "Cannot write the exported file. Check the folder and its permissions.",
+  "export.size": "The exported file is larger than 16 MiB, the most Winc can write to an SSH host."
 }

@@ -13,8 +13,8 @@ The plugin runs the native program `.winc-bin/winc-typst` (`winc-typst.exe` on W
 contains Typst 0.15.1. The Typst CLI is not needed. The plugin makes no network requests.
 
 It asks for access to all files so that it also works on a file outside a project folder. It reads
-the document and the files it uses, looks for the main file as described below, and writes only page
-images to a temporary folder of Winc.
+the document and the files it uses and looks for the main file as described below. It writes page
+images to a temporary folder of Winc, and the files you export.
 
 ## Preview
 
@@ -22,6 +22,28 @@ images to a temporary folder of Winc.
 - Text can be selected, searched and copied, and links can be opened.
 - Errors and warnings point to their place in the source. The last good pages stay visible while
   the source has an error.
+
+### Continuous preview
+
+**Pages or Continuous** in the toolbar switches all previews between the pages of the document and
+one page without breaks. That page is as wide as the preview, so the text keeps its size and
+wraps again when you resize the preview. The setting **Continuous preview** chooses the view a
+preview starts with.
+
+The continuous page leaves out headers, footers, page numbers and the columns of the page. Content
+with a fixed width that is wider than the preview is cut off at the edge. The page numbers in an
+outline are not those of the document. A very long document is shown in several parts.
+
+## Export
+
+**Export Typst…** in the toolbar and in the menus of a `.typ` file writes the document as PDF, PNG,
+SVG or HTML beside its main file and opens the result. Unsaved text is included. A file of the same
+name is replaced, unless the document itself uses it.
+
+- PNG has 144 pixels per inch. PNG and SVG have one file for every page, such as `report-1.png`.
+- HTML export is still experimental in Typst. It keeps the structure of the text and leaves out
+  most of the layout, such as alignment, spacing and shapes.
+- On an SSH host an exported file can have up to 16 MiB.
 
 ## Project files
 

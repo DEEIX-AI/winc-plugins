@@ -1,5 +1,6 @@
 //! Answers the document view requests of a read-only preview.
 
+mod export;
 pub mod selftest;
 mod server;
 mod view;
@@ -19,6 +20,8 @@ const LAYOUT: &str = "winc/viewLayout";
 const TILE: &str = "winc/viewTile";
 const LAYER: &str = "winc/viewLayer";
 const MAP: &str = "winc/viewMap";
+/// The request for a file in another format, between the server and its worker.
+const EXPORT: &str = "export";
 const FORMATS: [&str; 2] = ["rgbaFile", "rgbaBase64"];
 const FEATURES: [&str; 3] = ["text", "links", "sourceMap"];
 const PAGE: &str = "typeset";
@@ -108,7 +111,10 @@ impl Config {
         if self.refresh {
             node["layoutRevision"] = json!(layout);
         }
-        host.notify("winc/render", json!({"page":PAGE,"tab":tab,"nodes":[node]}));
+        host.notify(
+            "winc/render",
+            json!({"page":PAGE,"tab":tab,"width":"wide","nodes":[node]}),
+        );
     }
 }
 
@@ -142,6 +148,10 @@ struct Buffer {
     cost: Duration,
 }
 impl Buffer {
+    fn file(&self) -> Value {
+        json!({"path":self.path,"remote":self.remote})
+    }
+
     fn change(&mut self, p: &mut Value) -> Result<(), RpcError> {
         let revision = number(&p["revision"])?;
         if let Value::String(text) = p["text"].take() {
