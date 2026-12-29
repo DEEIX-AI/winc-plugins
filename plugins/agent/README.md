@@ -194,7 +194,8 @@ unpacked with `unzip` or `tar`, using the build for the system that `uname` repo
 package is installed there with `npm` and starts without network access. A custom command runs on
 the host as well. API key files are read on this machine, and the key reaches the agent through the
 standard input of the connection, not through a command line. Programs on the host are found with
-the `PATH` of its login shell.
+the `PATH` of its interactive login shell, so tools initialized in shell startup files, such as
+Node.js installed with `fnm`, are available.
 
 File reads of the agent use the files on the host and include the unsaved text of open documents.
 Writes of the agent go to the file on the host. Winc lists the changes of local files only, so for
