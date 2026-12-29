@@ -27,6 +27,7 @@ env:
     data-files winc-data-files
     pull-requests winc-pull-requests
     agent winc-agent
+    hexeditor winc-hexeditor
 
 jobs:
   check:
@@ -195,7 +196,7 @@ jobs:
             case "$folder" in
               typst) set -- --selftest samples/report.typ ;;
               image-annotator) set -- --selftest samples/sample.png ;;
-              ipynb | database | data-files | pull-requests | agent) continue ;;
+              ipynb | database | data-files | pull-requests | agent | hexeditor) continue ;;
               *) set -- --selftest ;;
             esac
             echo "::group::$folder"
