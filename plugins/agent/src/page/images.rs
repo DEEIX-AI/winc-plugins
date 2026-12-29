@@ -2,12 +2,17 @@
 //! queued messages.
 
 use super::*;
+use crate::attach;
 use crate::pictures::{Pic, Skip};
+use crate::state::Attachment;
 
 /// The height of the images the user attached, in logical pixels.
 const USER_HEIGHT: u32 = 96;
 /// The height of the thumbnails on queued messages.
 const THUMB_HEIGHT: u32 = 48;
+/// The height of the images of the message being written, and how many share a row.
+const ATTACHED_HEIGHT: u32 = 32;
+const ATTACHED_IN_ROW: usize = 3;
 
 /// The node of an image, or a muted line that says why it is not shown. Winc scales an image
 /// that is wider than the panel to its width.
@@ -51,32 +56,44 @@ pub(super) fn queued_images(ctx: &Ctx, state: &State, queued: &Queued) -> Option
     })
 }
 
-/// Compact wrapping chip strip for attached files, code selections, and images above the input.
-pub(super) fn attachments_node(ctx: &Ctx, state: &State) -> Value {
-    let remove = ctx.tr(UI_REMOVE);
-    let mut chips = context_nodes(ctx, state);
-    chips.extend(state.attachments.iter().map(|image| {
-        let label = short_name(&image.name, 36);
+/// An image of the message being written, followed by its number with the button that removes it.
+fn attached_nodes(ctx: &Ctx, state: &State, image: &Attachment) -> [Value; 2] {
+    let tip = format!(
+        "{} · {} {}",
+        ctx.tr(UI_REMOVE),
+        attach::name_of(image.number),
+        image.name
+    );
+    [
+        pic_node(ctx, state, &image.pic, Some(ATTACHED_HEIGHT)),
         json!({
             "type": "button",
             "id": format!("ar:{}", image.id),
             "style": "chip",
             "dismiss": true,
-            "icon": "winc:image",
-            "text": label,
-            "tooltip": cut_chars(&format!("{remove} · {}", image.name), MAX_TOOLTIP),
+            "text": image.number.to_string(),
+            "tooltip": cut_chars(tip.trim_end(), MAX_TOOLTIP),
+        }),
+    ]
+}
+
+/// The attached images, and the chips of attached files and code below them, above the input.
+pub(super) fn attachments_node(ctx: &Ctx, state: &State) -> Value {
+    let row = |children: Vec<Value>| json!({"type": "box", "direction": "row", "gap": 6, "children": children});
+    let images = state.attachments.chunks(ATTACHED_IN_ROW);
+    let mut rows: Vec<Value> = images
+        .map(|images| {
+            let nodes = images
+                .iter()
+                .flat_map(|image| attached_nodes(ctx, state, image));
+            row(nodes.collect())
         })
-    }));
-    if chips.is_empty() {
-        return json!({"type": "box", "id": ATTACHMENTS, "children": []});
+        .collect();
+    let context = context_nodes(ctx, state);
+    if !context.is_empty() {
+        rows.push(row(context));
     }
-    json!({
-        "type": "box",
-        "id": ATTACHMENTS,
-        "direction": "row",
-        "gap": 6,
-        "children": chips,
-    })
+    json!({"type": "box", "id": ATTACHMENTS, "gap": 6, "children": rows})
 }
 
 /// Sends the images that Winc does not have yet, after dropping those that made room for them.

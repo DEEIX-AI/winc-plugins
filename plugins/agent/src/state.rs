@@ -231,6 +231,10 @@ pub enum Confirm {
 /// An image that the user attached to the message being written.
 pub struct Attachment {
     pub id: u64,
+    /// The number that the text of the message names the image by.
+    pub number: usize,
+    /// Whether Winc has sent a text of the input that names the image.
+    pub named: bool,
     pub name: String,
     pub pic: Pic,
     pub mime: &'static str,
@@ -428,6 +432,8 @@ pub struct State {
     /// Counts the turns started, so that the watcher of an old turn ends.
     pub turn: u64,
     /// The index in `tools` of the first tool call of the running turn.
+    /// The images that the text of the message no longer names. They come back with their name.
+    pub unnamed: Vec<Attachment>,
     pub turn_tools: usize,
     /// When the agent last sent text or a tool call in the running turn.
     pub last_activity: Instant,
@@ -525,6 +531,7 @@ impl State {
             send_now: None,
             paused: 0,
             stop_sent: None,
+            unnamed: Vec::new(),
             confirm: None,
             next_id: 0,
             dirty: Vec::new(),
@@ -841,7 +848,8 @@ impl State {
             .iter()
             .flat_map(|tool| &tool.pics)
             .for_each(&mut note);
-        self.attachments.iter().for_each(|image| note(&image.pic));
+        let attached = self.attachments.iter().chain(&self.unnamed);
+        attached.for_each(|image| note(&image.pic));
         self.queue
             .iter()
             .flat_map(|queued| &queued.images)

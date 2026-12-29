@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use crate::agents;
+use crate::attach;
 use crate::history;
 use crate::page;
 use crate::review;
@@ -485,7 +486,7 @@ fn discard(ctx: &Ctx) {
     session::dispose(ctx);
     let waiting = {
         let mut state = ctx.lock();
-        state.attachments.clear();
+        attach::clear(&mut state);
         state.reset_chat()
     };
     answer_cancelled(waiting);

@@ -9,7 +9,7 @@ use serde_json::Value;
 use winc_plugin::{Cancel, wire};
 
 use crate::pictures::{self, MAX_BYTES};
-use crate::state::{Attachment, Ctx, Dirty, Phase, Workspace};
+use crate::state::{Attachment, Ctx, Dirty, Phase, State, Workspace};
 use crate::text::*;
 use crate::{page, winc};
 
@@ -88,6 +88,9 @@ pub fn dropped(ctx: &Ctx, paths: &[String]) {
 /// Adds `names` to the end of the message being written, each followed by a space, and puts the
 /// caret in the input.
 pub fn insert(ctx: &Ctx, names: &[String]) {
+    if names.is_empty() {
+        return;
+    }
     let text = {
         let mut state = ctx.lock();
         if !state.input.is_empty() && !state.input.ends_with(char::is_whitespace) {
@@ -123,9 +126,80 @@ pub fn name_in(root: &Workspace, path: &str) -> String {
 
 /// Attaches an image pasted into the input. `data` is base64.
 pub fn pasted(ctx: &Ctx, data: String) {
-    if accepts(ctx) && !add(ctx, data, None) {
-        full(ctx);
+    if !accepts(ctx) {
+        return;
     }
+    match add(ctx, data, None) {
+        Ok(name) => insert(ctx, name.as_slice()),
+        Err(Full) => full(ctx),
+    }
+}
+
+/// The name of an image in the text of a message.
+pub fn name_of(number: usize) -> String {
+    format!("[Image {number}]")
+}
+
+/// Lets the images follow the text of the input: one that the text no longer names leaves the
+/// message, and one that it names again comes back. The value tells whether an image did either.
+pub fn follow(state: &mut State) -> bool {
+    let State {
+        input,
+        attachments,
+        unnamed,
+        ..
+    } = state;
+    let has = |image: &Attachment| input.contains(&name_of(image.number));
+    for image in attachments.iter_mut().filter(|image| has(image)) {
+        image.named = true;
+    }
+    let gone: Vec<Attachment> = attachments
+        .extract_if(.., |image| image.named && !has(image))
+        .collect();
+    let room = MAX_ATTACHED.saturating_sub(attachments.len());
+    let back: Vec<Attachment> = unnamed
+        .extract_if(.., |image| has(image))
+        .take(room)
+        .collect();
+    let changed = !gone.is_empty() || !back.is_empty();
+    attachments.extend(back);
+    attachments.sort_by_key(|image| image.number);
+    unnamed.extend(gone);
+    changed
+}
+
+/// The text without the name of the image `number`.
+fn without(text: &str, number: usize) -> String {
+    let name = name_of(number);
+    text.replace(&format!("{name} "), "").replace(&name, "")
+}
+
+/// Removes all images and their names from the message being written. The value tells whether
+/// there were any.
+pub fn clear(state: &mut State) -> bool {
+    state.unnamed.clear();
+    let images = std::mem::take(&mut state.attachments);
+    for image in &images {
+        state.input = without(&state.input, image.number);
+    }
+    !images.is_empty()
+}
+
+/// Takes the images of the message `text` that is about to be sent. They are numbered from 1 in
+/// their order, in the text too.
+pub fn take(state: &mut State, text: &mut String) -> Vec<Attachment> {
+    state.input.clone_from(text);
+    follow(state);
+    state.unnamed.clear();
+    let mut images = std::mem::take(&mut state.attachments);
+    for (at, image) in images.iter_mut().enumerate() {
+        let number = at + 1;
+        if image.number != number {
+            *text = text.replace(&name_of(image.number), &name_of(number));
+            image.number = number;
+        }
+    }
+    images
 }
 
 /// Attaches the files of the context of a menu entry.
@@ -141,7 +215,16 @@ pub fn from_menu(ctx: &Ctx, context: &Value) {
 
 /// Removes the attachment `id`.
 pub fn remove(ctx: &Ctx, id: u64) {
-    ctx.lock().attachments.retain(|image| image.id != id);
+    let text = {
+        let mut state = ctx.lock();
+        let Some(at) = state.attachments.iter().position(|image| image.id == id) else {
+            return;
+        };
+        let image = state.attachments.remove(at);
+        state.input = without(&state.input, image.number);
+        state.input.clone()
+    };
+    winc::set_input(&ctx.host, page::INPUT, &text);
     page::touch(ctx, &[Dirty::Attachments, Dirty::Actions]);
 }
 
@@ -203,6 +286,7 @@ fn full(ctx: &Ctx) {
 /// cannot be added, once for each reason. Nothing is added after the limit is reached.
 fn attach_all(ctx: &Ctx, place: &Workspace, paths: &[String]) {
     let mut reasons: Vec<String> = Vec::new();
+    let mut names = Vec::new();
     for path in paths {
         if ctx.lock().attachments.len() >= MAX_ATTACHED {
             full(ctx);
@@ -214,15 +298,19 @@ fn attach_all(ctx: &Ctx, place: &Workspace, paths: &[String]) {
                     .file_name()
                     .and_then(|n| n.to_str())
                     .filter(|s| !s.is_empty());
-                if !add(ctx, data, label) {
-                    full(ctx);
-                    break;
+                match add(ctx, data, label) {
+                    Ok(name) => names.extend(name),
+                    Err(Full) => {
+                        full(ctx);
+                        break;
+                    }
                 }
             }
             Err(reason) if !reasons.contains(&reason) => reasons.push(reason),
             Err(_) => {}
         }
     }
+    insert(ctx, &names);
     for reason in reasons {
         winc::notify(&ctx.host, &reason, true);
     }
@@ -237,43 +325,47 @@ fn read(ctx: &Ctx, place: &Workspace, path: &str) -> Result<String, String> {
     }
 }
 
+/// The message holds no more images.
+struct Full;
+
 /// Adds the base64 image `data` to the message being written. A notice tells why it is not an
-/// image that can be added. The result is false when the message holds no more images.
-fn add(ctx: &Ctx, data: String, name: Option<&str>) -> bool {
+/// image that can be added. The value is the name of an added image in the text.
+fn add(ctx: &Ctx, data: String, name: Option<&str>) -> Result<Option<String>, Full> {
     let notify = |text: String| winc::notify(&ctx.host, &text, true);
     let head = wire::decode(data.get(..16).unwrap_or_default()).unwrap_or_default();
     let Some(mime) = sniff(&head).and_then(pictures::kind) else {
         notify(ctx.tr(ATTACH_NOT_IMAGE));
-        return true;
+        return Ok(None);
     };
     let bytes = data.trim_end_matches('=').len() * 3 / 4;
     if bytes > MAX_BYTES {
         notify(ctx.tr(ATTACH_TOO_LARGE));
-        return true;
+        return Ok(None);
     }
-    {
+    let number = {
         let mut state = ctx.lock();
         if state.attachments.len() >= MAX_ATTACHED {
-            return false;
+            return Err(Full);
         }
         let pic = state.pictures.admit(mime, data.clone(), bytes);
         if state.attachments.iter().any(|image| image.pic == pic) {
-            return true;
+            return Ok(None);
         }
         state.next_id += 1;
         let id = state.next_id;
-        let ext = mime.rsplit_once('/').map_or("png", |(_, ext)| ext);
-        let name = name
-            .map(str::to_owned)
-            .unwrap_or_else(|| format!("image-{}.{}", state.attachments.len() + 1, ext));
+        let number = state.attachments.last().map_or(1, |image| image.number + 1);
+        state.unnamed.retain(|image| image.number != number);
         state.attachments.push(Attachment {
             id,
-            name,
+            number,
+            named: false,
+            name: name.unwrap_or_default().to_owned(),
             pic,
             mime,
             data,
         });
-    }
+        number
+    };
     page::touch(ctx, &[Dirty::Attachments, Dirty::Actions]);
-    true
+    Ok(Some(name_of(number)))
 }

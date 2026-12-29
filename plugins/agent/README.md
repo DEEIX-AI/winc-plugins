@@ -136,8 +136,12 @@ button to open the file chooser for PNG, JPEG, GIF and WebP files, where several
 chosen. Or right-click an image file in the file tree, or its tab, and choose **Attach to Agent
 chat**. PNG, JPEG, GIF and WebP files up to 3 MB are accepted, up to 5 for one message. A file
 that is not an image of these types or is larger than 3 MB gets a short notice, and the other
-files are still attached. A small preview with a remove button shows above the input. **Send** sends
-the text and the images together, and an image alone is enough. Images in a queued message show
+files are still attached. A small preview with a remove button shows above the input.
+
+Each image gets a name at the end of the text, such as `[Image 1]`, which you can move and write
+about. An image leaves the message when you delete its name, and comes back when you undo that or
+write the name again. The remove button takes the name out of the text too. **Send** numbers the
+images from 1 again and sends the text and the images together. An image alone is enough. Images in a queued message show
 below its text. The images you send show inside your message in the chat, below its text.
 Agents that do not accept images get no attach button, and the menu entry says so in a notice.
 

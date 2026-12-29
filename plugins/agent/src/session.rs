@@ -12,6 +12,7 @@ use winc_plugin::Cancel;
 use crate::acp::AuthKind;
 use crate::acp::{self, AUTH_REQUIRED, AcpError, Choice, Connection, Incoming, METHOD_NOT_FOUND};
 use crate::agents::{self, AgentInfo};
+use crate::attach;
 use crate::chats;
 use crate::context;
 use crate::files;
@@ -257,7 +258,9 @@ fn establish(
         state.auth = acp::auth_methods(&init["authMethods"]);
         state.caps = acp::capabilities(&init);
         if !state.caps.image {
-            state.attachments.clear();
+            if attach::clear(&mut state) {
+                winc::set_input(&ctx.host, page::INPUT, &state.input);
+            }
             for queued in &mut state.queue {
                 queued.images.clear();
             }
@@ -1091,7 +1094,7 @@ pub fn link_changed(ctx: &Ctx, host: &str, link: &str) {
 /// Sends `text` as the next message of the conversation. While the agent works, the message
 /// waits in the queue. Messages that were paused before stay paused.
 pub fn send(ctx: &Ctx, text: &str) {
-    let text = text.trim().to_owned();
+    let mut text = text.trim().to_owned();
     let turn = {
         let mut state = ctx.lock();
         if !page::composer_open(&state) {
@@ -1101,8 +1104,8 @@ pub fn send(ctx: &Ctx, text: &str) {
             return;
         }
         state.input.clear();
-        let images = std::mem::take(&mut state.attachments);
         let context = std::mem::take(&mut state.context);
+        let images = attach::take(&mut state, &mut text);
         if state.phase == Phase::Ready && !state.prompting {
             match begin(&mut state, (text, images, context)) {
                 Ok(turn) => Some(turn),
