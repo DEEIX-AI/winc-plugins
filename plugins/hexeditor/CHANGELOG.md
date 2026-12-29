@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+- Insert and delete bytes: Insert inserts a `0x00` byte at the cursor, Delete removes the current
+  byte or the selection, and Backspace removes the previous byte.
+- Files can grow and shrink; saves send variable-length patches, and large change sets stream the
+  whole file at its new length.
+- Ctrl/Cmd+Delete and Ctrl/Cmd+Backspace clear a nibble or a byte; Cut removes the selected bytes.
+- Undo and redo cover inserts and deletes, and keep working across saves.
+- Refresh the cached blocks after saving so the view shows the written bytes.
+
 ## 0.1.0
 
 - First release.

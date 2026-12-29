@@ -5,7 +5,7 @@
   "license": "MIT",
   "id": "winc.hexeditor",
   "name": "%plugin.name%",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "categories": ["viewers", "tools"],
