@@ -25,10 +25,26 @@ fn speed_node(at: usize, choice: &Choice) -> Value {
     icon_button(&format!("speed:{at}:{next}"), tooltip, icon, false)
 }
 
+/// The dropdown that approves the requests of an agent without modes.
+pub const BYPASS: &str = "bypass";
+/// Parts of the names that agents give to a mode without permission requests.
+const OPEN_MODES: [&str; 3] = ["bypass", "full-access", "yolo"];
+
+/// The index of the entry after the modes of the agent with which the plugin approves the requests
+/// of the chat. An agent that has such a mode itself gets no entry, unless it is `on`.
+pub fn bypass_entry(choice: &Choice, on: bool) -> Option<usize> {
+    let own = choice.values.iter().any(|(value, _)| {
+        let value = value.to_ascii_lowercase();
+        OPEN_MODES.iter().any(|name| value.contains(name))
+    });
+    let mode = choice.category.as_deref() == Some("mode");
+    (mode && (on || !own)).then(|| choice.values.len().min(MAX_DROPDOWN))
+}
+
 /// The dropdowns for the choices the agent offers: model, thinking level,
 /// then mode. Each is a compact select with its name and value as the tooltip. A choice without
 /// values is left out. They wrap inside their own box, so Send stays at the right end.
-fn selects_node(state: &State) -> Value {
+fn selects_node(ctx: &Ctx, state: &State) -> Value {
     let mut controls: Vec<Value> = Vec::new();
     if state.phase == Phase::Ready {
         for category in SHOWN_CATEGORIES {
@@ -40,8 +56,22 @@ fn selects_node(state: &State) -> Value {
                     .filter(|(_, choice)| {
                         choice.category.as_deref() == Some(category) && !choice.values.is_empty()
                     })
-                    .map(|(at, choice)| select_node(at, choice)),
+                    .map(|(at, choice)| select_node(ctx, at, choice, state.bypass)),
             );
+        }
+        let mode = |choice: &Choice| {
+            choice.category.as_deref() == Some("mode") && !choice.values.is_empty()
+        };
+        if !state.choices.iter().any(mode) {
+            controls.push(json!({
+                "type": "select",
+                "id": BYPASS,
+                "compact": true,
+                "opens": "up",
+                "tooltip": cut_chars(&ctx.tr(UI_BYPASS_TIP), MAX_TOOLTIP),
+                "options": [ctx.tr(UI_ASK), ctx.tr(UI_BYPASS)],
+                "value": usize::from(state.bypass),
+            }));
         }
     }
     json!({"type": "box", "direction": "row", "gap": SELECT_GAP, "children": controls})
@@ -96,7 +126,7 @@ fn short_label(label: &str, category: Option<&str>) -> String {
     cut_line(short, MAX_LABEL)
 }
 
-fn select_node(at: usize, choice: &Choice) -> Value {
+fn select_node(ctx: &Ctx, at: usize, choice: &Choice, bypass: bool) -> Value {
     let raw_names: Vec<String> = choice
         .values
         .iter()
@@ -120,8 +150,12 @@ fn select_node(at: usize, choice: &Choice) -> Value {
     {
         tooltip = format!("{tooltip}\n{note}");
     }
+    let entry = bypass_entry(choice, bypass);
+    if entry.is_some() && bypass {
+        tooltip = ctx.tr(UI_BYPASS_TIP);
+    }
     let grouped = parsed.iter().any(|(_, group)| group.is_some());
-    let options: Vec<Value> = parsed
+    let mut options: Vec<Value> = parsed
         .into_iter()
         .enumerate()
         .map(|(index, (label, group))| {
@@ -151,6 +185,14 @@ fn select_node(at: usize, choice: &Choice) -> Value {
             }
         })
         .collect();
+    if entry.is_some() {
+        let label = ctx.tr(UI_BYPASS);
+        options.push(if grouped {
+            json!({"label": label})
+        } else {
+            json!(label)
+        });
+    }
     json!({
         "type": "select",
         "id": format!("cfg:{at}"),
@@ -158,7 +200,7 @@ fn select_node(at: usize, choice: &Choice) -> Value {
         "opens": "up",
         "tooltip": cut_chars(&tooltip, MAX_TOOLTIP),
         "options": options,
-        "value": current,
+        "value": entry.filter(|_| bypass).or(current),
     })
 }
 
@@ -256,7 +298,7 @@ pub(super) fn actions_node(ctx: &Ctx, state: &State) -> Value {
     }
     let mut children = vec![
         icon_button("attach", ctx.tr(UI_ATTACH), ATTACH_ICON, false),
-        selects_node(state),
+        selects_node(ctx, state),
     ];
     if state.phase == Phase::Ready {
         let choices = state.choices.iter().enumerate();

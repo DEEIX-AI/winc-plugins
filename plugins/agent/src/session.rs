@@ -110,6 +110,7 @@ fn connect_with(ctx: &Ctx, allow_install: bool) {
         state.launch = None;
         state.auth.clear();
         state.choices.clear();
+        state.bypass = false;
         state.usage = None;
         state.commands.clear();
         answer_cancelled(waiting);
@@ -410,6 +411,7 @@ pub fn dispose(ctx: &Ctx) {
         let turn = state.session.take().filter(|_| working);
         state.auth.clear();
         state.choices.clear();
+        state.bypass = false;
         state.usage = None;
         state.commands.clear();
         state.launch = None;

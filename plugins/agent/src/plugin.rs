@@ -11,8 +11,8 @@ use crate::chats::Chats;
 use crate::state::{Ctx, Dirty, Item, Phase, Settings, Workspace, answer_cancelled};
 use crate::store::Memory;
 use crate::{
-    actions, attach, chats, confirm, context, history, mcp, page, picker, review, session, slash,
-    subagents, terminals, winc,
+    actions, attach, chats, confirm, context, history, mcp, page, permission, picker, review,
+    session, slash, subagents, terminals, winc,
 };
 
 #[derive(Default)]
@@ -343,7 +343,23 @@ impl Agent {
         if let Some([at]) = numbers(id, "cfg:").as_deref() {
             if let Some(value) = value {
                 let at = *at;
-                run(ctx, move |ctx| session::set_choice(ctx, at, value));
+                let entry = {
+                    let state = ctx.lock();
+                    let choice = state.choices.get(at);
+                    choice.and_then(|choice| page::bypass_entry(choice, state.bypass))
+                };
+                run(ctx, move |ctx| {
+                    if entry.is_some() {
+                        permission::set_bypass(ctx, entry == Some(value));
+                    }
+                    if entry != Some(value) {
+                        session::set_choice(ctx, at, value);
+                    }
+                });
+            }
+        } else if id == page::BYPASS {
+            if let Some(value) = value {
+                run(ctx, move |ctx| permission::set_bypass(ctx, value == 1));
             }
         } else if let Some([at, agents @ ..]) = numbers(id, "mcps:")
             .or_else(|| numbers(id, "mcpa:"))

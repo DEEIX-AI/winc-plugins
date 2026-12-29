@@ -37,6 +37,7 @@ use self::chat::{
     working_line,
 };
 pub use self::chat::{show_earlier, show_latest};
+pub use self::composer::{BYPASS, bypass_entry};
 use self::composer::{actions_node, composer_node, input_look, input_node};
 pub use self::composer::{composer_open, composer_writable};
 use self::context::context_nodes;

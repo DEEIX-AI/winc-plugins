@@ -420,6 +420,8 @@ pub struct State {
     pub session: Option<String>,
     pub auth: Vec<acp::AuthMethod>,
     pub choices: Vec<Choice>,
+    /// Whether the plugin approves the permission requests of this chat.
+    pub bypass: bool,
     /// The tokens in the context of the session and the most it holds.
     pub usage: Option<(u64, u64)>,
     /// The commands the agent offers in the session.
@@ -527,6 +529,7 @@ impl State {
             session: None,
             auth: Vec::new(),
             choices: Vec::new(),
+            bypass: false,
             usage: None,
             commands: Vec::new(),
             items: Vec::new(),
@@ -722,6 +725,7 @@ impl State {
         waiting.extend(self.lose_subagents());
         self.shown_end = None;
         self.viewing = None;
+        self.bypass = false;
         self.usage = None;
         self.items.clear();
         self.subagents.clear();
