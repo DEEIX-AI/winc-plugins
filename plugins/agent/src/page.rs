@@ -12,7 +12,7 @@ mod views;
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use winc_plugin::Cancel;
@@ -121,6 +121,8 @@ const OPTION_WIDTH: usize = 26;
 const COMMAND_WIDTH: usize = 30;
 /// How long changes are collected before the page is updated.
 const FLUSH_DELAY: Duration = Duration::from_millis(50);
+/// The longest time between two updates of a reply that is being written.
+const MAX_TEXT_DELAY: u64 = 1000;
 /// The categories of session options that get a control.
 const SHOWN_CATEGORIES: [&str; 3] = ["model", "thought_level", "mode"];
 
@@ -252,6 +254,8 @@ fn flush_nodes(ctx: &Ctx) {
             return;
         }
         let chat = dirty.contains(&Dirty::Chat);
+        let now = Instant::now();
+        let mut late = Vec::new();
         let mut out: Vec<(String, Value)> = Vec::new();
         let mut push = |id: String, node: Value| {
             if !out.iter().any(|(known, _)| *known == id) {
@@ -286,8 +290,19 @@ fn flush_nodes(ctx: &Ctx) {
                         push(DOCK.to_owned(), dock_node(ctx, &state));
                     }
                 }
+                Dirty::Text(id)
+                    if !chat
+                        && (state.text_due).is_some_and(|(last, due)| last == id && now < due) =>
+                {
+                    late.push(*part);
+                }
                 Dirty::Text(id) => {
                     if let Some(node) = text_node(ctx, &state, id).filter(|_| !chat) {
+                        // Every update holds the whole reply, so a longer one follows later.
+                        if let Some(source) = node["source"].as_str() {
+                            let delay = (source.len() as u64 / 64).min(MAX_TEXT_DELAY);
+                            state.text_due = Some((id, now + Duration::from_millis(delay)));
+                        }
                         push(node_id(&node), node);
                     }
                 }
@@ -355,10 +370,32 @@ fn flush_nodes(ctx: &Ctx) {
                 }
             }
         }
+        send_later(ctx, &mut state, late);
         out
     };
     for (id, node) in updates {
         winc::update(&ctx.host, &id, node);
+    }
+}
+
+/// Touches the texts `late` again once the next update of the reply is due.
+fn send_later(ctx: &Ctx, state: &mut State, late: Vec<Dirty>) {
+    let Some((_, due)) = state.text_due.filter(|_| !late.is_empty()) else {
+        return;
+    };
+    let waiting = !state.late.is_empty();
+    for part in late {
+        if !state.late.contains(&part) {
+            state.late.push(part);
+        }
+    }
+    if !waiting {
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            thread::sleep(due.saturating_duration_since(Instant::now()));
+            let late = std::mem::take(&mut ctx.lock().late);
+            touch(&ctx, &late);
+        });
     }
 }
 
