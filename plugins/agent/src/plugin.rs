@@ -135,24 +135,30 @@ impl Handler for Agent {
                     }
                     let waiting = ctx.lock().reset_chat();
                     answer_cancelled(waiting);
+                    let mut restored_tabs = false;
                     if connected {
-                        let mut state = ctx.lock();
-                        if let Some(stored) = Memory::load() {
-                            state.memory = stored;
+                        restored_tabs = chats::restore_open_tabs(&ctx);
+                        if !restored_tabs {
+                            let mut state = ctx.lock();
+                            if let Some(stored) = Memory::load() {
+                                state.memory = stored;
+                            }
+                            state.resume = history::last_session(&state);
+                            state.auto_resume = state.resume.is_some();
                         }
-                        state.resume = history::last_session(&state);
-                        state.auto_resume = state.resume.is_some();
                     }
-                    page::render(&ctx);
-                    if connected {
-                        session::connect(&ctx);
+                    if !restored_tabs {
+                        page::render(&ctx);
+                        if connected {
+                            session::connect(&ctx);
+                        }
+                        page::touch(&ctx, &[Dirty::Status, Dirty::Review, Dirty::Attachments]);
                     }
-                    page::touch(&ctx, &[Dirty::Status, Dirty::Review, Dirty::Attachments]);
                     run(&ctx, review::refresh);
                 }
             }
             "winc/pageOpened" if params["page"] == winc::PAGE => {
-                let chosen = {
+                let (chosen, try_restore) = {
                     let mut chats = ctx.chats();
                     chats.opened = true;
                     chats.width = params["width"].as_f64();
@@ -161,23 +167,27 @@ impl Handler for Agent {
                     state.unseen = false;
                     let chosen = state.memory.provider.is_some();
                     state.picking |= !chosen;
-                    if chosen
+                    let try_restore = chosen
                         && state.phase == Phase::Idle
                         && page::unused(&state)
-                        && state.resume.is_none()
-                    {
+                        && state.resume.is_none();
+                    (chosen, try_restore)
+                };
+                let restored_tabs = try_restore && chats::restore_open_tabs(&ctx);
+                if !restored_tabs {
+                    if try_restore {
+                        let mut state = ctx.lock();
                         if let Some(stored) = Memory::load() {
                             state.memory = stored;
                         }
                         state.resume = history::last_session(&state);
                         state.auto_resume = state.resume.is_some();
                     }
-                    chosen
-                };
-                if chosen {
-                    session::connect(&ctx);
+                    if chosen {
+                        session::connect(&ctx);
+                    }
+                    page::render(&ctx);
                 }
-                page::render(&ctx);
                 run(&ctx, review::refresh);
                 run(&ctx, agents::refresh);
             }

@@ -12,7 +12,7 @@ use crate::page;
 use crate::review;
 use crate::session;
 use crate::state::{Ctx, Dirty, HistoryEntry, Phase, State, Workspace, answer_cancelled};
-use crate::store::Memory;
+use crate::store::{Memory, OpenTab, OpenTabs};
 use crate::text::STATUS_APPROVAL_ITEM;
 use crate::winc;
 
@@ -355,7 +355,161 @@ pub fn show(ctx: &Ctx, at: usize) {
         chats.active = at;
         chats.shown()
     };
-    draw(&ctx.with(state));
+    let ctx = ctx.with(state);
+    wake(&ctx);
+    draw(&ctx);
+    save_open_tabs(&ctx);
+}
+
+/// Starts the agent of a restored tab when it is shown for the first time.
+fn wake(ctx: &Ctx) {
+    let asleep = {
+        let state = ctx.lock();
+        state.phase == Phase::Idle && state.resume.is_some()
+    };
+    if asleep {
+        session::connect(ctx);
+    }
+}
+
+/// Collects non-empty tabs from `states` and writes them to `Memory` when changed.
+fn persist_tabs(states: &[Arc<Mutex<State>>], active_index: usize) {
+    let mut workspace_key: Option<String> = None;
+    let mut tabs: Vec<OpenTab> = Vec::new();
+    let mut active: usize = 0;
+    for (idx, arc) in states.iter().enumerate() {
+        let s = arc.lock().unwrap_or_else(PoisonError::into_inner);
+        if workspace_key.is_none() {
+            workspace_key = s.workspace.as_ref().map(|ws| ws.key());
+        }
+        let session = s
+            .session
+            .as_ref()
+            .or_else(|| s.resume.as_ref().map(|entry| &entry.id));
+        let title = page::chat_title(&s)
+            .or_else(|| s.resume.as_ref().map(|entry| entry.title.as_str()))
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        let has_content = !page::unused(&s) || s.resume.is_some() || !title.is_empty();
+        if let Some(session) = session
+            && !session.is_empty()
+            && has_content
+        {
+            if idx == active_index {
+                active = tabs.len();
+            }
+            tabs.push(OpenTab {
+                agent: s.provider.clone(),
+                session: session.clone(),
+                title,
+            });
+        }
+    }
+    let Some(workspace) = workspace_key else {
+        return;
+    };
+    let open = OpenTabs {
+        active: active.min(tabs.len().saturating_sub(1)),
+        tabs,
+    };
+    let mut memory = Memory::load().unwrap_or_default();
+    if memory.open_tabs.get(&workspace) == Some(&open)
+        || (open.tabs.is_empty() && !memory.open_tabs.contains_key(&workspace))
+    {
+        return;
+    }
+    memory.update(|stored| stored.set_open_tabs(&workspace, open));
+}
+
+/// Persists the currently open tabs for the active workspace so they can be restored on restart.
+pub fn save_open_tabs(ctx: &Ctx) {
+    let (states, active) = {
+        let chats = ctx.chats();
+        let states: Vec<Arc<Mutex<State>>> =
+            chats.list.iter().map(|chat| chat.state.clone()).collect();
+        (states, chats.active)
+    };
+    persist_tabs(&states, active);
+}
+
+/// Restores previously open tabs for the current workspace. Connects the active tab immediately
+/// and leaves inactive tabs ready for lazy connection when clicked. Returns `true` when at least
+/// one saved tab was restored.
+pub fn restore_open_tabs(ctx: &Ctx) -> bool {
+    let (workspace_key, base) = {
+        let mut state = ctx.lock();
+        if let Some(stored) = Memory::load() {
+            state.memory = stored;
+        }
+        let Some(ws) = state.workspace.as_ref().map(|ws| ws.key()) else {
+            return false;
+        };
+        (ws, state.beside())
+    };
+    let saved = {
+        let state = ctx.lock();
+        let Some(entry) = state.memory.open_tabs.get(&workspace_key) else {
+            return false;
+        };
+        if entry.tabs.is_empty() {
+            return false;
+        }
+        entry.clone()
+    };
+
+    let only_one_empty = {
+        let chats = ctx.chats();
+        chats.list.len() <= 1
+    } && page::unused(&ctx.lock());
+    if !only_one_empty {
+        return false;
+    }
+
+    let first = &saved.tabs[0];
+    {
+        let mut state = ctx.lock();
+        state.provider = first.agent.clone();
+        state.resume = Some(HistoryEntry {
+            id: first.session.clone(),
+            title: first.title.clone(),
+            time: None,
+        });
+        state.auto_resume = true;
+        state.session_title = (!first.title.is_empty()).then(|| first.title.clone());
+    }
+
+    let active_state = {
+        let mut chats = ctx.chats();
+        if let Some(first_chat) = chats.list.first_mut() {
+            first_chat.label.title = (!first.title.is_empty()).then(|| first.title.clone());
+        }
+        for tab in saved.tabs.iter().skip(1) {
+            if chats.list.len() >= MAX_CHATS {
+                break;
+            }
+            let mut extra = base.beside();
+            extra.provider = tab.agent.clone();
+            extra.resume = Some(HistoryEntry {
+                id: tab.session.clone(),
+                title: tab.title.clone(),
+                time: None,
+            });
+            extra.auto_resume = true;
+            extra.session_title = (!tab.title.is_empty()).then(|| tab.title.clone());
+            chats.insert(extra);
+            if let Some(inserted) = chats.list.last_mut() {
+                inserted.label.title = (!tab.title.is_empty()).then(|| tab.title.clone());
+            }
+        }
+        chats.active = saved.active.min(chats.list.len().saturating_sub(1));
+        chats.shown()
+    };
+
+    let active_ctx = ctx.with(active_state);
+    session::connect(&active_ctx);
+    draw(&active_ctx);
+    true
 }
 
 /// Opens another chat in a new tab, with the agent `provider` or that of this chat. With `entry`
@@ -488,11 +642,13 @@ pub fn close(ctx: &Ctx) {
     };
     // The last chat stays, so nothing asks whether to close it.
     next.lock().confirm = None;
+    wake(&next);
     draw(&next);
     discard(ctx);
     // The changes that only this chat knows can still be reviewed.
     let changes = std::mem::take(&mut ctx.lock().changes);
     review::adopt(&next, changes);
+    save_open_tabs(&next);
 }
 
 /// Ends the agent of a chat that has left the list and lets Winc drop its images.
@@ -527,9 +683,14 @@ pub fn close_others(ctx: &Ctx) {
 
 /// Ends all agents when the plugin ends.
 pub fn shutdown(chats: &Mutex<Chats>) {
-    let mut chats = chats.lock().unwrap_or_else(PoisonError::into_inner);
-    let list = std::mem::take(&mut chats.list);
-    drop(chats);
+    let (states, active, list) = {
+        let mut chats = chats.lock().unwrap_or_else(PoisonError::into_inner);
+        let active = chats.active;
+        let list = std::mem::take(&mut chats.list);
+        let states: Vec<Arc<Mutex<State>>> = list.iter().map(|chat| chat.state.clone()).collect();
+        (states, active, list)
+    };
+    persist_tabs(&states, active);
     thread::scope(|scope| {
         for chat in &list {
             scope.spawn(|| session::shutdown(&chat.state));
