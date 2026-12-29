@@ -25,23 +25,69 @@ fn speed_node(at: usize, choice: &Choice) -> Value {
     icon_button(&format!("speed:{at}:{next}"), tooltip, icon, false)
 }
 
+/// Whether `choice` is a mode selector that already exposes a native bypass option.
+fn has_native_bypass(choice: &Choice) -> bool {
+    choice.values.iter().any(|(value, name)| {
+        value.to_ascii_lowercase().contains("bypass")
+            || name.to_ascii_lowercase().contains("bypass")
+    })
+}
+
+/// The option index of the virtual client-side `Bypass` entry appended to a mode selector, or
+/// `None` when `choice` is not a mode selector or already provides a native bypass mode.
+pub fn bypass_option_index(choice: &Choice) -> Option<usize> {
+    if choice.category.as_deref() != Some("mode")
+        || choice.values.is_empty()
+        || has_native_bypass(choice)
+    {
+        return None;
+    }
+    Some(choice.values.len().min(MAX_DROPDOWN))
+}
+
+/// Fallback mode dropdown shown only when an agent offers no `mode` selector of its own.
+fn fallback_bypass_node(bypass_on: bool) -> Value {
+    let options = if bypass_on {
+        vec![json!("Default"), json!("Bypass")]
+    } else {
+        vec![json!("Default"), json!("Bypass  Auto-approve all")]
+    };
+    let tooltip = if bypass_on {
+        "Mode: Bypass\nAuto-approving all tool permission requests"
+    } else {
+        "Mode: Default"
+    };
+    json!({
+        "type": "select",
+        "id": "bypass_mode",
+        "compact": true,
+        "opens": "up",
+        "tooltip": tooltip,
+        "options": options,
+        "value": if bypass_on { 1 } else { 0 },
+    })
+}
+
 /// The dropdowns for the choices the agent offers: model, thinking level,
 /// then mode. Each is a compact select with its name and value as the tooltip. A choice without
 /// values is left out. They wrap inside their own box, so Send stays at the right end.
 fn selects_node(state: &State) -> Value {
     let mut controls: Vec<Value> = Vec::new();
     if state.phase == Phase::Ready {
+        let bypass_on = state.memory.bypass_permissions;
+        let mut has_mode = false;
         for category in SHOWN_CATEGORIES {
-            controls.extend(
-                state
-                    .choices
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, choice)| {
-                        choice.category.as_deref() == Some(category) && !choice.values.is_empty()
-                    })
-                    .map(|(at, choice)| select_node(at, choice)),
-            );
+            for (at, choice) in state.choices.iter().enumerate() {
+                if choice.category.as_deref() == Some(category) && !choice.values.is_empty() {
+                    if category == "mode" {
+                        has_mode = true;
+                    }
+                    controls.push(select_node(at, choice, bypass_on));
+                }
+            }
+        }
+        if !has_mode {
+            controls.push(fallback_bypass_node(bypass_on));
         }
     }
     json!({"type": "box", "direction": "row", "gap": SELECT_GAP, "children": controls})
@@ -96,32 +142,46 @@ fn short_label(label: &str, category: Option<&str>) -> String {
     cut_line(short, MAX_LABEL)
 }
 
-fn select_node(at: usize, choice: &Choice) -> Value {
+fn select_node(at: usize, choice: &Choice, bypass_on: bool) -> Value {
     let raw_names: Vec<String> = choice
         .values
         .iter()
         .take(MAX_DROPDOWN)
         .map(|(value, name)| if name.is_empty() { value } else { name }.clone())
         .collect();
-    let current = choice.index().filter(|index| *index < raw_names.len());
+    let virtual_bypass = bypass_option_index(choice);
+    let bypass_active = bypass_on && virtual_bypass.is_some();
+    let current = if bypass_active {
+        virtual_bypass
+    } else {
+        choice.index().filter(|index| *index < raw_names.len())
+    };
     let parsed: Vec<(String, Option<String>)> = raw_names
         .iter()
         .map(|name| split_option(name, choice.category.as_deref(), &choice.name))
         .collect();
-    let mut tooltip = match current {
-        Some(index) => match &parsed[index] {
-            (label, Some(group)) => format!("{}: {} ({group})", choice.name, label),
-            (label, None) => format!("{}: {}", choice.name, label),
-        },
-        None => choice.name.clone(),
+    let mut tooltip = if bypass_active {
+        format!(
+            "{}: Bypass\nAuto-approving all tool permission requests",
+            choice.name
+        )
+    } else {
+        match current {
+            Some(index) => match &parsed[index] {
+                (label, Some(group)) => format!("{}: {} ({group})", choice.name, label),
+                (label, None) => format!("{}: {}", choice.name, label),
+            },
+            None => choice.name.clone(),
+        }
     };
-    if let Some(note) = current.map(|index| &choice.notes[index])
+    if !bypass_active
+        && let Some(note) = current.map(|index| &choice.notes[index])
         && !note.is_empty()
     {
         tooltip = format!("{tooltip}\n{note}");
     }
     let grouped = parsed.iter().any(|(_, group)| group.is_some());
-    let options: Vec<Value> = parsed
+    let mut options: Vec<Value> = parsed
         .into_iter()
         .enumerate()
         .map(|(index, (label, group))| {
@@ -151,6 +211,18 @@ fn select_node(at: usize, choice: &Choice) -> Value {
             }
         })
         .collect();
+    if virtual_bypass.is_some() {
+        let bypass_label = if bypass_active {
+            "Bypass"
+        } else {
+            "Bypass  Auto-approve all"
+        };
+        if grouped {
+            options.push(json!({"label": bypass_label}));
+        } else {
+            options.push(json!(bypass_label));
+        }
+    }
     json!({
         "type": "select",
         "id": format!("cfg:{at}"),
@@ -387,8 +459,25 @@ pub(super) fn queue_card(ctx: &Ctx, state: &State) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::composer_open;
+    use super::{bypass_option_index, composer_open, select_node, selects_node};
+    use crate::acp::Choice;
     use crate::state::{Phase, State, Workspace};
+
+    fn mode_choice(values: &[(&str, &str)], current: &str) -> Choice {
+        Choice {
+            id: "mode".into(),
+            name: "Mode".into(),
+            category: Some("mode".into()),
+            about: String::new(),
+            current: current.into(),
+            values: values
+                .iter()
+                .map(|(v, n)| ((*v).into(), (*n).into()))
+                .collect(),
+            notes: vec![String::new(); values.len()],
+            legacy_mode: false,
+        }
+    }
 
     #[test]
     fn composer_opens_only_when_session_is_ready() {
@@ -406,5 +495,44 @@ mod tests {
         }
         state.phase = Phase::Ready;
         assert!(composer_open(&state));
+    }
+
+    #[test]
+    fn appends_bypass_to_mode_dropdown_without_duplicating_native() {
+        let agy = mode_choice(
+            &[("default", "Default"), ("auto", "Auto"), ("plan", "Plan")],
+            "default",
+        );
+        assert_eq!(bypass_option_index(&agy), Some(3));
+
+        let off = select_node(0, &agy, false);
+        assert_eq!(off["value"], 0);
+        assert_eq!(off["options"].as_array().unwrap().len(), 4);
+        assert_eq!(off["options"][3], "Bypass  Auto-approve all");
+
+        let on = select_node(0, &agy, true);
+        assert_eq!(on["value"], 3);
+        assert_eq!(on["options"][3], "Bypass");
+
+        let native = mode_choice(
+            &[
+                ("default", "Default"),
+                ("bypassPermissions", "Bypass permissions"),
+            ],
+            "default",
+        );
+        assert_eq!(bypass_option_index(&native), None);
+    }
+
+    #[test]
+    fn adds_fallback_bypass_select_when_agent_has_no_mode_choice() {
+        let mut state = State::new();
+        state.phase = Phase::Ready;
+        state.memory.bypass_permissions = true;
+        let node = selects_node(&state);
+        let children = node["children"].as_array().unwrap();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0]["id"], "bypass_mode");
+        assert_eq!(children[0]["value"], 1);
     }
 }

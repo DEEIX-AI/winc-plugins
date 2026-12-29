@@ -335,6 +335,30 @@ pub fn show(ctx: &Ctx, at: usize) {
     draw(&ctx.with(state));
 }
 
+/// Sets client-side permission bypass across all tabs and persists the preference.
+pub fn set_bypass(ctx: &Ctx, enabled: bool) {
+    let changed = {
+        let mut state = ctx.lock();
+        let prev = state.memory.bypass_permissions;
+        if prev != enabled {
+            state.memory.update(|memory| {
+                memory.bypass_permissions = enabled;
+            });
+        }
+        prev != enabled
+    };
+    if !changed && !enabled {
+        return;
+    }
+    for chat in all(ctx) {
+        chat.lock().memory.bypass_permissions = enabled;
+        if enabled {
+            crate::permission::approve_pending(&chat);
+        }
+        page::touch(&chat, &[Dirty::Actions, Dirty::Status]);
+    }
+}
+
 /// Opens another chat in a new tab, with the agent `provider` or that of this chat. With `entry`
 /// it continues that past session.
 fn open(ctx: &Ctx, provider: Option<&str>, entry: Option<HistoryEntry>) {

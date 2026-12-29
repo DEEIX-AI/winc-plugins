@@ -326,7 +326,26 @@ impl Agent {
         if let Some([at]) = numbers(id, "cfg:").as_deref() {
             if let Some(value) = value {
                 let at = *at;
-                run(ctx, move |ctx| session::set_choice(ctx, at, value));
+                run(ctx, move |ctx| {
+                    let bypass_idx = ctx
+                        .lock()
+                        .choices
+                        .get(at)
+                        .and_then(page::bypass_option_index);
+                    if bypass_idx == Some(value) {
+                        chats::set_bypass(ctx, true);
+                    } else {
+                        if bypass_idx.is_some() {
+                            chats::set_bypass(ctx, false);
+                        }
+                        session::set_choice(ctx, at, value);
+                    }
+                });
+            }
+        } else if id == "bypass_mode" {
+            if let Some(value) = value {
+                let on = value == 1;
+                run(ctx, move |ctx| chats::set_bypass(ctx, on));
             }
         } else if let Some([at, agents @ ..]) = numbers(id, "mcps:")
             .or_else(|| numbers(id, "mcpa:"))
