@@ -5,7 +5,7 @@
   "license": "MIT",
   "id": "winc.ipynb",
   "name": "%plugin.name%",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "categories": ["viewers", "tools"],
@@ -23,34 +23,34 @@
     "platforms": ["macos", "linux", "windows"],
     "binaries": {
       "macos-arm64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.2/ipynb-macos-arm64.zip",
-        "sha256": "608455d410402082282cfde6697da470caeefd3c266a87636352c39d78ab6b88",
-        "size": 1660750
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.4/ipynb-macos-arm64.zip",
+        "sha256": "cc2b650dc7ac6569da0461d0efc46ef5ab7f55a2b92c5461c46829ee4b0a9bbc",
+        "size": 1733913
       },
       "macos-x64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.2/ipynb-macos-x64.zip",
-        "sha256": "8e0a664354b28d21431d7437845cfaefac742f1731856373e94bbe7d5dd0e27f",
-        "size": 1748366
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.4/ipynb-macos-x64.zip",
+        "sha256": "2d40ab22f5e37a82612a15143c442d3f34366e50efd90e52bbe7ffcaca36e1f8",
+        "size": 1828506
       },
       "linux-arm64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.2/ipynb-linux-arm64.zip",
-        "sha256": "8cad375625b27521b1d2d7fb9b6953a7d5182c163d15a15069613f1699fa3480",
-        "size": 1746783
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.4/ipynb-linux-arm64.zip",
+        "sha256": "c621b27f86b0e8759abca57f3e4dab29d3b30aee4724e91cb178c835e42acfcb",
+        "size": 1819711
       },
       "linux-x64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.2/ipynb-linux-x64.zip",
-        "sha256": "0c26185672825ccfa4a9489d0bb431ee62ef0ee79a91a692fb6e5a19362c78fe",
-        "size": 1849029
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.4/ipynb-linux-x64.zip",
+        "sha256": "63dc1d6f37eb82a9b3173b9fc3895c7d6de7f219c085d40952e307d550ca173f",
+        "size": 1928970
       },
       "windows-arm64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.2/ipynb-windows-arm64.zip",
-        "sha256": "3a6a6c406d240dad7c06a739bf9ff2d8eda42f39f9751eaf127b4b10680fa270",
-        "size": 1862986
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.4/ipynb-windows-arm64.zip",
+        "sha256": "702603bdb98b69d8f68a1908dfa6c6d368e471e32f44c5bb2b230ee6d7081632",
+        "size": 1947109
       },
       "windows-x64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.2/ipynb-windows-x64.zip",
-        "sha256": "c7b85cc283929a0a518554b6dd58ac7644adc99b5230f4c338ba9577cd291739",
-        "size": 1990055
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.4/ipynb-windows-x64.zip",
+        "sha256": "6cce9c214ecd2517e942add9c11481dfa22c94d45ec690a0303b5b8198f7beae",
+        "size": 2078208
       }
     }
   },
