@@ -213,7 +213,7 @@ impl AgentInfo {
                 let npm = |package: &String| self.npm_ready(&folder, package);
                 Some(if program.is_file() || package.as_ref().is_some_and(npm) {
                     Readiness::Cached
-                } else if program_on_path(program_name(cmd)).is_some() {
+                } else if program_on_path(program_name(&self.id, cmd)).is_some() {
                     Readiness::OnPath
                 } else {
                     Readiness::Downloads
@@ -277,8 +277,13 @@ fn program_on_path(name: &str) -> Option<PathBuf> {
     })
 }
 
-/// The name of the program `cmd` of the registry without its folder, system and Windows extension.
-pub fn program_name(cmd: &str) -> &str {
+/// The name under which the program `cmd` of the registry agent `id` is installed, without its
+/// folder, system and Windows extension.
+pub fn program_name<'a>(id: &str, cmd: &'a str) -> &'a str {
+    // The installer of Antigravity CLI names it `agy`. `antigravity` can be the desktop editor.
+    if id == "antigravity-acp" {
+        return "agy";
+    }
     let name = cmd.rsplit(['/', '\\']).next().unwrap_or(cmd);
     let name = name
         .strip_suffix(".exe")
@@ -1099,7 +1104,7 @@ fn install(
         return Ok(launch);
     }
     if !allow_install {
-        return program_on_path(program_name(cmd))
+        return program_on_path(program_name(id, cmd))
             .map(start)
             .ok_or(PrepareError::NeedsInstall);
     }

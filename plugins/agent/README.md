@@ -254,7 +254,7 @@ empty, so a key from the environment is not used by accident.
 The plugin loads the list of agents from `cdn.agentclientprotocol.com` in the background, at most
 once a day, and downloads the icon of each agent into the `.winc-agents/icons` folder inside the
 plugin folder.
-When the program of an agent, such as `opencode`, `codex` or `gemini`, is already on the `PATH`, the
+When the program of an agent, such as `opencode`, `codex`, `gemini` or `agy` for Antigravity, is already on the `PATH`, the
 plugin uses that one, also when `npm install -g` put it there. An agent that speaks the protocol
 itself starts at once and nothing is downloaded. Claude Code, Codex and pi need an adapter, which is an npm
 package. The plugin then installs only the adapter and lets it run your `claude`, `codex` or `pi`,

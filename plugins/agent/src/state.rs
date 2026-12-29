@@ -448,6 +448,10 @@ pub struct State {
     pub next_id: u64,
     pub dirty: Vec<Dirty>,
     pub flushing: bool,
+    /// The reply that was sent to the page last and when its next text may follow.
+    pub text_due: Option<(u64, Instant)>,
+    /// Texts that wait for that time.
+    pub late: Vec<Dirty>,
 }
 
 impl State {
@@ -525,6 +529,8 @@ impl State {
             next_id: 0,
             dirty: Vec::new(),
             flushing: false,
+            text_due: None,
+            late: Vec::new(),
         }
     }
 

@@ -5,6 +5,8 @@ use super::*;
 
 /// The most characters of the description of an option that shows behind its name.
 const SHORT_NOTE: usize = 24;
+/// The most characters of the chosen option in the row below the input.
+const MAX_LABEL: usize = 18;
 
 /// The button of the speed of the model. A click chooses the next speed, and the first one after
 /// the last. The icon is an outline for the first speed, filled for the second and doubled above.
@@ -48,7 +50,7 @@ fn selects_node(state: &State) -> Value {
 /// Splits an option display name into `(clean_label, optional_group)`.
 ///
 /// Strips redundant leading prefixes like `"Thinking: "` across every option of a choice, and
-/// extracts trailing parenthetical provider suffixes like `"claude-opus-4-7 (anyrouter)"` into
+/// extracts the provider of a model like `"claude-opus-4-7 (anyrouter)"` or `"openai/gpt-5"` into
 /// native dropdown groups.
 fn split_option(raw: &str, category: Option<&str>, choice_name: &str) -> (String, Option<String>) {
     let mut text = raw.trim();
@@ -62,15 +64,36 @@ fn split_option(raw: &str, category: Option<&str>, choice_name: &str) -> (String
             text = rest.trim();
         }
     }
-    if let Some(body) = text.strip_suffix(')')
-        && let Some((head, group)) = body.rsplit_once(" (")
-    {
+    let suffix = (text
+        .strip_suffix(')')
+        .and_then(|body| body.rsplit_once(" (")))
+    .or_else(|| text.strip_suffix('）')?.rsplit_once('（'));
+    if let Some((head, group)) = suffix {
         let (head, group) = (head.trim(), group.trim());
         if !head.is_empty() && !group.is_empty() {
             return (head.to_owned(), Some(group.to_owned()));
         }
     }
+    if category == Some("model")
+        && let Some((group, head)) = text.rsplit_once('/')
+        && !head.is_empty()
+        && !group.is_empty()
+        && !group.ends_with(' ')
+    {
+        return (head.to_owned(), Some(group.to_owned()));
+    }
     (text.to_owned(), None)
+}
+
+/// The label of the chosen option in the row below the input. The tooltip has it in full.
+fn short_label(label: &str, category: Option<&str>) -> String {
+    let words = ["permissions", "mode"];
+    let short = (label.rsplit_once(' '))
+        .filter(|(_, last)| {
+            category == Some("mode") && words.iter().any(|word| last.eq_ignore_ascii_case(word))
+        })
+        .map_or(label, |(head, _)| head);
+    cut_line(short, MAX_LABEL)
 }
 
 fn select_node(at: usize, choice: &Choice) -> Value {
@@ -103,7 +126,7 @@ fn select_node(at: usize, choice: &Choice) -> Value {
         .enumerate()
         .map(|(index, (label, group))| {
             let shown = if current == Some(index) {
-                cut_line(&label, 24)
+                short_label(&label, choice.category.as_deref())
             } else {
                 // A short note, such as the price of a model, helps to choose. A sentence would
                 // widen the list.
