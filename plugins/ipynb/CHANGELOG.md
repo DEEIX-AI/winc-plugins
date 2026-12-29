@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0
+
+- The variables panel groups variables by kind and shows the content of an open row below it. Arrays,
+  Series and DataFrames appear as a grid with buttons to move through rows and columns.
+
 ## 1.0.1
 
 - Open an empty `.ipynb` file as a new notebook with one code cell instead of reporting invalid JSON.
