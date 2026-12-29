@@ -86,8 +86,6 @@ pub struct Memory {
     pub sessions: Vec<Saved>,
     /// The agents for which each MCP server is switched off. [`ALL_AGENTS`] stands for all.
     mcp_off: BTreeMap<String, BTreeSet<String>>,
-    /// Whether tool permission requests are automatically approved by the client.
-    pub bypass_permissions: bool,
 }
 
 const ALL_AGENTS: &str = "*";
@@ -155,7 +153,6 @@ impl Memory {
             .collect();
         Some(Self {
             mcp_off,
-            bypass_permissions: value["bypassPermissions"].as_bool().unwrap_or(false),
             provider: value["provider"].as_str().map(str::to_owned),
             customs,
             choices,
@@ -191,7 +188,6 @@ impl Memory {
             })).collect::<Vec<_>>(),
             "choices": choices,
             "mcpOff": self.mcp_off,
-            "bypassPermissions": self.bypass_permissions,
             "sessions": self.sessions.iter().map(|saved| json!({
                 "id": saved.id,
                 "agent": saved.agent,

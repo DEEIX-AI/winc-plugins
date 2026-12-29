@@ -110,6 +110,7 @@ fn connect_with(ctx: &Ctx, allow_install: bool) {
         state.launch = None;
         state.auth.clear();
         state.choices.clear();
+        state.bypass = false;
         state.usage = None;
         state.commands.clear();
         answer_cancelled(waiting);
@@ -410,6 +411,7 @@ pub fn dispose(ctx: &Ctx) {
         let turn = state.session.take().filter(|_| working);
         state.auth.clear();
         state.choices.clear();
+        state.bypass = false;
         state.usage = None;
         state.commands.clear();
         state.launch = None;
@@ -833,9 +835,13 @@ pub fn set_choice(ctx: &Ctx, at: usize, value_at: usize) {
                                 }
                             }
                         }
-                        state
-                            .memory
-                            .update(|memory| memory.remember(&provider_id, &choice.id, &value));
+                        // The mode decides what the agent may do unasked, so it holds for one
+                        // chat only.
+                        if choice.category.as_deref() != Some("mode") {
+                            state
+                                .memory
+                                .update(|memory| memory.remember(&provider_id, &choice.id, &value));
+                        }
                     }
                     Err(error) => {
                         if let Some(known) = state

@@ -34,7 +34,7 @@ use self::background::message_parts;
 pub use self::chat::{animating, tick_node, unused};
 use self::chat::{center_shown, chat_compact, chat_empty, chat_id, chat_node, text_node};
 pub use self::chat::{show_earlier, show_latest};
-pub use self::composer::bypass_option_index;
+pub use self::composer::{BYPASS, bypass_entry};
 use self::composer::{actions_node, composer_node, input_look, input_node};
 pub use self::composer::{composer_open, composer_writable};
 use self::context::{context_nodes, labels};

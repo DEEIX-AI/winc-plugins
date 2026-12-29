@@ -10,53 +10,28 @@ use crate::page;
 use crate::review;
 use crate::state::{Ctx, Dirty, Prompt, answer_cancelled};
 
-/// Picks the safest allow option for client-side bypass, preferring `allow_always` then
-/// `allow_once`. Returns `None` when the agent offered no allow option.
-pub fn auto_approve_option(options: &[PermissionOption]) -> Option<&PermissionOption> {
-    options
-        .iter()
-        .find(|option| option.kind == "allow_always")
-        .or_else(|| options.iter().find(|option| option.kind == "allow_once"))
+/// The option that approves a request once. A request to change the mode and one with several such
+/// options ask for a decision, so they have none.
+fn approval(kind: &str, options: &[PermissionOption]) -> Option<String> {
+    let mut once = options.iter().filter(|option| option.kind == "allow_once");
+    let option = once.next().filter(|_| kind != "switch_mode")?;
+    once.next().is_none().then(|| option.id.clone())
 }
 
-/// Immediately approves any permission prompts currently waiting in `ctx`.
-pub fn approve_pending(ctx: &Ctx) {
-    let approved: Vec<(std::sync::mpsc::Sender<Option<String>>, String, Dirty)> = {
+/// Switches whether the plugin approves the requests of this chat, also those that wait.
+pub fn set_bypass(ctx: &Ctx, on: bool) {
+    {
         let mut state = ctx.lock();
-        let viewing = state.viewing;
-        let concise = state.concise();
-        let mut approved = Vec::new();
-        for (at, tool) in state.tools.iter_mut().enumerate() {
-            let Some(chosen) = tool
-                .prompt
-                .as_ref()
-                .and_then(|prompt| auto_approve_option(&prompt.options))
-                .map(|option| option.id.clone())
-            else {
-                continue;
-            };
-            if let Some(prompt) = tool.prompt.take() {
-                let part = if tool.owner == viewing && !concise {
-                    Dirty::Tool(at)
-                } else {
-                    Dirty::Chat
-                };
-                approved.push((prompt.answer, chosen, part));
+        state.bypass = on;
+        for tool in state.tools.iter_mut().filter(|_| on) {
+            let option =
+                (tool.prompt.as_ref()).and_then(|prompt| approval(&tool.kind, &prompt.options));
+            if let Some(prompt) = tool.prompt.take_if(|_| option.is_some()) {
+                let _ = prompt.answer.send(option);
             }
         }
-        approved
-    };
-    if approved.is_empty() {
-        return;
     }
-    let mut dirty = vec![Dirty::Status, Dirty::Actions];
-    for (answer, option_id, part) in approved {
-        let _ = answer.send(Some(option_id));
-        if !dirty.contains(&part) {
-            dirty.push(part);
-        }
-    }
-    page::touch(ctx, &dirty);
+    page::touch(ctx, &[Dirty::Chat, Dirty::Status, Dirty::Actions]);
 }
 
 /// Removes a permission request that the agent has withdrawn.
@@ -83,8 +58,8 @@ pub struct Asked {
     choice: Receiver<Option<String>>,
 }
 
-/// `session/request_permission`: the options appear on the tool call, or are auto-approved when
-/// client-side bypass is enabled.
+/// `session/request_permission`: the options appear on the tool call, unless the chat approves
+/// its requests.
 pub fn ask(ctx: &Ctx, request: &Value, params: &Value) -> Result<Asked, AcpError> {
     let Some((report, options)) = acp::permission_request(params) else {
         return Err(AcpError::new(
@@ -93,22 +68,20 @@ pub fn ask(ctx: &Ctx, request: &Value, params: &Value) -> Result<Asked, AcpError
         ));
     };
     let (answer, choice) = channel();
-    let (dirty, id, auto) = {
+    let (dirty, id) = {
         let mut state = ctx.lock();
         let Some(owner) = state.owner_of(&params["sessionId"]) else {
             return Err(AcpError::new(acp::INVALID_PARAMS, "Unknown session."));
         };
         let (at, created) = state.report_tool(owner, report);
-        let auto = state
-            .memory
-            .bypass_permissions
-            .then(|| auto_approve_option(&options).map(|option| option.id.clone()))
-            .flatten();
-        if auto.is_none() {
+        let approved = approval(&state.tools[at].kind, &options).filter(|_| state.bypass);
+        if approved.is_some() {
+            let _ = answer.send(approved);
+        } else {
             state.tools[at].prompt = Some(Prompt {
                 request: request.clone(),
                 options,
-                answer: answer.clone(),
+                answer,
             });
         }
         // The card shows at the end of the view of another session.
@@ -120,14 +93,9 @@ pub fn ask(ctx: &Ctx, request: &Value, params: &Value) -> Result<Asked, AcpError
             Dirty::Tool(at)
         };
         let id = state.tools[at].id.clone();
-        (dirty, id, auto)
+        (dirty, id)
     };
-    if let Some(option_id) = auto {
-        let _ = answer.send(Some(option_id));
-        page::touch(ctx, &[dirty]);
-    } else {
-        page::touch(ctx, &[dirty, Dirty::Status, Dirty::Actions]);
-    }
+    page::touch(ctx, &[dirty, Dirty::Status, Dirty::Actions]);
     Ok(Asked { id, choice })
 }
 
@@ -147,36 +115,24 @@ pub fn answer(ctx: &Ctx, Asked { id, choice }: &Asked) -> Value {
 
 #[cfg(test)]
 mod tests {
-    use super::auto_approve_option;
-    use crate::acp::PermissionOption;
+    use super::*;
 
-    fn opt(id: &str, kind: &str) -> PermissionOption {
-        PermissionOption {
+    #[test]
+    fn a_request_that_needs_a_decision_is_not_approved() {
+        let option = |id: &str, kind: &str| PermissionOption {
             id: id.into(),
             name: id.into(),
             kind: kind.into(),
-        }
-    }
-
-    #[test]
-    fn prefers_allow_always_then_allow_once() {
-        let options = vec![
-            opt("deny", "reject_once"),
-            opt("once", "allow_once"),
-            opt("always", "allow_always"),
+        };
+        let mut options = vec![
+            option("always", "allow_always"),
+            option("no", "reject_once"),
         ];
-        assert_eq!(
-            auto_approve_option(&options).map(|o| o.id.as_str()),
-            Some("always")
-        );
-
-        let only_once = vec![opt("deny", "reject_once"), opt("once", "allow_once")];
-        assert_eq!(
-            auto_approve_option(&only_once).map(|o| o.id.as_str()),
-            Some("once")
-        );
-
-        let only_reject = vec![opt("deny", "reject_once"), opt("never", "reject_always")];
-        assert!(auto_approve_option(&only_reject).is_none());
+        assert_eq!(approval("execute", &options), None);
+        options.push(option("once", "allow_once"));
+        assert_eq!(approval("execute", &options).as_deref(), Some("once"));
+        assert_eq!(approval("switch_mode", &options), None);
+        options.push(option("other", "allow_once"));
+        assert_eq!(approval("execute", &options), None);
     }
 }

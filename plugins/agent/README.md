@@ -331,6 +331,11 @@ plugin remembers the model, the thinking level and the speed for each agent and 
 session and again when you load a past chat. The mode holds for one chat only, so a mode without
 permission questions never carries over.
 
+For an agent without such a mode of its own, the mode dropdown ends with **Bypass**. The plugin then
+allows each request of this chat once, also one that is waiting. A request to change the mode, or
+one with several ways to allow it, still asks. An agent without modes gets a dropdown with **Ask**
+and **Bypass**.
+
 A ring beside **Send** shows how full the context of the chat is. It stays empty until the agent reports it. Hover
 over it to see the tokens in use and the most that fit.
 
