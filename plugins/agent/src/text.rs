@@ -196,3 +196,15 @@ pub const ERROR_CONNECTION: &str = "error.connection";
 pub const ERROR_FILE_CHANGED: &str = "error.fileChanged";
 pub const ERROR_NOT_TEXT: &str = "error.notText";
 pub const ERROR_OPTION: &str = "error.option";
+
+pub const MCP_SERVERS: &str = "mcp.servers";
+pub const MCP_CHECK: &str = "mcp.check";
+pub const MCP_EDIT: &str = "mcp.edit";
+pub const MCP_NONE: &str = "mcp.none";
+pub const MCP_TOOLS: &str = "mcp.tools";
+pub const MCP_UNSUITED: &str = "mcp.unsuited";
+pub const MCP_FOLDER_SERVER: &str = "mcp.folderServer";
+pub const MCP_OUTDATED: &str = "mcp.outdated";
+pub const MCP_LEFT_OUT: &str = "mcp.leftOut";
+pub const MCP_NO_VALUE: &str = "mcp.noValue";
+pub const MCP_TIMEOUT: &str = "mcp.timeout";

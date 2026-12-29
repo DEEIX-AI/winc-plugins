@@ -448,6 +448,10 @@ pub struct Capabilities {
     pub image: bool,
     /// Prompts may contain resources with their text.
     pub embedded_context: bool,
+    /// The agent reaches MCP servers by their address.
+    pub mcp_http: bool,
+    /// The same with the older transport.
+    pub mcp_sse: bool,
 }
 
 /// The session capabilities of an `initialize` result.
@@ -461,6 +465,8 @@ pub fn capabilities(init: &Value) -> Capabilities {
         close: session["close"].is_object() || session["close"] == true,
         image: caps["promptCapabilities"]["image"] == true,
         embedded_context: caps["promptCapabilities"]["embeddedContext"] == true,
+        mcp_http: caps["mcpCapabilities"]["http"] == true,
+        mcp_sse: caps["mcpCapabilities"]["sse"] == true,
     }
 }
 

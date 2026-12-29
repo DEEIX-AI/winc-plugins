@@ -11,7 +11,7 @@ use crate::chats::Chats;
 use crate::state::{Ctx, Dirty, Item, Phase, Settings, Workspace, answer_cancelled};
 use crate::store::Memory;
 use crate::{
-    actions, attach, chats, confirm, context, history, page, picker, review, session, slash,
+    actions, attach, chats, confirm, context, history, mcp, page, picker, review, session, slash,
     subagents, terminals, winc,
 };
 
@@ -328,6 +328,13 @@ impl Agent {
                 let at = *at;
                 run(ctx, move |ctx| session::set_choice(ctx, at, value));
             }
+        } else if let Some([at, agents @ ..]) = numbers(id, "mcps:")
+            .or_else(|| numbers(id, "mcpa:"))
+            .as_deref()
+        {
+            let (at, agent) = (*at, agents.first().copied());
+            let on = params["value"] == true;
+            run(ctx, move |ctx| mcp::switch(ctx, at, agent, on));
         } else if id == page::TABS && params["property"] == "selected" {
             if let Some(at) = value {
                 run(ctx, move |ctx| chats::show(ctx, at));
@@ -397,6 +404,10 @@ impl Agent {
             "cancel" => run(ctx, session::cancel_connect),
             "agentbtn" | "chooseagent" => run(ctx, session::toggle_picker),
             "history" => run(ctx, history::toggle),
+            "mcp" => run(ctx, mcp::toggle),
+            "mcpcheck" => run(ctx, mcp::check_all),
+            "mcpedit" => run(ctx, mcp::edit),
+            "mcpconnect" => run(ctx, mcp::reconnect),
             "customsave" => run(ctx, session::save_custom),
             "customcancel" => run(ctx, session::cancel_custom),
             "customremove" => run(ctx, confirm::remove_custom),
@@ -464,6 +475,8 @@ impl Agent {
         } else if let Some(agent) = id.strip_prefix("pick:") {
             let agent = agent.to_owned();
             run(ctx, move |ctx| chats::pick_agent(ctx, &agent));
+        } else if let Some([at]) = numbers(id, "mcpr:").as_deref() {
+            mcp::show_details(ctx, *at);
         } else if let Some([message, task]) = numbers(id, "bg:").as_deref() {
             let (message, task) = (*message, *task);
             run(ctx, move |ctx| actions::open_output(ctx, message, task));

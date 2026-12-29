@@ -377,11 +377,7 @@ pub fn new(ctx: &Ctx) {
 
 /// Closes the views that cover the chat without drawing it.
 fn leave_views(ctx: &Ctx) {
-    let mut state = ctx.lock();
-    state.picking = false;
-    state.history_open = false;
-    state.history_detail = None;
-    state.confirm = None;
+    session::clear_overlays(&mut ctx.lock());
 }
 
 /// Switches an empty chat to the agent `id`. Another agent gets a new chat otherwise. The entry

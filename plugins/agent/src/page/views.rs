@@ -7,7 +7,7 @@ use crate::history::{self, Day};
 const ROW_PAD: u32 = 8;
 
 /// The top bar, the confirmation that may be open, and the view.
-fn view(ctx: &Ctx, state: &State, body: Vec<Value>) -> Value {
+pub(super) fn view(ctx: &Ctx, state: &State, body: Vec<Value>) -> Value {
     let mut nodes = vec![head_node(ctx, state)];
     nodes.extend(confirm_overlay(ctx, state));
     nodes.extend(body);
@@ -256,6 +256,18 @@ fn custom_entry(ctx: &Ctx, state: &State) -> Value {
     json!({"type": "box", "id": CUSTOM_ENTRY, "children": [row]})
 }
 
+/// The entry that shows the MCP servers.
+fn servers_entry(ctx: &Ctx) -> Value {
+    json!({
+        "type": "box",
+        "id": "mcp",
+        "click": true,
+        "direction": "row",
+        "gap": 8,
+        "children": [icons::servers(), {"type": "text", "text": ctx.tr(MCP_SERVERS)}],
+    })
+}
+
 /// The nodes of the picker that depend on the search and the highlight, with their ids.
 pub fn picker_parts(ctx: &Ctx, state: &State) -> [(String, Value); 2] {
     [
@@ -289,7 +301,7 @@ pub(super) fn picker_nodes(ctx: &Ctx, state: &State) -> Value {
             picker_search(ctx, state),
             list.1,
             json!({"type": "separator", "bleed": true}),
-            custom.1,
+            json!({"type": "box", "gap": 2, "children": [custom.1, servers_entry(ctx)]}),
         ],
     )
 }

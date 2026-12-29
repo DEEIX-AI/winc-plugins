@@ -197,5 +197,16 @@
   "ui.installRetry": "重试安装",
   "ui.chooseOther": "更换智能体",
   "ui.placeholderInstall": "请先安装 {agent}",
-  "status.notInstalled": "未安装"
+  "status.notInstalled": "未安装",
+  "mcp.servers": "MCP 服务",
+  "mcp.check": "重新检查",
+  "mcp.edit": "编辑 mcp.json",
+  "mcp.none": "还没有服务",
+  "mcp.tools": "{count} 个工具",
+  "mcp.unsuited": "{agent} 不支持",
+  "mcp.folderServer": "让智能体读取当前文档、未保存的文本和此文件夹待处理的更改",
+  "mcp.outdated": "更改尚未生效",
+  "mcp.leftOut": "智能体未能使用 MCP 服务启动，已不带服务启动：{error}",
+  "mcp.noValue": "{name} 没有值",
+  "mcp.timeout": "60 秒内没有响应"
 }

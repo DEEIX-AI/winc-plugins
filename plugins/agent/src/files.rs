@@ -28,7 +28,7 @@ pub fn session_matches(ctx: &Ctx, params: &Value) -> bool {
     ctx.lock().owner_of(&params["sessionId"]).is_some()
 }
 
-fn lines(text: &str, line: Option<u64>, limit: Option<u64>) -> String {
+pub fn lines(text: &str, line: Option<u64>, limit: Option<u64>) -> String {
     if line.is_none() && limit.is_none() {
         return text.to_owned();
     }

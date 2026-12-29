@@ -305,6 +305,8 @@ pub enum Dirty {
     Attachments,
     /// The agent list of the picker.
     Picker,
+    /// The view of the MCP servers.
+    Mcp,
     /// The streamed text of an agent message or thought, by its entry id.
     Text(u64),
     Tool(usize),
@@ -353,6 +355,12 @@ pub struct State {
     pub history_open: bool,
     /// The past sessions of the history view, newest first.
     pub history: Vec<HistoryEntry>,
+    /// Whether the view of the MCP servers replaces the chat and composer.
+    pub mcp_open: bool,
+    /// The server whose details that view shows.
+    pub mcp_shown: Option<String>,
+    /// The servers that the session was opened with.
+    pub mcp_sent: Option<Value>,
     /// Whether the list of past sessions is being read.
     pub history_loading: bool,
     /// The entry of the history view whose first message is shown.
@@ -424,6 +432,8 @@ pub struct State {
     pub refocus: bool,
     /// The images attached to the message being written.
     pub attachments: Vec<Attachment>,
+    /// The images that the text of the message no longer names. They come back with their name.
+    pub unnamed: Vec<Attachment>,
     /// The code added to the message being written.
     pub context: Vec<ContextItem>,
     /// The images of the chat that Winc holds.
@@ -432,8 +442,6 @@ pub struct State {
     /// Counts the turns started, so that the watcher of an old turn ends.
     pub turn: u64,
     /// The index in `tools` of the first tool call of the running turn.
-    /// The images that the text of the message no longer names. They come back with their name.
-    pub unnamed: Vec<Attachment>,
     pub turn_tools: usize,
     /// When the agent last sent text or a tool call in the running turn.
     pub last_activity: Instant,
@@ -478,6 +486,9 @@ impl State {
             picker_at: 0,
             history_open: false,
             history: Vec::new(),
+            mcp_open: false,
+            mcp_shown: None,
+            mcp_sent: None,
             history_loading: false,
             history_detail: None,
             caps: acp::Capabilities::default(),
@@ -520,6 +531,7 @@ impl State {
             input: String::new(),
             refocus: false,
             attachments: Vec::new(),
+            unnamed: Vec::new(),
             context: Vec::new(),
             pictures: Pictures::default(),
             prompting: false,
@@ -531,7 +543,6 @@ impl State {
             send_now: None,
             paused: 0,
             stop_sent: None,
-            unnamed: Vec::new(),
             confirm: None,
             next_id: 0,
             dirty: Vec::new(),

@@ -197,5 +197,16 @@
   "ui.installRetry": "Try installing",
   "ui.chooseOther": "Choose another",
   "ui.placeholderInstall": "Install {agent} first",
-  "status.notInstalled": "Not installed"
+  "status.notInstalled": "Not installed",
+  "mcp.servers": "MCP servers",
+  "mcp.check": "Check again",
+  "mcp.edit": "Edit mcp.json",
+  "mcp.none": "No servers yet",
+  "mcp.tools": "{count} tools",
+  "mcp.unsuited": "not supported by {agent}",
+  "mcp.folderServer": "Lets agents read the open document, unsaved text and pending changes of this folder",
+  "mcp.outdated": "Changes not in use yet",
+  "mcp.leftOut": "The agent started without MCP servers: {error}",
+  "mcp.noValue": "{name} has no value",
+  "mcp.timeout": "No answer after 60 seconds"
 }

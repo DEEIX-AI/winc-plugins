@@ -249,6 +249,40 @@ history and the chosen model. A new command starts the agent of the chat you are
 that chat, as the note says. Other chats with the agent use it the next time they connect.
 **Remove** first asks, then forgets the agent and its history in the plugin and ends its chats.
 
+### MCP servers
+
+**MCP servers** below the list of agents shows the servers that every agent gets with a chat. The
+gear opens `mcp.json` in the editor, in the format that other programs use:
+
+```json
+{
+  "mcpServers": {
+    "postgres": { "command": "npx", "args": ["-y", "some-server"], "env": { "DATABASE_URL": "${DATABASE_URL}" } },
+    "issues": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ${file:~/.issues-token}" } }
+  }
+}
+```
+
+A server has a `command` with `args` and `env`, or a `url` with `headers`. The transport is HTTP
+unless `type` is `sse`. `${NAME}` stands for a variable of the environment, `${NAME:-text}` for one
+with a text for when it is not set, and `${file:path}` for the content of a file, so the file need
+not hold secrets. The file is `~/.config/winc-agent/mcp.json`, on Windows
+`%APPDATA%\winc-agent\mcp.json`.
+
+The view checks each server when it opens and when the file changes, and shows the number of its
+tools or that it failed. Servers with the transport `sse` are not checked. Choose a server to see
+its command, its tools or the error, and a switch for each agent you have used. The switch at the
+right turns it off for all agents. A server with an address that the agent does not support says so
+and is left out. Changes apply to new chats, and **Reconnect** applies them to the open one.
+
+The agent starts the programs, so for a folder on an SSH host, in WSL or in a container they run
+there. An agent that cannot start a chat with the servers starts without them, and a notice says
+why.
+
+The server `winc` is part of the plugin. It lets agents read the active document with its
+selections, a file with the changes that are not saved yet, and the list of changes you have not
+kept or rejected. It only reads, only in the open folder, and only for folders on this machine.
+
 ### API keys
 
 The plugin never stores a key. In the settings, choose a file that holds only the key. The plugin

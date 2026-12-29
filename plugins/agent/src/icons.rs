@@ -178,6 +178,12 @@ pub fn agent_small(agent: &AgentInfo) -> Value {
     })
 }
 
+/// The icon of the MCP servers beside those of [`agent_small`].
+pub fn servers() -> Value {
+    let body = r#"<rect x="2" y="2.5" width="12" height="4.5" rx="1"/><rect x="2" y="9" width="12" height="4.5" rx="1"/><path d="M4.75 4.75h.01M4.75 11.25h.01"/>"#;
+    icon(wrap(body), SMALL, "", None)
+}
+
 /// The icon of a status that fills a line of text, with a text for screen readers.
 pub fn mark(status: &str, alt: &str) -> Value {
     let (w, h) = SMALL;

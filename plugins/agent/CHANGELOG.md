@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- Show the notices about ended background tasks, which agents such as Pi and Claude Code write into a message, as a row with the name and the result. Choose the row to open the output.
+- Name an attached image in the text as `[Image 1]`. The image leaves the message when you delete its name and comes back with it.
+- Add a view of the MCP servers below the list of agents. The servers of one `mcp.json` go to every agent, each can be switched off for all agents or for one, and a check shows the tools or the error.
+- Add the MCP server `winc`, with which agents read the open document, unsaved text and pending changes of a folder on this machine.
+
 ## 1.2.0
 
 - Use the program that is already installed for every agent, on this machine, on an SSH host, in WSL and in a container. Codex and Claude Code install only the adapter and run your own `codex` and `claude` when these are new enough. An agent that `npm install -g` put on the `PATH`, such as Gemini CLI, starts at once.
