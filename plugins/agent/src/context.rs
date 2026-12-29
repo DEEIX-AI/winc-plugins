@@ -1,12 +1,13 @@
 //! Code that the user adds from the editor to the next message. Each non-empty selection of the
-//! active document becomes an item with its text and where it comes from. The agent receives an
-//! item as an embedded resource, or as text when it takes no embedded context.
+//! active document becomes an item with its text and where it comes from, and the text of the
+//! message names it. The agent receives an item as an embedded resource, or as text when it takes
+//! no embedded context.
 
 use serde_json::{Value, json};
 use winc_plugin::Cancel;
 
 use crate::actions::name_of;
-use crate::state::{ContextItem, Ctx, Dirty};
+use crate::state::{ContextItem, Ctx, Dirty, State, Workspace};
 use crate::text::*;
 use crate::winc::{self, Document, Position};
 use crate::{attach, page};
@@ -35,18 +36,22 @@ impl ContextItem {
         }
     }
 
-    /// The file name with the selected lines, such as `main.rs:12-30`, or just `main.rs` for a
-    /// whole attached file.
-    pub fn label(&self) -> String {
+    /// `name` with the selected lines, such as `main.rs:12-30`, or as it is for a whole file.
+    fn with_lines(&self, name: &str) -> String {
         if self.start.line == 0 {
-            return self.name.clone();
+            return name.to_owned();
         }
         let (first, last) = (self.start.line, self.last_line());
         if first == last {
-            format!("{}:{first}", self.name)
+            format!("{name}:{first}")
         } else {
-            format!("{}:{first}-{last}", self.name)
+            format!("{name}:{first}-{last}")
         }
+    }
+
+    /// The name of the item in the text of a message.
+    pub fn mark(&self) -> String {
+        format!("[{}]", self.label)
     }
 
     /// The URI of the selected lines or attached file. The agent runs on the machine that holds
@@ -172,6 +177,48 @@ fn caret_reference(ctx: &Ctx, document: &Document) -> Option<String> {
     Some(format!("{name}:{}", caret.line))
 }
 
+/// Lets the items follow the text of the input: one that the text no longer names leaves the
+/// message, and one that it names again comes back. The value tells whether an item did either.
+pub fn follow(state: &mut State) -> bool {
+    let input = &state.input;
+    let changed = attach::follow_names(
+        (&mut state.context, &mut state.unnamed_context),
+        MAX_ITEMS,
+        |item| input.contains(&item.mark()),
+        |item| &mut item.named,
+    );
+    state.context.sort_by_key(|item| item.id);
+    changed
+}
+
+/// Removes all items and their names from the message being written. The value tells whether
+/// there were any.
+pub fn clear(state: &mut State) -> bool {
+    state.unnamed_context.clear();
+    let items = std::mem::take(&mut state.context);
+    for item in &items {
+        state.input = attach::without(&state.input, &item.mark());
+    }
+    !items.is_empty()
+}
+
+/// Takes the items of the message `text` that is about to be sent, in the order in which it
+/// names them.
+pub fn take(state: &mut State, text: &str) -> Vec<ContextItem> {
+    text.clone_into(&mut state.input);
+    follow(state);
+    state.unnamed_context.clear();
+    let mut items = std::mem::take(&mut state.context);
+    items.sort_by_key(|item| text.find(&item.mark()).unwrap_or(usize::MAX));
+    items
+}
+
+/// The labels of the items that the message `text` does not name.
+pub fn unnamed(items: &[ContextItem], text: &str) -> Vec<String> {
+    let unnamed = items.iter().filter(|item| !text.contains(&item.mark()));
+    unnamed.map(|item| item.label.clone()).collect()
+}
+
 /// Adds the selections of the active document to the message being written, or the file and line
 /// of the caret when nothing is selected. A notice tells when there is nothing to add and why a
 /// selection is not added, once for each reason.
@@ -185,7 +232,7 @@ pub fn add_selection(ctx: &Ctx) {
         }
     };
     let mut found = false;
-    let mut added = 0;
+    let mut marks = Vec::new();
     let mut reasons: Vec<Refusal> = Vec::new();
     if let Some(document) = &document {
         for &(a, b) in &document.selections {
@@ -194,8 +241,7 @@ pub fn add_selection(ctx: &Ctx) {
             };
             found = true;
             match add(ctx, document, (a.min(b), a.max(b)), text) {
-                Ok(true) => added += 1,
-                Ok(false) => {}
+                Ok(mark) => marks.extend(mark),
                 Err(reason) if !reasons.contains(&reason) => reasons.push(reason),
                 Err(_) => {}
             }
@@ -213,25 +259,25 @@ pub fn add_selection(ctx: &Ctx) {
         }
     }
     notify_refusals(ctx, &reasons);
-    if added > 0 {
+    if !marks.is_empty() {
         page::touch(ctx, &[Dirty::Attachments]);
+        attach::append(ctx, &marks);
         // The panel may be collapsed, which Winc does not report.
         winc::notify(&ctx.host, &ctx.tr(CONTEXT_ADDED), false);
     }
 }
 
-/// Attaches dropped local text files as context chips. Returns paths that could not be attached
-/// as text files (such as directories or binaries) so the caller can fall back to inserting paths.
-pub fn add_files(ctx: &Ctx, root: &crate::state::Workspace, paths: &[String]) -> Vec<String> {
-    let mut fallback = Vec::new();
+/// Adds dropped local text files to the message being written. The value names them in the text,
+/// with the path relative to `root` for a folder or another file that is not text.
+pub fn add_files(ctx: &Ctx, root: &Workspace, paths: &[String]) -> Vec<String> {
+    let mut names = Vec::new();
     let mut reasons: Vec<Refusal> = Vec::new();
-    let mut added = 0;
-    let local = crate::state::Workspace::local("");
+    let local = Workspace::local("");
     for path in paths {
         let text = match winc::read_file(&ctx.host, &Cancel::default(), &local, (path, true)) {
             Ok(Some(text)) => text,
             _ => {
-                fallback.push(path.clone());
+                names.push(attach::name_in(root, path));
                 continue;
             }
         };
@@ -247,8 +293,7 @@ pub fn add_files(ctx: &Ctx, root: &crate::state::Workspace, paths: &[String]) ->
             (zero, zero),
             &text,
         ) {
-            Ok(true) => added += 1,
-            Ok(false) => {}
+            Ok(mark) => names.extend(mark),
             Err(reason) => {
                 if !reasons.contains(&reason) {
                     reasons.push(reason);
@@ -257,10 +302,8 @@ pub fn add_files(ctx: &Ctx, root: &crate::state::Workspace, paths: &[String]) ->
         }
     }
     notify_refusals(ctx, &reasons);
-    if added > 0 {
-        page::touch(ctx, &[Dirty::Attachments]);
-    }
-    fallback
+    page::touch(ctx, &[Dirty::Attachments]);
+    names
 }
 
 fn notify_refusals(ctx: &Ctx, reasons: &[Refusal]) {
@@ -280,14 +323,14 @@ fn notify_refusals(ctx: &Ctx, reasons: &[Refusal]) {
     }
 }
 
-/// Adds the selected `text` between `start` and `end` of `document`. The result is false when
-/// the same range of the document is already in the message.
+/// Adds the selected `text` between `start` and `end` of `document`. The result is the name of
+/// the item in the text, or `None` when the same range of the document is already in the message.
 fn add(
     ctx: &Ctx,
     document: &Document,
     (start, end): (Position, Position),
     text: &str,
-) -> Result<bool, Refusal> {
+) -> Result<Option<String>, Refusal> {
     let name = match &document.path {
         Some(path) => name_of(path),
         None => document.name.clone(),
@@ -311,7 +354,7 @@ fn add_raw(
     language: String,
     (start, end): (Position, Position),
     text: &str,
-) -> Result<bool, Refusal> {
+) -> Result<Option<String>, Refusal> {
     let mut state = ctx.lock();
     let known = |item: &ContextItem| {
         if start.line == 0 {
@@ -321,7 +364,7 @@ fn add_raw(
         }
     };
     if state.context.iter().any(known) {
-        return Ok(false);
+        return Ok(None);
     }
     if state.context.len() >= MAX_ITEMS {
         return Err(Refusal::Count);
@@ -335,7 +378,7 @@ fn add_raw(
     }
     state.next_id += 1;
     let id = state.next_id;
-    state.context.push(ContextItem {
+    let mut item = ContextItem {
         id,
         document,
         name,
@@ -344,13 +387,46 @@ fn add_raw(
         start,
         end,
         text: text.to_owned(),
-    });
-    Ok(true)
+        label: String::new(),
+        named: false,
+    };
+    item.label = free_label(&state, &item);
+    let mark = item.mark();
+    state.unnamed_context.retain(|old| old.label != item.label);
+    state.context.push(item);
+    Ok(Some(mark))
 }
 
-/// Removes the item `id` from the message being written.
+/// The label of the new `item`: its name and lines, with the path when another item of the
+/// message has the same, and with a number when that is taken too.
+fn free_label(state: &State, item: &ContextItem) -> String {
+    let path = item.path.as_deref().unwrap_or(&item.name);
+    let path = match &state.workspace {
+        Some(root) => attach::name_in(root, path),
+        None => path.to_owned(),
+    };
+    let long = item.with_lines(&path);
+    let numbered = (2..).map(|number| format!("{long} #{number}"));
+    [item.with_lines(&item.name), long.clone()]
+        .into_iter()
+        .chain(numbered)
+        .find(|label| state.context.iter().all(|item| item.label != *label))
+        .unwrap_or_default()
+}
+
+/// Removes the item `id` and its name from the message being written.
 pub fn remove(ctx: &Ctx, id: u64) {
-    ctx.lock().context.retain(|item| item.id != id);
+    let text = {
+        let mut state = ctx.lock();
+        let Some(at) = state.context.iter().position(|item| item.id == id) else {
+            return;
+        };
+        let item = state.context.remove(at);
+        state.input = attach::without(&state.input, &item.mark());
+        state.unnamed_context.push(item);
+        state.input.clone()
+    };
+    winc::set_input(&ctx.host, page::INPUT, &text);
     page::touch(ctx, &[Dirty::Attachments]);
 }
 

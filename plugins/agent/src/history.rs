@@ -98,17 +98,20 @@ pub fn day_of(now: i64, time: Option<i64>, offset: i64) -> Day {
 }
 
 /// The title of a session that starts with `text`: its first non-blank line with any appended
-/// `<selection>` / `<context>` metadata stripped (even when flattened onto one line).
+/// `<selection>`, `<file>` and `<context>` blocks stripped (even when flattened onto one line).
 pub fn title_of(text: &str) -> String {
     let cleaned = strip_context(text);
-    let cleaned = cleaned
-        .split("<selection>")
-        .next()
-        .unwrap_or(cleaned)
-        .split("<context>")
-        .next()
-        .unwrap_or(cleaned);
-    cleaned
+    let end = [
+        "<selection>",
+        "<file>\nLocation: ",
+        "<file> Location: ",
+        "<context>",
+    ]
+    .iter()
+    .filter_map(|start| cleaned.find(start))
+    .min()
+    .unwrap_or(cleaned.len());
+    cleaned[..end]
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
@@ -116,11 +119,15 @@ pub fn title_of(text: &str) -> String {
         .to_owned()
 }
 
-/// The text without the block of context that this plugin appends to each message, which is
-/// `<context>` with the lines of `session::context_block` and `</context>` at the end, and
-/// without the `<selection>` blocks of added code that come before it. Text that does not end in
-/// such a block is returned as it is.
+/// The text without the blocks that this plugin appends to a message: the added code and the
+/// context after it. Text that does not end in such a block is returned as it is.
 pub fn strip_context(text: &str) -> &str {
+    strip_added(without_context(text))
+}
+
+/// The text without the block of context at its end, which is `<context>` with the lines of
+/// `session::context_block` and `</context>`.
+fn without_context(text: &str) -> &str {
     let trimmed = text.trim_end();
     let Some(body) = trimmed.strip_suffix("\n</context>") else {
         return text;
@@ -143,18 +150,24 @@ pub fn strip_context(text: &str) -> &str {
     if next < 2 {
         return text;
     }
-    strip_selections(text[..start].trim_end())
+    text[..start].trim_end()
 }
 
-/// The text without the `<selection>` blocks of `context::ContextItem::text_block` at its end.
-fn strip_selections(mut text: &str) -> &str {
-    while let Some(body) = text.strip_suffix("\n</selection>") {
-        match body.rfind("<selection>\nLocation: ") {
-            Some(start) => text = body[..start].trim_end(),
-            None => break,
+/// The text without the blocks of `context::ContextItem::text_block` at its end.
+fn strip_added(mut text: &str) -> &str {
+    loop {
+        let start = if let Some(body) = text.strip_suffix("\n</selection>") {
+            body.rfind("<selection>\nLocation: ")
+        } else if let Some(body) = text.strip_suffix("\n</file>") {
+            body.rfind("<file>\nLocation: ")
+        } else {
+            None
+        };
+        match start {
+            Some(start) => text = text[..start].trim_end(),
+            None => return text,
         }
     }
-    text
 }
 
 /// Keeps the open session, with its title so far, among the sessions of this plugin.

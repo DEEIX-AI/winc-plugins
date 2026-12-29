@@ -79,6 +79,12 @@ A link to a file of the folder in a message opens the file, at its line when the
 the message. When nothing is selected, they put the file and the line of the caret into the input,
 such as `src/main.rs:42`.
 
+Added code gets a name at the end of the text, such as `[main.rs:12-30]`, which you can move and
+write about, and a button above the input whose tooltip shows its first lines. Code leaves the
+message when you delete its name or choose the button, and comes back when you undo that or write
+the name again. The agent gets the code in the order in which your text names it. A second file
+with the same name and lines is named by its path.
+
 With **Concise chat** in the settings, the chat leaves out thoughts and tool calls and ends with
 the current tool call or **Thinking** while the agent works. Messages, subagents, permission requests and the changed files still show.
 
@@ -129,8 +135,9 @@ more.
 
 When the agent says it accepts images, an attach button appears left of the dropdowns beside
 **Send**. There are four ways to attach an image. Paste an image from the clipboard into the
-input. Drag image files from the file manager or the file tree onto the input. Other files that you
-drop there add their path to the text, relative to the folder, when the folder is on this machine.
+input. Drag image files from the file manager or the file tree onto the input. When the folder is on this
+machine, text files that you drop there are added like code, and other items add their path to the
+text, relative to the folder.
 Choose the attach
 button to open the file chooser for PNG, JPEG, GIF and WebP files, where several files can be
 chosen. Or right-click an image file in the file tree, or its tab, and choose **Attach to Agent

@@ -925,9 +925,9 @@ fn begin(state: &mut State, draft: Draft) -> Result<Turn, Draft> {
     if !text.is_empty() || !images.is_empty() || !context.is_empty() {
         state.items.push(Item::User(text.clone()));
     }
-    if !context.is_empty() {
-        let labels = context.iter().map(ContextItem::label).collect();
-        state.items.push(Item::Context(labels));
+    let unnamed = context::unnamed(context, text);
+    if !unnamed.is_empty() {
+        state.items.push(Item::Context(unnamed));
     }
     for image in images {
         let pic = image.pic.clone();
@@ -1107,8 +1107,8 @@ pub fn send(ctx: &Ctx, text: &str) {
             return;
         }
         let images = attach::take(&mut state, &mut text);
+        let context = context::take(&mut state, &text);
         state.input.clear();
-        let context = std::mem::take(&mut state.context);
         if state.phase == Phase::Ready && !state.prompting {
             match begin(&mut state, (text, images, context)) {
                 Ok(turn) => Some(turn),
