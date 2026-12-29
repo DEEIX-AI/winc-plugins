@@ -80,7 +80,7 @@ the message. When nothing is selected, they put the file and the line of the car
 such as `src/main.rs:42`.
 
 With **Concise chat** in the settings, the chat leaves out thoughts and tool calls and ends with
-**Thinking** while the agent works. Messages, subagents, permission requests and the changed files still show.
+the current tool call or **Thinking** while the agent works. Messages, subagents, permission requests and the changed files still show.
 
 Each tool call is one row with its icon, title, line counts and status. A command is shown in
 coloured monospaced text, and its output in muted monospaced text. Choose a row with an arrow to show or hide its details. The details show what the row
