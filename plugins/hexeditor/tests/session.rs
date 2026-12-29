@@ -762,3 +762,60 @@ fn a_large_change_set_after_a_delete_streams_the_new_size() {
         assert!(data.iter().all(|&byte| byte == b'A'));
     }
 }
+
+#[test]
+fn a_single_hex_digit_replaces_the_start_of_a_selection() {
+    let mut winc = Winc::open("selection-digit", vec![0x00, 0x00]);
+    let mut events = vec![];
+    events.extend((0..2).map(|_| shift_key("ArrowRight")));
+    events.push(key("A"));
+    winc.picture(events, 1200, 800, 1.0);
+    winc.picture(vec![key("B")], 1200, 800, 1.0);
+    assert_eq!(winc.save(), true);
+    assert_eq!(
+        winc.last_edits(),
+        &json!([{"offset": 0, "length": 1, "base64": "qw=="}])
+    );
+    assert_eq!(winc.disk, [0xAB, 0x00]);
+}
+
+#[test]
+fn wheel_scrolling_stays_put_and_hides_the_offscreen_caret() {
+    let mut winc = Winc::open("wheel", sample_disk());
+    winc.picture(vec![], 1200, 300, 1.0);
+    winc.focus(json!(NODE));
+    let top = winc.picture(vec![], 1200, 300, 1.0);
+    assert!(has_colour(&top, CARET));
+
+    let scrolled = winc.picture(
+        vec![json!({"type": "wheel", "dy": 400.0, "modifiers": []})],
+        1200,
+        300,
+        1.0,
+    );
+    assert!(!has_colour(&scrolled, CARET));
+    let held = winc.picture(vec![], 1200, 300, 1.0);
+    assert_eq!(held, scrolled);
+    assert_ne!(scrolled, top);
+}
+
+#[test]
+fn deleting_a_selection_larger_than_the_block_cache_is_refused() {
+    let size = (64 * (64 << 10) + 1) as usize;
+    let mut winc = Winc::open("large-delete", vec![0u8; size]);
+    let reply = winc.inline(vec![edit("selectAll"), key("Delete")], 1200, 800);
+    assert!(reply.get("result").is_some(), "{reply}");
+    assert!(
+        winc.notices.iter().any(|notice| notice["level"] == "error"),
+        "{:?}",
+        winc.notices
+    );
+    assert!(!winc.dirty);
+    assert!(
+        winc.reads
+            .iter()
+            .all(|read| read["length"].as_u64().unwrap_or(0) <= 64 << 10),
+        "{:?}",
+        winc.reads
+    );
+}

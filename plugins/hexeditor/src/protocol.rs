@@ -42,7 +42,8 @@ const PROBE_INTERVAL: Duration = Duration::from_millis(200);
 pub fn fault_key(fault: Fault) -> &'static str {
     match fault {
         Fault::Method => "unsupported",
-        Fault::Invalid | Fault::Readonly => "invalid",
+        Fault::Invalid => "invalid",
+        Fault::Readonly => "readonly",
         Fault::Limit => "limit",
         Fault::Stale => "conflictError",
         Fault::Busy => "busy",
@@ -226,6 +227,14 @@ fn save_mode(body: usize, size: u64, body_limit: usize, inline_file: u64) -> Sav
     } else {
         SaveMode::TooLarge
     }
+}
+
+/// The disk blocks a content range spans, at most.
+fn blocks_spanned(range: &Range<u64>) -> u64 {
+    if range.start >= range.end {
+        return 0;
+    }
+    (range.end - 1) / model::BLOCK - range.start / model::BLOCK + 1
 }
 
 /// The byte length of the JSON array `patch_edits` would produce.
@@ -415,11 +424,16 @@ impl Plugin {
         range: Range<u64>,
         cancel: &Cancel,
     ) -> Result<(), RpcError> {
+        let mut loads = 0usize;
         loop {
             let Some(block) = mount.doc.missing_block(range.clone()) else {
                 return Ok(());
             };
+            if loads >= model::KEPT {
+                return Err(Fault::Limit.into());
+            }
             self.load_block(host, tab, mount, block, cancel)?;
+            loads += 1;
             cancel.check()?;
         }
     }
@@ -517,6 +531,14 @@ impl Plugin {
                     return Ok(());
                 }
                 if selection > 1 {
+                    if digits.len() == 1 {
+                        let at = range.start;
+                        self.ensure_loaded(host, tab, mount, at..at + 1, cancel)?;
+                        mount.doc.move_to(at, false);
+                        mount.doc.nibble = Nibble::High;
+                        mount.doc.type_nibbles(&digits);
+                        return Ok(());
+                    }
                     let bytes: Vec<u8> = digits
                         .as_chunks::<2>()
                         .0
@@ -626,6 +648,13 @@ impl Plugin {
                 let backspace = key == "Backspace";
                 let range = mount.doc.selection();
                 if range.end - range.start > 1 {
+                    if blocks_spanned(&range) > model::KEPT as u64 {
+                        host.notify(
+                            "winc/notify",
+                            json!({"message": host.tr("deleteLarge"), "level": "error"}),
+                        );
+                        return Ok(());
+                    }
                     let start = range.start;
                     self.ensure_loaded(host, tab, mount, range.clone(), cancel)?;
                     if mount.doc.delete(range) {
@@ -877,11 +906,13 @@ impl Plugin {
             let mut layout = fit(mount.doc.size);
             let mut layout_size = mount.doc.size;
             let mut clipboard: Option<String> = None;
+            let mut follow = false;
             for event in events {
                 if mount.doc.size != layout_size {
                     layout_size = mount.doc.size;
                     layout = fit(layout_size);
                 }
+                let before = (mount.doc.head, mount.doc.size);
                 match event["type"].as_str().unwrap_or_default() {
                     "down" => {
                         mount.focused = true;
@@ -931,15 +962,19 @@ impl Plugin {
                     "cancel" => {}
                     _ => {}
                 }
+                if (mount.doc.head, mount.doc.size) != before {
+                    follow = true;
+                }
                 cancel.check()?;
             }
             let rows = layout.rows().max(1);
-            // Keep the cursor row visible.
-            let row = mount.doc.head / ROW;
-            if row < mount.line {
-                mount.line = row;
-            } else if row >= mount.line + rows {
-                mount.line = row + 1 - rows;
+            if follow {
+                let row = mount.doc.head / ROW;
+                if row < mount.line {
+                    mount.line = row;
+                } else if row >= mount.line + rows {
+                    mount.line = row + 1 - rows;
+                }
             }
             let last_row = mount.doc.size.div_ceil(ROW).saturating_sub(1);
             mount.line = mount.line.min(last_row);

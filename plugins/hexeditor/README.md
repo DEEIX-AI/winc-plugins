@@ -40,6 +40,7 @@ reads it in blocks. Writes only happen during a save, with the save token Winc g
 
 - A patch fits about 1 MiB of request body; larger change sets are streamed in whole-file chunks up
   to Winc's 16 MiB inline limit, and beyond that are refused rather than partially written.
-- Paste is limited to 256 KiB, and copy to 256 KiB (32 KiB when the frame is inline).
+- Paste is limited to 256 KiB, and copy to 256 KiB (32 KiB when the frame is inline). Deleting a
+  selection larger than the block cache (about 4 MiB) is refused.
 - The block cache holds 64 blocks of 64 KiB; larger files are read as you scroll.
 - Character spacing can differ slightly when the platform monospace fallback is used.

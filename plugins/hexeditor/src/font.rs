@@ -379,7 +379,7 @@ mod tests {
             );
         }
         // And the resolved face really is the one asked for.
-        if let Some(font) = font_at(Some("Menlo"), 16.0) {
+        if let Some(font) = Font::from_family("Menlo", 16.0) {
             let face = font.face();
             let family = names(&face).map(|(family, _)| family);
             assert_eq!(family.as_deref(), Some("Menlo"));

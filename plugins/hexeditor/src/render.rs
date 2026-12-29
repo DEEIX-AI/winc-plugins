@@ -424,6 +424,11 @@ pub fn draw(frame: &mut Frame, scene: &Scene, font: &Font, line_height: f32) -> 
     let last_row = scene.size.div_ceil(ROW).saturating_sub(1);
     let rows = layout.rows();
     let ascii_fits = layout.ascii_fits();
+    let column = if ascii_fits {
+        scene.column
+    } else {
+        Column::Hex
+    };
     for row in scene.line..(scene.line + rows).min(last_row + 1) {
         let index = row - scene.line;
         if layout.row_top(index) >= frame.height as f32 {
@@ -450,7 +455,7 @@ pub fn draw(frame: &mut Frame, scene: &Scene, font: &Font, line_height: f32) -> 
             let at = start + i as u64;
             let selected = selection.start <= at && at < selection.end;
             if selected && (scene.focused || multi) {
-                let (sx, sw) = if scene.column == Column::Hex {
+                let (sx, sw) = if column == Column::Hex {
                     (layout.hex_at(at), 2.0 * layout.cell)
                 } else {
                     (layout.ascii_at(at), layout.cell)
@@ -463,7 +468,7 @@ pub fn draw(frame: &mut Frame, scene: &Scene, font: &Font, line_height: f32) -> 
                     scene.colors.selection,
                 );
                 if ascii_fits {
-                    let (other_x, other_w) = if scene.column == Column::Hex {
+                    let (other_x, other_w) = if column == Column::Hex {
                         (layout.ascii_at(at), layout.cell)
                     } else {
                         (layout.hex_at(at), 2.0 * layout.cell)
@@ -507,9 +512,13 @@ pub fn draw(frame: &mut Frame, scene: &Scene, font: &Font, line_height: f32) -> 
         }
     }
     if scene.focused {
-        let cell = layout.cursor_rect(scene.head, scene.nibble, scene.column, scene.line);
-        let (cx, cy, cw, ch) = layout.caret(cell);
-        frame.rect(cx, cy, cw, ch, scene.colors.caret);
+        let head_row = scene.head / ROW;
+        let last_visible = (scene.line + rows).min(last_row + 1);
+        if head_row >= scene.line && head_row < last_visible {
+            let cell = layout.cursor_rect(scene.head, scene.nibble, column, scene.line);
+            let (cx, cy, cw, ch) = layout.caret(cell);
+            frame.rect(cx, cy, cw, ch, scene.colors.caret);
+        }
     }
     layout
 }
@@ -731,6 +740,55 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_hidden_ascii_column_draws_the_selection_and_caret_in_hex() {
+        let font = font();
+        let (width, height) = (300u32, 120u32);
+        let mut doc = Document::new(64);
+        doc.store_block(0, vec![0x41; 64]);
+        let mut rows = vec![0u8; 64];
+        doc.shown(0, &mut rows);
+        let caret = [255, 0, 255];
+        let selection = [179, 215, 255];
+        let colors = Colors {
+            caret,
+            ..Colors::default()
+        };
+        let mut rgba = blank(width, height, colors.background);
+        let mut frame = Frame {
+            rgba: &mut rgba,
+            width,
+            height,
+        };
+        let scene = Scene {
+            rows: &rows,
+            size: 64,
+            selection: 0..1,
+            head: 0,
+            nibble: Nibble::High,
+            colors,
+            column: Column::Ascii,
+            line: 0,
+            missing: &[],
+            focused: true,
+        };
+        let layout = draw(&mut frame, &scene, &font, font.line_height);
+        assert!(!layout.ascii_fits());
+        let (mut caret_seen, mut selection_seen) = (false, false);
+        for (i, pixel) in rgba.as_chunks::<4>().0.iter().enumerate() {
+            let x = (i % width as usize) as f32;
+            if pixel[..3] == caret {
+                caret_seen = true;
+                assert!(x < layout.ascii_x);
+            }
+            if pixel[..3] == selection {
+                selection_seen = true;
+                assert!(x < layout.ascii_x);
+            }
+        }
+        assert!(caret_seen && selection_seen);
     }
 }
 

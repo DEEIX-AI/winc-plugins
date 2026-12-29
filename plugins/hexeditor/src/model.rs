@@ -161,6 +161,11 @@ impl Document {
         self.blocks.clear();
         self.lru.clear();
         self.join_typing = false;
+        for batch in self.undo.iter_mut().chain(self.redo.iter_mut()) {
+            for splice in batch {
+                splice.disk = None;
+            }
+        }
     }
 
     fn clamp_cursor(&mut self) {
@@ -824,8 +829,11 @@ impl Document {
         self.anchor = cursor;
         self.nibble = half;
         let join = self.join_typing;
+        let changed = !changes.is_empty();
         self.seal(changes, join);
-        self.join_typing = true;
+        if changed {
+            self.join_typing = true;
+        }
         written
     }
 
@@ -864,8 +872,11 @@ impl Document {
         self.head = at.min(self.size - 1);
         self.anchor = self.head;
         let join = self.join_typing;
+        let changed = !changes.is_empty();
         self.seal(changes, join);
-        self.join_typing = true;
+        if changed {
+            self.join_typing = true;
+        }
         written
     }
 
@@ -1117,6 +1128,35 @@ mod tests {
         assert_eq!(d.head, 2);
         d.undo();
         assert!(!d.is_dirty());
+    }
+
+    #[test]
+    fn no_op_typing_does_not_join_or_keep_redo() {
+        let mut d = loaded(vec![0; 2]);
+        d.type_bytes(b"A");
+        d.move_to(1, false);
+        d.type_bytes(b"B");
+        d.undo();
+        assert_eq!(d.edits.len(), 1);
+        d.move_to(0, false);
+        assert_eq!(d.type_bytes(b"A"), 1);
+        d.type_bytes(b"C");
+        assert_eq!(d.undo.len(), 2);
+        assert!(!d.redo());
+    }
+
+    #[test]
+    fn undo_after_rebase_keeps_the_old_value_as_an_edit() {
+        let mut d = loaded(vec![0xAA]);
+        d.overwrite(0, &[0xBB]);
+        d.rebase();
+        d.undo();
+        assert!(d.is_dirty());
+        let runs = d.runs();
+        assert_eq!(runs.len(), 1);
+        assert_eq!((runs[0].offset, runs[0].length), (0, 1));
+        assert_eq!(runs[0].data, [0xAA]);
+        assert_eq!(shown(&d, 0, 1), [0xAA]);
     }
 
     #[test]
