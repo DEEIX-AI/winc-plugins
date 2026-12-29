@@ -332,16 +332,21 @@ pub fn show(ctx: &Ctx, at: usize) {
         chats.active = at;
         chats.shown()
     };
-    let tab_ctx = ctx.with(state);
-    let lazy_connect = {
-        let s = tab_ctx.lock();
-        s.phase == Phase::Idle && s.resume.is_some()
+    let ctx = ctx.with(state);
+    wake(&ctx);
+    draw(&ctx);
+    save_open_tabs(&ctx);
+}
+
+/// Starts the agent of a restored tab when it is shown for the first time.
+fn wake(ctx: &Ctx) {
+    let asleep = {
+        let state = ctx.lock();
+        state.phase == Phase::Idle && state.resume.is_some()
     };
-    if lazy_connect {
-        session::connect(&tab_ctx);
+    if asleep {
+        session::connect(ctx);
     }
-    draw(&tab_ctx);
-    save_open_tabs(&tab_ctx);
 }
 
 /// Collects non-empty tabs from `states` and writes them to `Memory` when changed.
@@ -619,6 +624,7 @@ pub fn close(ctx: &Ctx) {
     };
     // The last chat stays, so nothing asks whether to close it.
     next.lock().confirm = None;
+    wake(&next);
     draw(&next);
     discard(ctx);
     // The changes that only this chat knows can still be reviewed.
