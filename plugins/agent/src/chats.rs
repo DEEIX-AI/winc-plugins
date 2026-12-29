@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
 use crate::agents;
+use crate::attach;
 use crate::history;
 use crate::page;
 use crate::review;
@@ -376,11 +377,7 @@ pub fn new(ctx: &Ctx) {
 
 /// Closes the views that cover the chat without drawing it.
 fn leave_views(ctx: &Ctx) {
-    let mut state = ctx.lock();
-    state.picking = false;
-    state.history_open = false;
-    state.history_detail = None;
-    state.confirm = None;
+    session::clear_overlays(&mut ctx.lock());
 }
 
 /// Switches an empty chat to the agent `id`. Another agent gets a new chat otherwise. The entry
@@ -485,7 +482,7 @@ fn discard(ctx: &Ctx) {
     session::dispose(ctx);
     let waiting = {
         let mut state = ctx.lock();
-        state.attachments.clear();
+        attach::clear(&mut state);
         state.reset_chat()
     };
     answer_cancelled(waiting);

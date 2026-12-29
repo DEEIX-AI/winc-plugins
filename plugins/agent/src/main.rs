@@ -2,13 +2,16 @@ mod acp;
 mod actions;
 mod agents;
 mod attach;
+mod background;
 mod chats;
 mod confirm;
 mod context;
 mod diffstat;
 mod files;
+mod folder_server;
 mod history;
 mod icons;
+mod mcp;
 mod page;
 mod permission;
 mod picker;
@@ -36,6 +39,13 @@ fn fault_key(fault: Fault) -> &'static str {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some(folder_server::PROXY) {
+        if let Err(error) = folder_server::proxy() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let messages = Messages::new(
         &[
             ("en-US", include_str!("../locales/en-US.json")),

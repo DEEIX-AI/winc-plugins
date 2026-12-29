@@ -1,11 +1,13 @@
 //! The nodes of the Agent page and the messages that draw and update them.
 
+mod background;
 mod chat;
 mod composer;
 mod context;
 mod dock;
 mod head;
 mod images;
+mod servers;
 mod subagents;
 mod tools;
 mod views;
@@ -28,6 +30,7 @@ use crate::store::Custom;
 use crate::text::*;
 use crate::winc;
 
+use self::background::message_parts;
 pub use self::chat::{animating, tick_node, unused};
 use self::chat::{center_shown, chat_compact, chat_empty, chat_id, chat_node, text_node};
 pub use self::chat::{show_earlier, show_latest};
@@ -39,6 +42,7 @@ pub use self::head::custom_setup_shown;
 use self::head::{center_node, head_node, save_node};
 pub use self::images::release as release_images;
 use self::images::{attachments_node, message_image, queued_images, tool_images};
+use self::servers::{server_nodes, servers_node};
 use self::subagents::{subagent_bar, subagent_name, subagent_row};
 pub use self::tools::command_of;
 use self::tools::tool_node;
@@ -65,6 +69,7 @@ const PLAN: &str = "plan";
 pub const COMPOSER: &str = "composer";
 const ACTIONS: &str = "actions";
 const ATTACHMENTS: &str = "attachments";
+const SERVERS: &str = "servers";
 const SAVE: &str = "customsave";
 const VIEW: &str = "view";
 const CHANGES: &str = "cb";
@@ -119,6 +124,8 @@ const FILE_WIDTH: usize = 34;
 const OPTION_WIDTH: usize = 26;
 /// Characters of a command line in the single-line summary row of a tool call.
 const COMMAND_WIDTH: usize = 30;
+/// Display width of the name of a background task.
+const NAME_WIDTH: usize = 48;
 /// How long changes are collected before the page is updated.
 const FLUSH_DELAY: Duration = Duration::from_millis(50);
 /// The longest time between two updates of a reply that is being written.
@@ -147,6 +154,8 @@ pub fn render(ctx: &Ctx) {
             picker_nodes(ctx, &state)
         } else if state.history_open {
             history_nodes(ctx, &state)
+        } else if state.mcp_open {
+            server_nodes(ctx, &state)
         } else if let Some(at) = state.viewing {
             subagent_nodes(ctx, &state, at)
         } else {
@@ -180,7 +189,7 @@ pub fn render(ctx: &Ctx) {
 
 /// Whether a view replaces the chat and the composer: the picker or the history.
 pub fn overlay(state: &State) -> bool {
-    state.picking || state.history_open
+    state.picking || state.history_open || state.mcp_open
 }
 
 /// Whether anything replaces the chat and the composer: a view or a subagent.
@@ -272,11 +281,17 @@ fn flush_nodes(ctx: &Ctx) {
                     if !covered(&state) && state.plan_open {
                         push(DOCK.to_owned(), dock_node(ctx, &state));
                     }
+                    if state.mcp_open {
+                        push(SERVERS.to_owned(), servers_node(ctx, &state));
+                    }
                 }
                 Dirty::Picker if state.picking => {
                     for (id, node) in picker_parts(ctx, &state) {
                         push(id, node);
                     }
+                }
+                Dirty::Mcp if state.mcp_open => {
+                    push(SERVERS.to_owned(), servers_node(ctx, &state));
                 }
                 _ if overlay(&state) => continue,
                 Dirty::Chat => {

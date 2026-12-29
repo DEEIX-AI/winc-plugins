@@ -231,6 +231,10 @@ pub enum Confirm {
 /// An image that the user attached to the message being written.
 pub struct Attachment {
     pub id: u64,
+    /// The number that the text of the message names the image by.
+    pub number: usize,
+    /// Whether Winc has sent a text of the input that names the image.
+    pub named: bool,
     pub name: String,
     pub pic: Pic,
     pub mime: &'static str,
@@ -301,6 +305,8 @@ pub enum Dirty {
     Attachments,
     /// The agent list of the picker.
     Picker,
+    /// The view of the MCP servers.
+    Mcp,
     /// The streamed text of an agent message or thought, by its entry id.
     Text(u64),
     Tool(usize),
@@ -349,6 +355,12 @@ pub struct State {
     pub history_open: bool,
     /// The past sessions of the history view, newest first.
     pub history: Vec<HistoryEntry>,
+    /// Whether the view of the MCP servers replaces the chat and composer.
+    pub mcp_open: bool,
+    /// The server whose details that view shows.
+    pub mcp_shown: Option<String>,
+    /// The servers that the session was opened with.
+    pub mcp_sent: Option<Value>,
     /// Whether the list of past sessions is being read.
     pub history_loading: bool,
     /// The entry of the history view whose first message is shown.
@@ -420,6 +432,8 @@ pub struct State {
     pub refocus: bool,
     /// The images attached to the message being written.
     pub attachments: Vec<Attachment>,
+    /// The images that the text of the message no longer names. They come back with their name.
+    pub unnamed: Vec<Attachment>,
     /// The code added to the message being written.
     pub context: Vec<ContextItem>,
     /// The images of the chat that Winc holds.
@@ -472,6 +486,9 @@ impl State {
             picker_at: 0,
             history_open: false,
             history: Vec::new(),
+            mcp_open: false,
+            mcp_shown: None,
+            mcp_sent: None,
             history_loading: false,
             history_detail: None,
             caps: acp::Capabilities::default(),
@@ -514,6 +531,7 @@ impl State {
             input: String::new(),
             refocus: false,
             attachments: Vec::new(),
+            unnamed: Vec::new(),
             context: Vec::new(),
             pictures: Pictures::default(),
             prompting: false,
@@ -841,7 +859,8 @@ impl State {
             .iter()
             .flat_map(|tool| &tool.pics)
             .for_each(&mut note);
-        self.attachments.iter().for_each(|image| note(&image.pic));
+        let attached = self.attachments.iter().chain(&self.unnamed);
+        attached.for_each(|image| note(&image.pic));
         self.queue
             .iter()
             .flat_map(|queued| &queued.images)

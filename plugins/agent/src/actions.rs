@@ -3,9 +3,10 @@
 use winc_plugin::Cancel;
 
 use crate::acp::Content;
+use crate::background;
 use crate::page;
 use crate::review;
-use crate::state::{Ctx, Dirty};
+use crate::state::{Ctx, Dirty, Item};
 use crate::text::{ERROR_NO_TERMINAL, ERROR_PASTE, UI_CHOOSE_TERMINAL};
 use crate::winc;
 
@@ -64,6 +65,22 @@ pub fn open_link(ctx: &Ctx, url: &str) {
     let (path, line) = link_target(url);
     if let Some(file) = place.resolve(&place.join(&percent_decode(path))) {
         winc::open_file(&ctx.host, &place, &file, line.filter(|line| *line > 0));
+    }
+}
+
+/// Opens the output of the `at`th background task that a message of the shown session names.
+pub fn open_output(ctx: &Ctx, message: usize, at: usize) {
+    let found = {
+        let state = ctx.lock();
+        let task = match state.shown_items().get(message) {
+            Some(Item::Agent { text, .. } | Item::User(text)) => background::nth(text, at),
+            _ => None,
+        };
+        task.and_then(|task| task.output)
+            .zip(state.workspace.clone())
+    };
+    if let Some((output, place)) = found {
+        winc::open_file(&ctx.host, &place, &place.join(&output), None);
     }
 }
 

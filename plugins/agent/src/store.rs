@@ -1,6 +1,6 @@
 //! The data folders of the plugin and the choices it remembers between runs.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -84,7 +84,11 @@ pub struct Memory {
     choices: BTreeMap<String, BTreeMap<String, String>>,
     /// The sessions started by this plugin, newest first.
     pub sessions: Vec<Saved>,
+    /// The agents for which each MCP server is switched off. [`ALL_AGENTS`] stands for all.
+    mcp_off: BTreeMap<String, BTreeSet<String>>,
 }
+
+const ALL_AGENTS: &str = "*";
 
 impl Memory {
     /// The stored values, or `None` when the file cannot be read.
@@ -140,7 +144,15 @@ impl Memory {
             None => vec![custom(&value["custom"], CUSTOM)],
         };
         customs.retain(|custom| !custom.id.is_empty() && !custom.command.trim().is_empty());
+        let off = value["mcpOff"].as_object().into_iter().flatten();
+        let mcp_off = off
+            .map(|(name, ids)| {
+                let ids = crate::agents::strings(ids).into_iter().collect();
+                (name.clone(), ids)
+            })
+            .collect();
         Some(Self {
+            mcp_off,
             provider: value["provider"].as_str().map(str::to_owned),
             customs,
             choices,
@@ -175,6 +187,7 @@ impl Memory {
                 "args": custom.args,
             })).collect::<Vec<_>>(),
             "choices": choices,
+            "mcpOff": self.mcp_off,
             "sessions": self.sessions.iter().map(|saved| json!({
                 "id": saved.id,
                 "agent": saved.agent,
@@ -212,6 +225,31 @@ impl Memory {
         self.sessions.retain(|saved| saved.agent != id);
         self.choices.remove(id);
         self.provider.take_if(|provider| provider == id);
+    }
+
+    /// Whether an MCP server is switched off for every agent.
+    pub fn mcp_off_for_all(&self, server: &str) -> bool {
+        (self.mcp_off.get(server)).is_some_and(|ids| ids.contains(ALL_AGENTS))
+    }
+
+    /// Whether an agent gets an MCP server.
+    pub fn mcp_on(&self, server: &str, agent: &str) -> bool {
+        (self.mcp_off.get(server))
+            .is_none_or(|ids| !ids.contains(ALL_AGENTS) && !ids.contains(agent))
+    }
+
+    /// Switches an MCP server on or off for an agent, for all when there is none.
+    pub fn switch_mcp(&mut self, server: &str, agent: Option<&str>, on: bool) {
+        let ids = self.mcp_off.entry(server.to_owned()).or_default();
+        let agent = agent.unwrap_or(ALL_AGENTS);
+        if on {
+            ids.remove(agent);
+        } else {
+            ids.insert(agent.to_owned());
+        }
+        if ids.is_empty() {
+            self.mcp_off.remove(server);
+        }
     }
 
     pub fn choice(&self, provider: &str, option: &str) -> Option<&str> {

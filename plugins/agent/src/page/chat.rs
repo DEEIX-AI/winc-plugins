@@ -143,6 +143,7 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
     // keeping every activity row at a uniform tight vertical rhythm.
     let mut calls = false;
     while let Some(item) = items.get(at) {
+        let index = first + at;
         at += 1;
         if left_out(state, item) {
             continue;
@@ -168,6 +169,13 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
                 None => children.push(json!({"type": "box", "gap": 2, "children": [node]})),
             }
             calls = true;
+            continue;
+        }
+        if let Item::User(text) = item
+            && let Some(parts) = message_parts(ctx, index, text)
+        {
+            children.extend(parts);
+            calls = false;
             continue;
         }
         children.push(match item {
@@ -325,12 +333,16 @@ pub fn thinking_node(ctx: &Ctx, _state: &State) -> Value {
 
 /// The node of the message or thought `id` of the session that is shown.
 pub(super) fn text_node(ctx: &Ctx, state: &State, id: u64) -> Option<Value> {
-    state.shown_items().iter().find_map(|item| match item {
-        Item::Agent { id: at, text, .. } if *at == id => Some(json!({
-            "type": "markdown",
-            "id": format!("a{id}"),
-            "source": clip(text, MAX_REPLY),
-        })),
+    let mut items = state.shown_items().iter().enumerate();
+    items.find_map(|(index, item)| match item {
+        Item::Agent { id: at, text, .. } if *at == id => {
+            let mut node = match message_parts(ctx, index, text) {
+                Some(parts) => json!({"type": "box", "gap": 10, "children": parts}),
+                None => json!({"type": "markdown", "source": clip(text, MAX_REPLY)}),
+            };
+            node["id"] = json!(format!("a{id}"));
+            Some(node)
+        }
         Item::Thought {
             id: at, text, open, ..
         } if *at == id && !state.concise() => Some(json!({

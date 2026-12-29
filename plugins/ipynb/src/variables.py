@@ -4,6 +4,9 @@ import sys
 import json
 from itertools import islice
 
+# 数组和表一页的行数和列数。
+ROWS, COLS = 12, 5
+
 
 def module(name):
     obj = sys.modules.get(name)
@@ -131,15 +134,6 @@ def value(x, limit=120, depth=0, compact=False, preview=False):
     return "" if preview else "<" + typename(x) + ">"
 
 
-def tensor_item(x, i):
-    # 按坐标取值，不展平非连续张量。
-    coords = []
-    for size in reversed(x.shape):
-        i, offset = divmod(i, size)
-        coords.append(offset)
-    return x[tuple(reversed(coords))].item()
-
-
 def readable(data):
     if type(data) is np.get("ndarray"):
         return data.itemsize <= 4096 and data.dtype.kind in "biufcmMOSU"
@@ -202,21 +196,9 @@ def pandas_dtype(data):
     return data.dtype.name
 
 
-def column(x, i, n):
-    if type(x) is pd.get("DataFrame"):
-        name = label(index_item(x.columns, i))
-        data = x._mgr.iget_values(i)
-        if not readable(data):
-            return name, typename(data)
-        dtype = pandas_dtype(data)
-        cells = [cell(data, j) for j in range(min(n, 4))]
-    else:
-        data = x.to_series(i)
-        name = clip(data.name, 48)
-        dtype = typename(data.dtype)
-        cells = [polars_item(data, j) for j in range(min(n, 4))]
-    values = ", ".join(value(v, 48, compact=True) for v in cells)
-    return name, join(dtype, values + (", …" if n > 4 else ""))
+def numeric(dtype):
+    # 右对齐的列只含整数和浮点数。
+    return dtype.replace("torch.", "").lower().rstrip("0123456789") in ("int", "uint", "float", "longdouble")
 
 
 def memory(size):
@@ -229,84 +211,166 @@ def memory(size):
     return f"{size:.1f} {unit}"
 
 
-def item(i, x, dtype=None):
-    kind = typename(x) if dtype in (None, "object", "Object") else ""
-    return str(i), join(kind, value(x, compact=dtype is not None))
+def frame_column(x, i):
+    """返回一列的名称、类型和取值函数。"""
+    if type(x) is pd.get("DataFrame"):
+        name = label(index_item(x.columns, i))
+        data = x._mgr.iget_values(i)
+        if not readable(data):
+            return name, typename(data), lambda j: "…"
+        return name, pandas_dtype(data), lambda j: cell(data, j)
+    data = x.to_series(i)
+    return clip(data.name, 48), typename(data.dtype), lambda j: polars_item(data, j)
 
 
-def describe(x, opened):
+def grid(rows, cols, start, name, column):
+    """取出 start 所在的一页。cols 为 0 时只有一列，没有列标。"""
+    row = min(start[0], (rows - 1) // ROWS * ROWS)
+    col = min(start[1], max(cols - 1, 0) // COLS * COLS)
+    last = min(row + ROWS, rows)
+    columns = [column(c) for c in range(col, min(col + COLS, max(cols, 1)))]
+    body = [[name(r)] + [show(get(r)) for _, _, get in columns] for r in range(row, last)]
+    return {
+        "head": [[clip(title, 48), dtype] for title, dtype, _ in columns] if cols else [],
+        "right": [numeric(dtype) for _, dtype, _ in columns],
+        "body": body,
+        "page": [row, rows, col, cols],
+    }
+
+
+def show(x):
+    # 单元格中的文本不加引号。
+    if type(x) is str or type(x) is np.get("str_"):
+        return clip(str.__getitem__(x, slice(49)), 48)
+    if type(x) is np.get("datetime64"):
+        text = str(x).replace("T", " ")
+        return text.rstrip("0").rstrip(".") if "." in text else text
+    return value(x, 48, compact=True)
+
+
+def tensor_grid(x, start, dtype, get):
+    """最后一维作列，前面各维合成行。"""
+    shape = tuple(x.shape)
+    cols = shape[-1] if len(shape) > 1 else 0
+    lead = shape[:-1] if cols else shape
+    rows = 1
+    for size in lead:
+        rows *= size
+
+    def place(r):
+        coords = []
+        for size in reversed(lead):
+            r, offset = divmod(r, size)
+            coords.append(offset)
+        return tuple(reversed(coords))
+
+    def name(r):
+        return ", ".join(map(str, place(r)))
+
+    def column(c):
+        return str(c), dtype, lambda r: get(place(r) + ((c,) if cols else ()))
+
+    result = grid(rows, cols, start, name, column)
+    result["head"] = [[title, ""] for title, _ in result["head"]]
+    return result
+
+
+def nested(x):
+    # 数组和表放在容器中时显示形状，不显示内容。
+    return value(x, 96, compact=True, preview=True) or describe(x)[0]["detail"]
+
+
+def kind_of(t):
+    if known(t, containers):
+        return "containers"
+    if t is str or t is bytes or t is bytearray or known(t, (
+            np.get("str_"), np.get("bytes_"), paths.get("PosixPath"), paths.get("WindowsPath"))):
+        return "text"
+    if (known(t, indices) or known(t, pandas_arrays) or known(t, (
+            np.get("ndarray"), torch.get("Tensor"), pd.get("DataFrame"), pd.get("Series"),
+            pl.get("DataFrame"), pl.get("Series")))):
+        return "arrays"
+    if (known(t, (type(None), bool, int, float, complex, decimal, fraction, uuid, pd.get("Period"),
+                  dt.get("datetime"), dt.get("date"), dt.get("time"), dt.get("timedelta")))
+            or known(t, floats) or known(t, scalars)):
+        return "scalars"
+    return "objects"
+
+
+def describe(x, start=None):
+    """返回变量的一行说明，以及展开后的内容。start 为空时不读取内容。"""
     t = type(x)
-    row = {"detail": typename(x)}
+    row = {"detail": typename(x), "kind": kind_of(t)}
     size = preview = ""
     count = 0
-    children = []
+    view = None
     if t is np.get("ndarray") or t is torch.get("Tensor"):
         size = " × ".join(f"{d:,}" for d in x.shape)
         numpy = t is np.get("ndarray")
         preview = x.dtype.name if numpy else str(x.dtype)
-        if x.ndim:
+        if x.ndim and (readable(x) if numpy else x.device.type == "cpu" and x.layout is torch.get("strided")):
             count = x.size if numpy else x.numel()
-        if opened and count:
-            nbytes = x.nbytes if numpy else count * x.element_size()
-            children.append((labels["memory"], memory(nbytes)))
-            if numpy and readable(x):
-                children.extend(item(i, v, preview) for i, v in enumerate(islice(x.flat, 49)))
-            elif not numpy and x.device.type == "cpu" and x.layout is torch.get("strided"):
-                children.extend(item(i, tensor_item(x, i), preview) for i in range(min(count, 49)))
+        if start and count:
+            view = tensor_grid(x, start, preview, x.__getitem__ if numpy else lambda at: x[at].item())
         if count:
-            count += 1
+            preview = join(preview, memory(x.nbytes if numpy else count * x.element_size()))
     elif t is pd.get("DataFrame") or t is pl.get("DataFrame"):
-        if t is pd.get("DataFrame") and not (safe_axis(x.index) and safe_axis(x.columns)):
-            return row
+        pandas = t is pd.get("DataFrame")
+        if pandas and not (safe_axis(x.index) and safe_axis(x.columns)):
+            return row, None
         rows, cols = x.shape
         size = f"{rows:,} × {cols:,}"
-        count = cols if rows else 0
-        if opened:
-            children = [column(x, i, rows) for i in range(min(count, 50))]
+        count = rows * cols
+        if start and count:
+            view = grid(rows, cols, start, lambda r: label(index_item(x.index, r)) if pandas else str(r),
+                        lambda c: frame_column(x, c))
     elif t is pd.get("Series") or t is pl.get("Series") or known(t, indices):
         if t is pl.get("Series"):
             preview = typename(x.dtype)
         elif not safe_axis(x.index if t is pd.get("Series") else x):
-            return row
+            return row, None
         elif known(t, (pd.get("RangeIndex"), pd.get("MultiIndex"))):
             preview = x.dtype.name
         else:
             data = x._values
             if not readable(data):
-                return row
+                return row, None
             preview = pandas_dtype(data)
         count = len(x)
         size = f"{count:,}"
-        for i in range(min(count, 50) if opened else 0):
+        if start and count:
             if t is pd.get("Series"):
-                children.append(item(label(index_item(x.index, i)), cell(data, i), preview))
+                name, get = lambda r: label(index_item(x.index, r)), lambda r: cell(data, r)
             elif t is pl.get("Series"):
-                children.append(item(i, polars_item(x, i), preview))
+                name, get = str, lambda r: polars_item(x, r)
             else:
-                children.append(item(i, index_item(x, i), preview))
+                name, get = str, lambda r: index_item(x, r)
+            view = grid(count, 0, start, name, lambda c: ("", preview, get))
     else:
         preview = value(x, preview=True)
         if known(t, containers):
             count = len(x)
             size = f"{count:,}"
-            if opened:
-                pairs = dict.items(x) if known(t, mappings) else enumerate(x)
-                children = [item(value(k, 48), v) for k, v in islice(pairs, 50)]
+            if start and count:
+                mapping = known(t, mappings)
+                pairs = list(islice(dict.items(x) if mapping else enumerate(x), 50))
+                view = {
+                    "body": [[value(k, 48) if mapping else str(k), nested(v)] for k, v in pairs],
+                    "right": [all(type(v) in (int, float) for _, v in pairs)],
+                }
         elif t is str and preview.endswith("…"):
             size = f"{len(x):,}"
-            count = (len(x) + 63) // 64
-            if opened:
-                children = [(repr(x[i:i + 64])[1:-1], "") for i in range(0, min(len(x), 3200), 64)]
+            count = 1
+            if start:
+                view = {"text": clip(x, 1000)}
         elif t is bytes or t is bytearray:
             size = f"{len(x):,}"
     row["detail"] = join(row["detail"], clip(size, 96), preview)
     if count:
         row["expandable"] = True
-        if opened:
-            if count > len(children):
-                children.append((labels["more"].format(count=f"{count - len(children):,}"), ""))
-            row["children"] = [(clip(s, 96), clip(d, 96)) for s, d in children]
-    return row
+    if view is not None:
+        view["count"] = len(x) if "page" not in view else 0
+    return row, view
 
 
 def collect():
@@ -334,9 +398,11 @@ def collect():
             continue
         x = variables[name]
         try:
-            row = describe(x, token in targets)
+            row, view = describe(x, targets.get(token))
+            if view is not None:
+                row["view"] = view
         except Exception:
-            row = {"detail": typename(x)}
+            row = {"detail": typename(x), "kind": kind_of(type(x))}
         row["name"] = token
         rows.append(row)
         if len(rows) == 500:

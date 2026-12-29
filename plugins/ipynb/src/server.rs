@@ -261,6 +261,16 @@ impl Server {
                     page.copied(&self.env, result);
                 }
             }
+            Event::Found {
+                tab,
+                epoch,
+                serial,
+                result,
+            } => {
+                if let Some(page) = self.pages.get_mut(&tab) {
+                    page.kernels_found(&mut self.env, epoch, serial, result);
+                }
+            }
             Event::Browser(ok) => {
                 if !ok {
                     self.env.notice("browserError");

@@ -95,7 +95,7 @@ pub fn output_within(command: &mut Command, wait: Duration) -> Option<String> {
     status?.success().then_some(text)
 }
 
-fn hide_console(command: &mut Command) {
+pub fn hide_console(command: &mut Command) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

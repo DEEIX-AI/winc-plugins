@@ -1,6 +1,6 @@
 //! 页面需要服务端提供的东西：Winc 的能力、图片和进行中的请求。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use winc_plugin::{Incoming, Reply};
 
+use crate::kernel::spec::Spec;
 use crate::kernel::{self, Launch, Transport};
 use crate::lang::{tr, trf};
 use crate::link::Link;
@@ -30,6 +31,13 @@ pub enum Event {
         result: &'static str,
     },
     Browser(bool),
+    /// 主机上的内核，或查找失败的原因。
+    Found {
+        tab: u64,
+        epoch: u64,
+        serial: u64,
+        result: Result<BTreeMap<String, Spec>, String>,
+    },
 }
 
 /// 插件向 Winc 发出的请求得到的应答结果。

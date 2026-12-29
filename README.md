@@ -99,7 +99,7 @@ Python 3 with `ipykernel`. Pull Requests & Issues needs `gh` or `glab`. Agent ne
 | Plugin                 | Id                     | What it adds                                                |
 | ---------------------- | ---------------------- | ----------------------------------------------------------- |
 | PNG Image Editor       | `winc.image-annotator` | Draw and write on PNG images, merged into the image on save |
-| ipynb Notebook         | `winc.ipynb`           | Open, edit and run notebooks with a local Jupyter kernel    |
+| ipynb Notebook         | `winc.ipynb`           | Open, edit and run notebooks with a Jupyter kernel          |
 | Better PDF             | `winc.pdfium`          | Read, search and annotate PDF files                         |
 | Database               | `winc.database`        | Browse and query SQLite, PostgreSQL and MySQL, read-only    |
 | Data Files             | `winc.data-files`      | Browse, outline and convert JSON, YAML, TOML, XML and more  |

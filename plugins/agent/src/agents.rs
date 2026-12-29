@@ -277,6 +277,14 @@ fn program_on_path(name: &str) -> Option<PathBuf> {
     })
 }
 
+/// The path of the program `name` when it is on the `PATH`, else `name`.
+pub fn found(name: &str) -> String {
+    program_on_path(name).map_or_else(
+        || name.to_owned(),
+        |path| path.to_string_lossy().into_owned(),
+    )
+}
+
 /// The name under which the program `cmd` of the registry agent `id` is installed, without its
 /// folder, system and Windows extension.
 pub fn program_name<'a>(id: &str, cmd: &'a str) -> &'a str {
@@ -748,7 +756,7 @@ pub fn binary_for<'a>(binaries: &'a Value, os: &str, arch: &str, musl: bool) -> 
     entry["archive"].is_string().then_some(entry)
 }
 
-fn command_name(unix: &str) -> String {
+pub fn command_name(unix: &str) -> String {
     if cfg!(windows) {
         format!("{unix}.exe")
     } else {
@@ -756,7 +764,7 @@ fn command_name(unix: &str) -> String {
     }
 }
 
-fn spawn_failure(ctx: &Ctx, program: &str, error: &std::io::Error) -> String {
+pub fn spawn_failure(ctx: &Ctx, program: &str, error: &std::io::Error) -> String {
     if error.kind() == ErrorKind::NotFound {
         ctx.format(ERROR_NOT_FOUND, &[("program", program)])
     } else {

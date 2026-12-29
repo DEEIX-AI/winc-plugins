@@ -10,26 +10,29 @@ use sha2::{Digest, Sha256};
 use crate::env::Env;
 use crate::kernel::{Event, setup::literal};
 use crate::lang::{thousands, tr, trf};
-use crate::native::{NodeExt, text};
+use crate::native::{NodeExt, boxed, button, text};
 use crate::page::Page;
 use crate::util;
 
 const FILTER_THRESHOLD: usize = 12;
 const MAX_OPEN: usize = 20;
+/// 变量达到这个数量时按类别分区。
+const SECTIONS_FROM: usize = 8;
+const SECTIONS: [&str; 5] = ["scalars", "text", "containers", "arrays", "objects"];
+/// 网格一页的行数和列数，与查询程序一致。
+const ROWS: u64 = 12;
+const COLS: u64 = 5;
 const TREE: &str = "variables";
 
-/// 使用内置的 exec，避免读取用户定义的同名函数。
-fn expression(names: &[String], filter: Option<&str>) -> String {
+/// 使用内置的 exec，避免读取用户定义的同名函数。`targets` 是要读取内容的变量和各自的起始行列。
+fn expression(targets: &Value, filter: Option<&str>) -> String {
     let source = literal(include_str!("variables.py"));
-    let names = json!(names);
     let query = filter.map_or_else(|| "None".to_owned(), literal);
-    let labels = json!({
-        "bits":tr("variables.bits"), "memory":tr("variables.memory"), "more":tr("variables.more")
-    });
+    let labels = json!({"bits":tr("variables.bits")});
     format!(
         "(lambda b, ns: (b['exec']({source}, ns), ns['result'])[1])(
             (lambda:0).__builtins__, {{'namespace': (lambda:0).__globals__,
-            'targets': {names}, 'query': {query}, 'labels': {labels}, 'threshold': {FILTER_THRESHOLD}}})"
+            'targets': {targets}, 'query': {query}, 'labels': {labels}, 'threshold': {FILTER_THRESHOLD}}})"
     )
 }
 
@@ -56,6 +59,23 @@ struct Probe {
     reply: Option<Value>,
 }
 
+/// 面板中的一个变量。
+struct Row {
+    /// `tree` 中的一项。
+    item: Value,
+    kind: usize,
+    /// 展开后显示在这一行下面的节点。
+    content: Vec<Value>,
+    /// 网格的起始行、行数、起始列和列数。
+    page: Option<[u64; 4]>,
+}
+
+impl Row {
+    fn expandable(&self) -> bool {
+        self.item["expandable"] == true
+    }
+}
+
 #[derive(Default)]
 pub struct Variables {
     panel: Option<u64>,
@@ -69,7 +89,9 @@ pub struct Variables {
     redraw: bool,
     total: usize,
     more: usize,
-    rows: IndexMap<String, Value>,
+    rows: IndexMap<String, Row>,
+    /// 翻过页的变量的起始行和列。
+    starts: HashMap<String, [u64; 2]>,
     filter: String,
     loaded_filter: String,
     open: Vec<String>,
@@ -98,6 +120,7 @@ impl Variables {
         self.loaded_filter.clear();
         self.more = 0;
         self.open.clear();
+        self.starts.clear();
         self.pending.clear();
         self.redraw = true;
         self.refresh = true;
@@ -127,11 +150,11 @@ impl Variables {
                 self.redraw = true;
                 self.refresh = true;
             }
-            "winc/change" if p["id"] == TREE && p["property"] == "expanded" => {
+            "winc/change" if p["property"] == "expanded" => {
                 let Some((name, _)) = self
                     .rows
                     .iter()
-                    .find(|(_, row)| row["expandable"] == true && row["id"] == p["item"])
+                    .find(|(_, row)| row.expandable() && row.item["id"] == p["item"])
                 else {
                     return;
                 };
@@ -139,13 +162,37 @@ impl Variables {
                     self.open.push(name.clone());
                     if self.open.len() > MAX_OPEN {
                         self.open.remove(0);
-                        self.redraw = true;
                     }
                     self.pending.push(name.clone());
                 } else if p["value"] == false {
                     self.open.retain(|n| n != name);
                 }
+                self.redraw = true;
                 self.pending.retain(|n| self.open.contains(n));
+            }
+            "winc/click" => {
+                let Some((id, step)) = p["id"].as_str().and_then(|id| id.rsplit_once('.')) else {
+                    return;
+                };
+                let Some((name, [row, rows, col, cols])) = self
+                    .rows
+                    .iter()
+                    .find(|(_, row)| row.item["id"] == id)
+                    .and_then(|(name, row)| Some((name, row.page?)))
+                else {
+                    return;
+                };
+                let start = match step {
+                    "up" => [row.saturating_sub(ROWS), col],
+                    "down" if row + ROWS < rows => [row + ROWS, col],
+                    "left" => [row, col.saturating_sub(COLS)],
+                    "right" if col + COLS < cols => [row, col + COLS],
+                    _ => return,
+                };
+                self.starts.insert(name.clone(), start);
+                if !self.pending.contains(name) {
+                    self.pending.push(name.clone());
+                }
             }
             _ => {}
         }
@@ -201,14 +248,12 @@ impl Variables {
                 if let Some(row) =
                     rows.and_then(|rs| rs.iter().take(MAX_OPEN).find(|r| r["name"] == name))
                 {
-                    *current = item(&name, row, true);
-                    if row["expandable"] != true {
+                    *current = read(&name, row);
+                    if !current.expandable() {
                         self.open.retain(|n| n != &name);
                     }
                 } else {
-                    let id = current["id"].as_str().unwrap_or_default();
-                    current["items"] =
-                        json!([{"id":format!("child.{id}.0"), "text":tr("variables.failed")}]);
+                    current.content = vec![text(tr("variables.failed")).with("muted", true)];
                 }
             }
             return;
@@ -225,13 +270,14 @@ impl Variables {
                 && util::chars(name) <= 256
             {
                 let name = name.to_owned();
-                let mut next = item(&name, row, self.open.contains(&name));
-                // 刷新途中展开的行沿用旧子项，等单独查询完成。
-                if next["expandable"] == true
+                let mut next = read(&name, row);
+                // 刷新途中展开或翻页的行沿用旧内容，等单独查询完成。
+                if next.expandable()
                     && self.pending.contains(&name)
                     && let Some(old) = previous.get_mut(&name)
                 {
-                    next["items"] = old["items"].take();
+                    next.content = std::mem::take(&mut old.content);
+                    next.page = old.page;
                 }
                 self.rows.insert(name, next);
             }
@@ -244,7 +290,7 @@ impl Variables {
         }
         self.loaded_filter.clone_from(&self.filter);
         self.open.retain(|name| match self.rows.get(name) {
-            Some(row) => row["expandable"] == true,
+            Some(row) => row.expandable(),
             None => !self.filter.is_empty() || self.more > 0,
         });
         self.pending
@@ -344,9 +390,13 @@ impl Variables {
         } else {
             return;
         };
+        let starts = |names: &[String]| {
+            let start = |n| self.starts.get(n).copied().unwrap_or_default();
+            names.iter().map(|n| (n.clone(), json!(start(n)))).collect()
+        };
         let code = match &targets {
-            Some(names) => expression(names, None),
-            None => expression(&self.open, Some(&self.filter)),
+            Some(names) => expression(&Value::Object(starts(names)), None),
+            None => expression(&Value::Object(starts(&self.open)), Some(&self.filter)),
         };
         match kernel.probe(&code) {
             Ok(id) => {
@@ -364,33 +414,69 @@ impl Variables {
     }
 
     fn nodes(&mut self) -> Vec<Value> {
-        let mut items = Vec::new();
         let local = self.filter != self.loaded_filter;
         let needle = fold(&self.filter);
-        for (name, row) in &mut self.rows {
-            if local && !needle.is_empty() && !fold(name).contains(&needle) {
-                continue;
-            }
-            if row["expandable"] == true {
-                let open = self.open.contains(name);
-                row.set("expanded", open);
-                if !open && let Some(children) = row.get_mut("items") {
-                    children.take();
-                }
-            }
-            items.push(row.clone());
+        let mut shown: Vec<(&String, &mut Row)> = self
+            .rows
+            .iter_mut()
+            .filter(|(name, _)| !local || needle.is_empty() || fold(name).contains(&needle))
+            .collect();
+        let sections = self.total >= SECTIONS_FROM;
+        if sections {
+            shown.sort_by_key(|(_, row)| row.kind);
         }
-        // 上次查全且只缩小筛选范围时，可以直接判定没有匹配项。
-        let mut state = self.state;
-        if self.total > 0
-            && items.is_empty()
-            && (!local || (self.more == 0 && needle.contains(&fold(&self.loaded_filter))))
-        {
-            state = Some("variables.noMatches");
+        // 展开的内容放在两段 `tree` 之间。
+        let mut groups = Vec::new();
+        let mut list = Vec::new();
+        let mut items = Vec::new();
+        let mut trees = 0;
+        let mut close = |items: &mut Vec<Value>, list: &mut Vec<Value>| {
+            if !items.is_empty() {
+                let id = if trees == 0 {
+                    TREE.to_owned()
+                } else {
+                    format!("{TREE}.{trees}")
+                };
+                trees += 1;
+                list.push(json!({"type":"tree", "id":id, "items":std::mem::take(items)}));
+            }
+        };
+        let mut section = None;
+        for (name, row) in shown {
+            if sections && section != Some(row.kind) {
+                section = Some(row.kind);
+                close(&mut items, &mut list);
+                groups.push(std::mem::take(&mut list));
+                list.push(heading(row.kind));
+            }
+            if row.expandable() {
+                let open = self.open.contains(name);
+                row.item.set("expanded", open);
+                items.push(row.item.clone());
+                if !open {
+                    row.content.clear();
+                } else if !row.content.is_empty() {
+                    close(&mut items, &mut list);
+                    list.push(boxed(row.content.clone()));
+                }
+            } else {
+                items.push(row.item.clone());
+            }
         }
         if !local && self.more > 0 {
             let more = trf("variables.more", &[("count", &thousands(self.more))]);
             items.push(json!({"id":"more","text":more}));
+        }
+        close(&mut items, &mut list);
+        groups.push(list);
+        groups.retain(|group| !group.is_empty());
+        // 上次查全且只缩小筛选范围时，可以直接判定没有匹配项。
+        let mut state = self.state;
+        if self.total > 0
+            && groups.is_empty()
+            && (!local || (self.more == 0 && needle.contains(&fold(&self.loaded_filter))))
+        {
+            state = Some("variables.noMatches");
         }
         let mut nodes = Vec::new();
         if !self.file.is_empty() {
@@ -407,9 +493,7 @@ impl Variables {
         if !nodes.is_empty() {
             nodes.push(json!({"type": "separator"}));
         }
-        if !items.is_empty() || state.is_none() {
-            nodes.push(json!({"type":"tree","id":TREE,"items":items}));
-        }
+        nodes.extend((groups.into_iter()).map(|group| boxed(group).with("gap", 0)));
         if let Some(state) = state {
             nodes.push(text(tr(state)).with("muted", true));
         }
@@ -430,31 +514,138 @@ fn fold(s: &str) -> String {
     out
 }
 
-fn item(name: &str, row: &Value, open: bool) -> Value {
-    let id = util::hex(&Sha256::digest(name));
+fn heading(kind: usize) -> Value {
+    let name = tr([
+        "variables.scalars",
+        "variables.text",
+        "variables.containers",
+        "variables.arrays",
+        "variables.objects",
+    ][kind]);
+    json!({"type":"text", "muted":true, "spans":[{"text":name, "bold":true}]})
+}
+
+fn read(name: &str, row: &Value) -> Row {
+    let id = format!("var.{}", util::hex(&Sha256::digest(name)));
+    let kind = SECTIONS.iter().position(|kind| row["kind"] == *kind);
     let mut item = json!({
-        "id":format!("var.{id}"), "text":clean(name, 256),
+        "id":id, "text":clean(name, 256),
         "detail":clean(row["detail"].as_str().unwrap_or_default(), 288)
     });
     if row["expandable"] == true {
         item.set("expandable", true);
-        if open && let Some(children) = row["children"].as_array() {
-            let items = children
-                .iter()
-                .take(51)
-                .enumerate()
-                .map(|(i, child)| {
-                    json!({
-                        "id":format!("child.{id}.{i}"),
-                        "text":clean(child[0].as_str().unwrap_or_default(), 96),
-                        "detail":clean(child[1].as_str().unwrap_or_default(), 96)
-                    })
-                })
-                .collect::<Vec<_>>();
-            item.set("items", items);
+    }
+    let view = &row["view"];
+    let page = serde_json::from_value(view["page"].clone()).ok();
+    Row {
+        content: if view.is_object() {
+            content(&id, view, page)
+        } else {
+            Vec::new()
+        },
+        item,
+        kind: kind.unwrap_or(SECTIONS.len() - 1),
+        page,
+    }
+}
+
+/// 一个变量的内容，后面是它的范围和翻页按钮。
+fn content(id: &str, view: &Value, page: Option<[u64; 4]>) -> Vec<Value> {
+    let mut nodes = Vec::new();
+    let mut shown = 0;
+    if let Some(source) = view["text"].as_str() {
+        shown = util::chars(source);
+        nodes.push(json!({"type":"code", "language":"text", "text":source}));
+    } else if let Some(body) = view["body"].as_array() {
+        shown = body.len();
+        let right = |c: usize| view["right"][c] == true;
+        let cell = |c: usize, value: &Value| {
+            let align = if c > 0 && right(c - 1) {
+                "right"
+            } else {
+                "left"
+            };
+            json!({"text":clean(value.as_str().unwrap_or_default(), 96), "align":align, "header":c == 0})
+        };
+        let body: Vec<Vec<Value>> = body
+            .iter()
+            .filter_map(Value::as_array)
+            .map(|cells| {
+                cells
+                    .iter()
+                    .enumerate()
+                    .map(|(c, value)| cell(c, value))
+                    .collect()
+            })
+            .collect();
+        let mut table = json!({"type":"table", "body":body});
+        if let Some(head) = view["head"].as_array().filter(|head| !head.is_empty()) {
+            let title = |at: usize| {
+                std::iter::once(json!(""))
+                    .chain(
+                        head.iter()
+                            .enumerate()
+                            .map(|(c, column)| cell(c + 1, &column[at])),
+                    )
+                    .collect::<Vec<_>>()
+            };
+            let mut rows = vec![title(0)];
+            if head.iter().any(|column| column[1] != "") {
+                rows.push(title(1));
+            }
+            table.set("head", rows);
+        }
+        nodes.push(table);
+    }
+    let Some([row, rows, col, cols]) = page else {
+        let count = view["count"].as_u64().unwrap_or(0) as usize;
+        if count > shown {
+            let range = range(0, shown as u64, count as u64);
+            nodes.push(text(&range).with("muted", true));
+        }
+        return nodes;
+    };
+    let mut bar = Vec::new();
+    let mut ranges = Vec::new();
+    for ([back, next], start, size, total) in [
+        (["up", "down"], row, ROWS, rows),
+        (["left", "right"], col, COLS, cols),
+    ] {
+        if total > size {
+            bar.push(step(id, back, start == 0));
+            bar.push(step(id, next, start + size >= total));
+            ranges.push(range(start, (start + size).min(total), total));
         }
     }
-    item
+    if !bar.is_empty() {
+        bar.push(text(&ranges.join(" · ")).with("muted", true));
+        nodes.push(boxed(bar).with("direction", "row").with("gap", 4));
+    }
+    nodes
+}
+
+/// 显示的范围和总数。
+fn range(start: u64, end: u64, total: u64) -> String {
+    let [first, last, total] = [start + 1, end, total].map(|n| thousands(n as usize));
+    if first == last {
+        format!("{last} / {total}")
+    } else {
+        format!("{first}–{last} / {total}")
+    }
+}
+
+fn step(id: &str, step: &str, disabled: bool) -> Value {
+    let (title, icon) = match step {
+        "up" => ("variables.up", "icons/up.svg"),
+        "down" => ("variables.down", "icons/down.svg"),
+        "left" => ("variables.left", "icons/left.svg"),
+        _ => ("variables.right", "icons/right.svg"),
+    };
+    button(&format!("{id}.{step}"), tr(title))
+        .with("icon", icon)
+        .with("compact", true)
+        .with("tooltip", tr(title))
+        .with("disabled", disabled)
 }
 
 fn clean(s: &str, max: usize) -> String {

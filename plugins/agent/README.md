@@ -97,6 +97,10 @@ status dot stays yellow until they are done. A permission request of a subagent 
 the end of the chat, so you can answer without opening its row. This works with agents that report
 subagents as sessions of their own, such as Claude Code and Codex.
 
+Some agents, such as Pi and Claude Code, write a notice into the chat when a background task has
+ended. It shows as one row with the name and the result of the task, and the error below it when
+the task failed. Choose the row to open the output of the task when it was saved in a file.
+
 A long chat shows its newest part. **Earlier messages** at the top shows the part before it,
 and **Latest messages** goes back to the end.
 
@@ -132,8 +136,12 @@ button to open the file chooser for PNG, JPEG, GIF and WebP files, where several
 chosen. Or right-click an image file in the file tree, or its tab, and choose **Attach to Agent
 chat**. PNG, JPEG, GIF and WebP files up to 3 MB are accepted, up to 5 for one message. A file
 that is not an image of these types or is larger than 3 MB gets a short notice, and the other
-files are still attached. A small preview with a remove button shows above the input. **Send** sends
-the text and the images together, and an image alone is enough. Images in a queued message show
+files are still attached. A small preview with a remove button shows above the input.
+
+Each image gets a name at the end of the text, such as `[Image 1]`, which you can move and write
+about. An image leaves the message when you delete its name, and comes back when you undo that or
+write the name again. The remove button takes the name out of the text too. **Send** numbers the
+images from 1 again and sends the text and the images together. An image alone is enough. Images in a queued message show
 below its text. The images you send show inside your message in the chat, below its text.
 Agents that do not accept images get no attach button, and the menu entry says so in a notice.
 
@@ -240,6 +248,40 @@ command while the agent does not run, brings the setup view back. A new name kee
 history and the chosen model. A new command starts the agent of the chat you are in again and ends
 that chat, as the note says. Other chats with the agent use it the next time they connect.
 **Remove** first asks, then forgets the agent and its history in the plugin and ends its chats.
+
+### MCP servers
+
+**MCP servers** below the list of agents shows the servers that every agent gets with a chat. The
+gear opens `mcp.json` in the editor, in the format that other programs use:
+
+```json
+{
+  "mcpServers": {
+    "postgres": { "command": "npx", "args": ["-y", "some-server"], "env": { "DATABASE_URL": "${DATABASE_URL}" } },
+    "issues": { "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer ${file:~/.issues-token}" } }
+  }
+}
+```
+
+A server has a `command` with `args` and `env`, or a `url` with `headers`. The transport is HTTP
+unless `type` is `sse`. `${NAME}` stands for a variable of the environment, `${NAME:-text}` for one
+with a text for when it is not set, and `${file:path}` for the content of a file, so the file need
+not hold secrets. The file is `~/.config/winc-agent/mcp.json`, on Windows
+`%APPDATA%\winc-agent\mcp.json`.
+
+The view checks each server when it opens and when the file changes, and shows the number of its
+tools or that it failed. Servers with the transport `sse` are not checked. Choose a server to see
+its command, its tools or the error, and a switch for each agent you have used. The switch at the
+right turns it off for all agents. A server with an address that the agent does not support says so
+and is left out. Changes apply to new chats, and **Reconnect** applies them to the open one.
+
+The agent starts the programs, so for a folder on an SSH host, in WSL or in a container they run
+there. An agent that cannot start a chat with the servers starts without them, and a notice says
+why.
+
+The server `winc` is part of the plugin. It lets agents read the active document with its
+selections, a file with the changes that are not saved yet, and the list of changes you have not
+kept or rejected. It only reads, only in the open folder, and only for folders on this machine.
 
 ### API keys
 

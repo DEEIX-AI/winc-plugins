@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::json;
 
 use crate::acp::{self, AcpError};
+use crate::mcp;
 use crate::page;
 use crate::state::{Ctx, Dirty, HistoryEntry, Item, Phase};
 use crate::store::{Memory, Saved};
@@ -211,6 +212,7 @@ pub fn toggle(ctx: &Ctx) {
         let mut state = ctx.lock();
         state.history_open = !state.history_open;
         state.picking = false;
+        state.mcp_open = false;
         state.confirm = None;
         state.history_detail = None;
         state.history_loading = state.history_open;
@@ -405,9 +407,11 @@ pub fn open(ctx: &Ctx, entry: HistoryEntry) {
             Way::Load => "session/load",
             Way::Resume => "session/resume",
         };
-        let result = conn.request(
+        let result = mcp::open_session(
+            &ctx,
+            &conn,
             method,
-            json!({"sessionId": entry.id, "cwd": workspace.path, "mcpServers": []}),
+            json!({"sessionId": entry.id, "cwd": workspace.path}),
         );
         opened(
             &ctx,
@@ -458,9 +462,11 @@ pub fn open_initial(
     } else {
         "session/resume"
     };
-    match conn.request(
+    match mcp::open_session(
+        ctx,
+        conn,
         method,
-        json!({"sessionId": entry.id, "cwd": workspace, "mcpServers": []}),
+        json!({"sessionId": entry.id, "cwd": workspace}),
     ) {
         Ok(reply) => {
             finish_loaded(ctx, generation, conn, &entry, !load, reply);

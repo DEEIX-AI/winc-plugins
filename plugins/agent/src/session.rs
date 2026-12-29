@@ -12,10 +12,12 @@ use winc_plugin::Cancel;
 use crate::acp::AuthKind;
 use crate::acp::{self, AUTH_REQUIRED, AcpError, Choice, Connection, Incoming, METHOD_NOT_FOUND};
 use crate::agents::{self, AgentInfo};
+use crate::attach;
 use crate::chats;
 use crate::context;
 use crate::files;
 use crate::history;
+use crate::mcp;
 use crate::page;
 use crate::permission;
 use crate::picker;
@@ -257,7 +259,9 @@ fn establish(
         state.auth = acp::auth_methods(&init["authMethods"]);
         state.caps = acp::capabilities(&init);
         if !state.caps.image {
-            state.attachments.clear();
+            if attach::clear(&mut state) {
+                winc::set_input(&ctx.host, page::INPUT, &state.input);
+            }
             for queued in &mut state.queue {
                 queued.images.clear();
             }
@@ -298,7 +302,7 @@ pub fn open_session(ctx: &Ctx, generation: u64, conn: &Arc<Connection>) -> Resul
     if history::open_initial(ctx, generation, conn, &workspace) {
         return Ok(());
     }
-    let reply = conn.request("session/new", json!({"cwd": workspace, "mcpServers": []}));
+    let reply = mcp::open_session(ctx, conn, "session/new", json!({"cwd": workspace}));
     let result = match reply {
         Ok(result) => result,
         Err(error) if error.code == AUTH_REQUIRED && !ctx.lock().auth.is_empty() => {
@@ -436,6 +440,7 @@ pub fn toggle_picker(ctx: &Ctx) {
         let mut state = ctx.lock();
         state.picking = !state.picking;
         state.history_open = false;
+        state.mcp_open = false;
         state.confirm = None;
         state.filter.clear();
         state.picker_at = picker::choices(&state)
@@ -453,8 +458,9 @@ pub fn toggle_picker(ctx: &Ctx) {
     }
 }
 
-fn clear_overlays(state: &mut State) {
+pub fn clear_overlays(state: &mut State) {
     state.picking = false;
+    state.mcp_open = false;
     state.history_open = false;
     state.history_detail = None;
     state.confirm = None;
@@ -471,7 +477,7 @@ pub fn close_view(ctx: &Ctx) {
 pub fn escape(ctx: &Ctx) {
     let (overlay, dock) = {
         let mut state = ctx.lock();
-        if state.picking || state.history_open || state.confirm.is_some() {
+        if page::overlay(&state) || state.confirm.is_some() {
             clear_overlays(&mut state);
             (true, false)
         } else if state.plan_open || state.changes_open {
@@ -1091,7 +1097,7 @@ pub fn link_changed(ctx: &Ctx, host: &str, link: &str) {
 /// Sends `text` as the next message of the conversation. While the agent works, the message
 /// waits in the queue. Messages that were paused before stay paused.
 pub fn send(ctx: &Ctx, text: &str) {
-    let text = text.trim().to_owned();
+    let mut text = text.trim().to_owned();
     let turn = {
         let mut state = ctx.lock();
         if !page::composer_open(&state) {
@@ -1100,8 +1106,8 @@ pub fn send(ctx: &Ctx, text: &str) {
         if text.is_empty() && state.attachments.is_empty() && state.context.is_empty() {
             return;
         }
+        let images = attach::take(&mut state, &mut text);
         state.input.clear();
-        let images = std::mem::take(&mut state.attachments);
         let context = std::mem::take(&mut state.context);
         if state.phase == Phase::Ready && !state.prompting {
             match begin(&mut state, (text, images, context)) {

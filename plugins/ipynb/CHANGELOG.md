@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0
+
+- The variables panel groups variables by kind and shows the content of an open row below it. Arrays,
+  Series and DataFrames appear as a grid with buttons to move through rows and columns.
+- Notebooks of SSH hosts, WSL distributions and Docker containers run on the host. The kernel list
+  shows the kernels and Python environments of the host, and kernels of this computer stay available
+  as a choice.
+
 ## 1.0.1
 
 - Open an empty `.ipynb` file as a new notebook with one code cell instead of reporting invalid JSON.
