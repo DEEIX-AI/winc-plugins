@@ -75,6 +75,21 @@ impl Custom {
     }
 }
 
+/// A tab that was open in the agent panel for a workspace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenTab {
+    pub agent: String,
+    pub session: String,
+    pub title: String,
+}
+
+/// The open tabs remembered for one workspace, with the active tab index.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OpenTabs {
+    pub tabs: Vec<OpenTab>,
+    pub active: usize,
+}
+
 /// The provider last chosen, the custom agents and the values chosen for each
 /// provider's session options.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -86,6 +101,8 @@ pub struct Memory {
     pub sessions: Vec<Saved>,
     /// The agents for which each MCP server is switched off. [`ALL_AGENTS`] stands for all.
     mcp_off: BTreeMap<String, BTreeSet<String>>,
+    /// Open chat tabs per workspace key, restored on next startup.
+    pub open_tabs: BTreeMap<String, OpenTabs>,
 }
 
 const ALL_AGENTS: &str = "*";
@@ -151,8 +168,39 @@ impl Memory {
                 (name.clone(), ids)
             })
             .collect();
+        let open_tabs = value["openTabs"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(workspace, entry)| {
+                let tabs: Vec<OpenTab> = entry["tabs"]
+                    .as_array()?
+                    .iter()
+                    .filter_map(|tab| {
+                        let agent = tab["agent"].as_str()?.to_owned();
+                        let session = tab["session"].as_str()?.to_owned();
+                        if agent.is_empty() || session.is_empty() {
+                            return None;
+                        }
+                        let title = tab["title"].as_str().unwrap_or_default().to_owned();
+                        Some(OpenTab {
+                            agent,
+                            session,
+                            title,
+                        })
+                    })
+                    .collect();
+                if tabs.is_empty() {
+                    return None;
+                }
+                let active = (entry["active"].as_u64().unwrap_or(0) as usize)
+                    .min(tabs.len().saturating_sub(1));
+                Some((workspace.clone(), OpenTabs { tabs, active }))
+            })
+            .collect();
         Some(Self {
             mcp_off,
+            open_tabs,
             provider: value["provider"].as_str().map(str::to_owned),
             customs,
             choices,
@@ -178,6 +226,31 @@ impl Memory {
             .iter()
             .map(|(provider, options)| (provider.clone(), json!(options)))
             .collect();
+        let open_tabs: Map<String, Value> = self
+            .open_tabs
+            .iter()
+            .filter(|(_, entry)| !entry.tabs.is_empty())
+            .map(|(workspace, entry)| {
+                let tabs: Vec<Value> = entry
+                    .tabs
+                    .iter()
+                    .map(|tab| {
+                        json!({
+                            "agent": tab.agent,
+                            "session": tab.session,
+                            "title": tab.title,
+                        })
+                    })
+                    .collect();
+                (
+                    workspace.clone(),
+                    json!({
+                        "active": entry.active.min(tabs.len().saturating_sub(1)),
+                        "tabs": tabs,
+                    }),
+                )
+            })
+            .collect();
         let value = json!({
             "provider": self.provider,
             "customs": self.customs.iter().map(|custom| json!({
@@ -188,6 +261,7 @@ impl Memory {
             })).collect::<Vec<_>>(),
             "choices": choices,
             "mcpOff": self.mcp_off,
+            "openTabs": open_tabs,
             "sessions": self.sessions.iter().map(|saved| json!({
                 "id": saved.id,
                 "agent": saved.agent,
@@ -225,6 +299,24 @@ impl Memory {
         self.sessions.retain(|saved| saved.agent != id);
         self.choices.remove(id);
         self.provider.take_if(|provider| provider == id);
+        self.open_tabs.retain(|_, entry| {
+            entry.tabs.retain(|tab| tab.agent != id);
+            if entry.tabs.is_empty() {
+                false
+            } else {
+                entry.active = entry.active.min(entry.tabs.len() - 1);
+                true
+            }
+        });
+    }
+
+    /// Saves the open chat tabs for `workspace`, or removes the entry when empty.
+    pub fn set_open_tabs(&mut self, workspace: &str, open: OpenTabs) {
+        if open.tabs.is_empty() {
+            self.open_tabs.remove(workspace);
+        } else {
+            self.open_tabs.insert(workspace.to_owned(), open);
+        }
     }
 
     /// Whether an MCP server is switched off for every agent.

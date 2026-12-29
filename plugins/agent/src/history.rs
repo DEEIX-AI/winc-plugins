@@ -182,11 +182,13 @@ fn remember(ctx: &Ctx, with_title: bool) {
 /// Records a session that has just been opened.
 pub fn note_session(ctx: &Ctx, _session: &str) {
     remember(ctx, false);
+    crate::chats::save_open_tabs(ctx);
 }
 
 /// Records the time and the title of the open session when a turn starts or its title changes.
 pub fn note_title(ctx: &Ctx) {
     remember(ctx, true);
+    crate::chats::save_open_tabs(ctx);
 }
 
 /// The most recent non-empty session recorded for the current agent and workspace.
