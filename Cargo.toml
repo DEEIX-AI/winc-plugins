@@ -5,6 +5,7 @@ members = [
     "plugins/agent",
     "plugins/data-files",
     "plugins/database",
+    "plugins/hexeditor",
     "plugins/image-annotator",
     "plugins/ipynb",
     "plugins/ipynb/charts",
