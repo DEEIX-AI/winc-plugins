@@ -108,7 +108,10 @@ impl Config {
         if self.refresh {
             node["layoutRevision"] = json!(layout);
         }
-        host.notify("winc/render", json!({"page":PAGE,"tab":tab,"nodes":[node]}));
+        host.notify(
+            "winc/render",
+            json!({"page":PAGE,"tab":tab,"width":"wide","nodes":[node]}),
+        );
     }
 }
 

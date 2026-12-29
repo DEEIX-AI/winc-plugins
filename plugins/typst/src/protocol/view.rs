@@ -137,7 +137,8 @@ fn open(mut spec: Value, shown: bool) -> Result<(View, Value), RpcError> {
     let main = path.and_then(|path| parts::main_of(path, &text, root, local));
     let project = Project::new(path, main.as_deref(), root, text, read).map_err(|_| invalid())?;
     let caps = ViewCaps::from_value(&spec);
-    let mut doc = engine::compile(project).map_err(|errors| compile_error(host, errors, shown))?;
+    let mut doc = engine::compile(project, spec["width"].as_f64())
+        .map_err(|errors| compile_error(host, errors, shown))?;
     if doc.pages().len() > caps.limit("pages", 4096) as usize {
         return Err(RpcError::new(Fault::Failed.code(), "pages"));
     }

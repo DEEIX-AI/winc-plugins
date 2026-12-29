@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.0
+
+- Show the document as one continuous page as wide as the preview, with a toolbar button and the setting **Continuous preview**.
+
 ## 1.0.0
 
 - Preview Typst documents beside the source as you type.

@@ -1,3 +1,4 @@
+use crate::flow::{self, Flow};
 use crate::fonts::CJK;
 use crate::map::{self, Anchor, Place, SourceMap};
 use crate::raster::{Rect, Strips};
@@ -5,6 +6,7 @@ use crate::world::Project;
 use std::cell::OnceCell;
 use std::path::PathBuf;
 use typst::diag::SourceDiagnostic;
+use typst::ecow::EcoVec;
 use typst::introspection::PagedPosition;
 use typst::layout::{Frame, FrameItem};
 use typst::model::Destination;
@@ -95,16 +97,29 @@ fn diagnostic(world: &Project, problem: SourceDiagnostic) -> Diagnostic {
     }
 }
 
-pub fn compile(world: Project) -> Result<Snapshot, Vec<Diagnostic>> {
-    let result = typst::compile::<PagedDocument>(&world);
-    let list = |problems: typst::ecow::EcoVec<SourceDiagnostic>| {
-        let problems = problems.into_iter().take(100);
-        problems.map(|p| diagnostic(&world, p)).collect::<Vec<_>>()
+fn diagnostics(world: &Project, problems: EcoVec<SourceDiagnostic>) -> Vec<Diagnostic> {
+    let problems = problems.into_iter().take(100);
+    problems.map(|p| diagnostic(world, p)).collect()
+}
+
+/// With a width in points the document has one page of that width instead of its own pages.
+pub fn compile(world: Project, width: Option<f64>) -> Result<Snapshot, Vec<Diagnostic>> {
+    let list = |problems| diagnostics(&world, problems);
+    let (output, warnings) = match width {
+        Some(width) => {
+            flow::set_width(width);
+            let result = typst::compile::<Flow>(&world);
+            (result.output.map(Flow::into_pages), result.warnings)
+        }
+        None => {
+            let result = typst::compile::<PagedDocument>(&world);
+            (result.output, result.warnings)
+        }
     };
-    let doc = result.output.map_err(list)?;
+    let doc = output.map_err(list)?;
     Ok(Snapshot {
         missing_cjk: doc.pages().iter().any(|page| missing_cjk(&page.frame)),
-        warnings: list(result.warnings),
+        warnings: list(warnings),
         world,
         doc,
         map: OnceCell::new(),

@@ -23,6 +23,17 @@ images to a temporary folder of Winc.
 - Errors and warnings point to their place in the source. The last good pages stay visible while
   the source has an error.
 
+### Continuous preview
+
+**Pages or Continuous** in the toolbar switches all previews between the pages of the document and
+one page without breaks. That page is as wide as the preview, so the text keeps its size and
+wraps again when you resize the preview. The setting **Continuous preview** chooses the view a
+preview starts with.
+
+The continuous page leaves out headers, footers, page numbers and the columns of the page. Content
+with a fixed width that is wider than the preview is cut off at the edge. The page numbers in an
+outline are not those of the document. A very long document is shown in several parts.
+
 ## Project files
 
 Relative paths start at the file that contains them. Paths with a leading `/` start at the project

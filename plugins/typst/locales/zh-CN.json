@@ -26,5 +26,8 @@
   "pages": "文档超过 4096 页。",
   "size": "页面尺寸过大，无法预览。",
   "unsaved": "请先保存文档，再引用其他文件",
-  "files": "文件过大，无法预览"
+  "files": "文件过大，无法预览",
+  "button.continuous": "切换分页或连续",
+  "setting.continuous.title": "连续预览",
+  "setting.continuous.description": "预览不分页，页面宽度随预览区调整。"
 }

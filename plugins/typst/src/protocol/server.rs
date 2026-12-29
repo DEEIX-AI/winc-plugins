@@ -99,12 +99,26 @@ const SETTLE: Duration = Duration::from_millis(200);
 /// The longest wait for that pause while a file keeps changing.
 const LONGEST: Duration = Duration::from_secs(1);
 
+/// The preview width before Winc reports one.
+const WIDTH: f64 = 600.0;
+
 struct Tab {
     document: u64,
     /// Goes up with every layout the page asks for.
     layout: u64,
+    /// The width of the preview that Winc reports.
+    width: f64,
     /// When the page asks for the next one, and the latest time for that.
     refresh: Option<(Instant, Instant)>,
+}
+
+impl Tab {
+    /// Asks for a layout after a pause.
+    fn plan(&mut self) {
+        let now = Instant::now();
+        let end = self.refresh.map_or(now + LONGEST, |(_, end)| end);
+        self.refresh = Some(((now + SETTLE).min(end), end));
+    }
 }
 
 /// The path of a file for comparisons. Upper and lower case count as equal, some disks do not
@@ -118,6 +132,14 @@ fn folded(file: &Value) -> Option<PathBuf> {
 fn affects(changed: &Value, included: &Value) -> bool {
     changed["remote"]["host"] == included["remote"]["host"]
         && folded(changed).is_some_and(|p| folded(included).is_some_and(|i| i.starts_with(p)))
+}
+
+/// The width in points of a page without breaks, shown with 96 pixels per inch. The reported
+/// width leaves out a margin of 12 pixels at each side of a narrow preview and of 32 pixels
+/// otherwise. A document view always has 32, and pages up to 860 pixels wide.
+fn flow_width(width: f64) -> f64 {
+    let page = if width < 560.0 { width - 40.0 } else { width };
+    (page.clamp(200.0, 860.0) * 0.75).round()
 }
 
 struct Server {
@@ -141,6 +163,8 @@ struct Server {
     folders: Vec<Value>,
     /// Files with warnings, for every view.
     warned: HashMap<u64, Vec<Value>>,
+    /// Whether the previews show one page without breaks.
+    continuous: bool,
 }
 
 impl Server {
@@ -162,6 +186,7 @@ impl Server {
             warned_fonts: false,
             folders: vec![Value::Null],
             warned: HashMap::new(),
+            continuous: false,
         }
     }
 
@@ -289,9 +314,18 @@ impl Server {
             .filter(|(view, files)| hit(self, **view, files));
         for view in views.map(|(view, _)| *view).collect::<Vec<_>>() {
             if let Some(tab) = self.mounts.get(&view).and_then(|t| self.tabs.get_mut(t)) {
-                let now = Instant::now();
-                let end = tab.refresh.map_or(now + LONGEST, |(_, end)| end);
-                tab.refresh = Some(((now + SETTLE).min(end), end));
+                tab.plan();
+            }
+        }
+    }
+
+    /// Switches all previews between their pages and one page without breaks.
+    fn flow(&mut self, continuous: bool) {
+        if self.continuous != continuous {
+            self.continuous = continuous;
+            let now = Instant::now();
+            for tab in self.tabs.values_mut() {
+                tab.refresh = Some((now, now));
             }
         }
     }
@@ -320,6 +354,17 @@ impl Server {
                 self.config = Config::init(&self.host.init());
                 self.folders = vec![p["workspace"].clone()];
                 self.add_folders(&p);
+                self.continuous = p["settings"]["continuous"] == true;
+            }
+            "winc/settingsChanged" => self.flow(p["settings"]["continuous"] == true),
+            "winc/action" if p["action"] == "continuous" => self.flow(!self.continuous),
+            "winc/pageResized" if p["page"] == PAGE => {
+                let tab = self.tabs.get_mut(&number(&p["tab"])?).ok_or_else(stale)?;
+                let old = flow_width(tab.width);
+                tab.width = p["width"].as_f64().unwrap_or(tab.width);
+                if self.continuous && flow_width(tab.width) != old {
+                    tab.plan();
+                }
             }
             "winc/workspaceChanged" => self.folders[0] = p,
             "winc/foldersChanged" => {
@@ -341,6 +386,7 @@ impl Server {
                     Tab {
                         document: id,
                         layout: 0,
+                        width: p["width"].as_f64().unwrap_or(WIDTH),
                         refresh: None,
                     },
                 );
@@ -474,6 +520,8 @@ impl Server {
             let input = &j.params["input"];
             let doc = number(&input["document"])?;
             let root = self.docs.0.get(&doc).and_then(|b| self.root(b));
+            let width = self.mounts.get(&j.key.0).and_then(|t| self.tabs.get(t));
+            let width = width.filter(|_| self.continuous);
             let b = self.docs.0.get_mut(&doc).ok_or_else(stale)?;
             if b.revision != input["revision"] {
                 return Err(stale());
@@ -487,6 +535,7 @@ impl Server {
             m["spec"]["remote"] = b.remote.clone();
             m["spec"]["document"] = json!(doc);
             m["spec"]["revision"] = json!(b.revision);
+            m["spec"]["width"] = json!(width.map(|tab| flow_width(tab.width)));
             if let std::collections::hash_map::Entry::Vacant(entry) = self.workers.entry(j.key.0) {
                 self.serial += 1;
                 let worker = match self.idle.take() {

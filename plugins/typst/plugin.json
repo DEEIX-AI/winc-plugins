@@ -68,6 +68,24 @@
           "patterns": ["*.typ"]
         }
       }
+    ],
+    "settings": [
+      {
+        "key": "continuous",
+        "title": "%setting.continuous.title%",
+        "description": "%setting.continuous.description%",
+        "type": "boolean",
+        "default": false
+      }
+    ],
+    "buttons": [
+      {
+        "command": "main:winc.typst.continuous",
+        "where": "toolbar",
+        "title": "%button.continuous%",
+        "icon": "icons/continuous.svg",
+        "when": { "extensions": ["typ"] }
+      }
     ]
   }
 }
