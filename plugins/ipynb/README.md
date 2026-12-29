@@ -12,8 +12,11 @@ Open a workspace `.ipynb` file to read, edit and run a UTF-8 nbformat 4 notebook
 
 Install Python, then run `python3 -m pip install ipykernel` with the `python3` that Winc finds on
 `PATH`. Other kernels work when their kernelspec is installed. If you use a virtual environment,
-start Winc from a shell where it is active. For SSH workspaces, kernels run on the computer
-running Winc.
+start Winc from a shell where it is active.
+
+A notebook of an SSH host, a WSL distribution or a Docker container runs its kernel there, in the
+folder of the notebook. The host needs Python 3 and `ipykernel`. It must run macOS or Linux, and
+`ssh` must reach it without asking for a password.
 
 After you turn the plugin on, approve its command and its access to workspace files. Open a
 notebook, or use **Open With** to switch between the notebook page and the text editor.
@@ -40,8 +43,10 @@ notebook, or use **Open With** to switch between the notebook page and the text 
   it, and longer results scroll inside. Click the icon beside the output to expand or shrink it.
 - **Run all** skips cells that are already waiting. The queue stops when a cell fails and the page
   scrolls to that cell. Waiting cells keep their earlier results.
-- Click the kernel in the status bar to choose another local kernel for this tab. The file’s kernel
-  metadata stays intact. SSH notebooks run locally without automatic access to remote files.
+- Click the kernel in the status bar to choose another kernel for this tab. The file’s kernel
+  metadata stays intact. For a notebook on a host, the list shows the kernels of the host first and
+  then those of this computer. A kernel of this computer cannot reach the files of the host.
+- A kernel on a host ends when its page or Winc closes, or when the connection drops.
 - Answer prompts below the running cell. The page shows your reply unless it is a password. Only
   output produced by the kernel is saved, including any reply your code prints.
 - Use Winc’s **Save**, **Save As** and discard controls. A conflicting write leaves edits pending.

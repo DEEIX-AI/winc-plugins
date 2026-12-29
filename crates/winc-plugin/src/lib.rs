@@ -6,6 +6,7 @@ mod error;
 mod host;
 mod lease;
 mod messages;
+pub mod remote;
 mod serve;
 mod stage;
 mod value;

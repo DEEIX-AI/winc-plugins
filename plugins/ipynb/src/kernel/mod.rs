@@ -4,6 +4,7 @@
 //! 见 `zmtp`。
 
 pub mod proto;
+pub mod remote;
 pub mod setup;
 pub mod spec;
 pub mod zmtp;
@@ -22,6 +23,7 @@ use serde_json::{Value, json};
 
 use crate::msg::Msg;
 use crate::util;
+use remote::Relay;
 use spec::Spec;
 use zmtp::{Endpoint, Kind, Stream};
 
@@ -338,6 +340,8 @@ pub fn wait_for_kernels() {
 pub struct Launch {
     pub spec: Spec,
     pub cwd: Option<PathBuf>,
+    /// 内核所在的主机和它在其中运行的文件夹。没有值时在本机运行。
+    pub remote: Option<(String, String)>,
 }
 
 impl Process {
@@ -361,6 +365,7 @@ impl Process {
             generation: 0,
             child: None,
             conn: None,
+            relay: None,
             close_handles: Vec::new(),
             pending: VecDeque::new(),
         };
@@ -425,7 +430,8 @@ impl Transport for Process {
 }
 
 struct Connection {
-    file: PathBuf,
+    /// 本机内核的连接文件。
+    file: Option<PathBuf>,
     endpoints: [Endpoint; 5],
 }
 
@@ -443,6 +449,8 @@ struct Supervisor {
     generation: u64,
     child: Option<Child>,
     conn: Option<Connection>,
+    /// 与主机的连接，内核在主机上时才有。
+    relay: Option<Relay>,
     /// 各通道的句柄副本，关闭时无需等待 `writers` 锁即可唤醒阻塞的读写方。
     close_handles: Vec<Stream>,
     /// 启动期间收到的中断和重启请求，启动结束后按顺序处理。
@@ -538,17 +546,18 @@ impl Supervisor {
         self.child
             .as_mut()
             .is_some_and(|c| matches!(c.try_wait(), Ok(None)))
+            && !self.relay.as_ref().is_some_and(Relay::has_ended)
     }
 
     /// 启动进程、连接各通道，并等到内核应答。
     fn start(&mut self) -> Result<(), Stop> {
         let failed = |e: &dyn std::fmt::Display| Stop::Failed(e.to_string());
         self.generation += 1;
-        let conn = self.write_connection().map_err(|e| failed(&e))?;
-        let file = conn.file.clone();
-        let endpoints = conn.endpoints.clone();
-        self.conn = Some(conn);
-        self.spawn(&file).map_err(|e| failed(&e))?;
+        let endpoints = match self.launch.remote.clone() {
+            Some((host, cwd)) => self.spawn_remote(&host, &cwd),
+            None => self.spawn(),
+        }
+        .map_err(|e| failed(&e))?;
         let deadline = Instant::now() + STARTUP_TIMEOUT;
         let identity = self.shared.session.clone().into_bytes();
         let connect = |index: usize, kind: Kind, this: &mut Self| -> Result<Stream, Stop> {
@@ -750,10 +759,30 @@ impl Supervisor {
                 .unwrap_or_default()
                 .as_bytes(),
         )?;
-        Ok(Connection { file, endpoints })
+        Ok(Connection {
+            file: Some(file),
+            endpoints,
+        })
     }
 
-    fn spawn(&mut self, connection_file: &Path) -> io::Result<()> {
+    fn spawn_remote(&mut self, host: &str, cwd: &str) -> io::Result<[Endpoint; 5]> {
+        let key = String::from_utf8_lossy(&self.shared.key);
+        let (child, relay) = Relay::start(host, cwd, &self.launch.spec, &key)?;
+        self.child = Some(child);
+        self.relay = Some(relay.clone());
+        let endpoints = [1, 2, 3, 4, 5].map(|channel| Endpoint::Remote(relay.clone(), channel));
+        self.conn = Some(Connection {
+            file: None,
+            endpoints: endpoints.clone(),
+        });
+        Ok(endpoints)
+    }
+
+    fn spawn(&mut self) -> io::Result<[Endpoint; 5]> {
+        let conn = self.write_connection()?;
+        let endpoints = conn.endpoints.clone();
+        let connection_file = conn.file.clone().unwrap_or_default();
+        self.conn = Some(conn);
         let spec = &self.launch.spec;
         let replace = |arg: &str| {
             arg.replace("{connection_file}", &connection_file.to_string_lossy())
@@ -772,18 +801,9 @@ impl Supervisor {
         if let Some(cwd) = &self.launch.cwd {
             command.current_dir(cwd);
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            command.process_group(0);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
+        own_group(&mut command);
         self.child = Some(command.spawn()?);
-        Ok(())
+        Ok(endpoints)
     }
 
     fn control_message(&self, msg_type: &str, content: &Value) {
@@ -828,6 +848,9 @@ impl Supervisor {
 
     #[cfg(unix)]
     fn signal_interrupt(&mut self) -> bool {
+        if let Some(relay) = &self.relay {
+            return relay.interrupt();
+        }
         let Some(child) = &self.child else {
             return false;
         };
@@ -839,7 +862,7 @@ impl Supervisor {
 
     #[cfg(not(unix))]
     fn signal_interrupt(&mut self) -> bool {
-        false
+        self.relay.as_ref().is_some_and(Relay::interrupt)
     }
 
     /// 请求进程退出，等待一会儿后强制结束。
@@ -851,6 +874,9 @@ impl Supervisor {
             while self.alive() && Instant::now() < until {
                 thread::sleep(Duration::from_millis(50));
             }
+        }
+        if let Some(relay) = self.relay.take() {
+            relay.end();
         }
         if let Some(mut child) = self.child.take() {
             if matches!(child.try_wait(), Ok(None)) {
@@ -883,7 +909,9 @@ impl Supervisor {
     /// 删除连接文件和套接字文件。
     fn cleanup(&mut self) {
         if let Some(conn) = self.conn.take() {
-            let _ = fs::remove_file(&conn.file);
+            if let Some(file) = &conn.file {
+                let _ = fs::remove_file(file);
+            }
             for endpoint in &conn.endpoints {
                 if let Some(path) = zmtp::socket_path(endpoint) {
                     let _ = fs::remove_file(path);
@@ -905,6 +933,20 @@ impl Supervisor {
 
     fn shutdown(&mut self) {
         self.stop_process(false);
+    }
+}
+
+/// 让进程自成一组，在 Windows 上不显示控制台窗口。
+fn own_group(command: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
     }
 }
 

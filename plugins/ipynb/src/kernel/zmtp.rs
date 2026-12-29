@@ -8,6 +8,8 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use super::remote::Relay;
+
 /// 套接字连接的位置。
 #[derive(Clone, Debug)]
 pub enum Endpoint {
@@ -15,6 +17,8 @@ pub enum Endpoint {
     Ipc(PathBuf),
     #[cfg_attr(unix, allow(dead_code))]
     Tcp(String),
+    /// 主机上内核的一个通道。
+    Remote(Relay, u8),
 }
 
 pub enum Stream {
@@ -32,6 +36,29 @@ impl Stream {
                 let stream = TcpStream::connect(addr)?;
                 stream.set_nodelay(true)?;
                 Ok(Self::Tcp(stream))
+            }
+            Endpoint::Remote(relay, channel) => relay.connect(*channel),
+        }
+    }
+
+    /// 互相连接的一对套接字。
+    pub fn pair() -> io::Result<(Self, Self)> {
+        #[cfg(unix)]
+        {
+            let (a, b) = UnixStream::pair()?;
+            Ok((Self::Unix(a), Self::Unix(b)))
+        }
+        #[cfg(not(unix))]
+        {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+            let a = TcpStream::connect(listener.local_addr()?)?;
+            loop {
+                let (b, from) = listener.accept()?;
+                if from == a.local_addr()? {
+                    a.set_nodelay(true)?;
+                    b.set_nodelay(true)?;
+                    return Ok((Self::Tcp(a), Self::Tcp(b)));
+                }
             }
         }
     }
@@ -273,7 +300,7 @@ pub fn socket_path(endpoint: &Endpoint) -> Option<PathBuf> {
     match endpoint {
         #[cfg(unix)]
         Endpoint::Ipc(path) => Some(path.clone()),
-        Endpoint::Tcp(_) => None,
+        Endpoint::Tcp(_) | Endpoint::Remote(..) => None,
     }
 }
 

@@ -163,7 +163,7 @@ pub fn kernel_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-fn valid_name(name: &str) -> bool {
+pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.bytes().all(|b| {
             b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
@@ -171,8 +171,16 @@ fn valid_name(name: &str) -> bool {
 }
 
 fn read_spec(name: &str, dir: &Path) -> Option<Spec> {
-    let text = std::fs::read_to_string(dir.join("kernel.json")).ok()?;
-    let json: Value = serde_json::from_str(&text).ok()?;
+    parse(
+        name,
+        dir,
+        &std::fs::read_to_string(dir.join("kernel.json")).ok()?,
+    )
+}
+
+/// 读取文件夹 `dir` 中 `kernel.json` 的内容 `text`。
+pub fn parse(name: &str, dir: &Path, text: &str) -> Option<Spec> {
+    let json: Value = serde_json::from_str(text).ok()?;
     let argv: Vec<String> = json["argv"]
         .as_array()?
         .iter()
@@ -239,7 +247,7 @@ fn env_python(root: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-fn python_spec(name: String, display_name: String, python: &Path) -> Spec {
+pub fn python_spec(name: String, display_name: String, python: &Path) -> Spec {
     Spec {
         name,
         dir: PathBuf::new(),
@@ -258,7 +266,7 @@ fn python_spec(name: String, display_name: String, python: &Path) -> Spec {
 }
 
 /// 生成可用于内核标识的合法名称。
-fn slug(raw: &str) -> String {
+pub fn slug(raw: &str) -> String {
     let mut out = String::new();
     for b in raw.bytes() {
         let c = b.to_ascii_lowercase();
@@ -414,6 +422,17 @@ fn discover_python_envs(notebook_dir: Option<&Path>) -> Vec<(String, String, Pat
     envs
 }
 
+/// 环境 `hint` 的名称，与 `found` 中的都不同。
+pub fn free_name(found: &BTreeMap<String, Spec>, hint: &str) -> String {
+    let mut key = format!("py-{hint}");
+    let mut n = 2usize;
+    while found.contains_key(&key) {
+        key = format!("py-{hint}-{n}");
+        n += 1;
+    }
+    key
+}
+
 /// 按名称列出所有已安装的内核以及与 `notebook_dir` 相关的 Python 环境。
 pub fn find_all_for(notebook_dir: Option<&Path>) -> BTreeMap<String, Spec> {
     let mut found = BTreeMap::new();
@@ -459,12 +478,7 @@ pub fn find_all_for(notebook_dir: Option<&Path>) -> BTreeMap<String, Spec> {
             continue;
         }
         seen_python.push(identity);
-        let mut key = format!("py-{hint}");
-        let mut n = 2usize;
-        while found.contains_key(&key) {
-            key = format!("py-{hint}-{n}");
-            n += 1;
-        }
+        let key = free_name(&found, &hint);
         found.insert(key.clone(), python_spec(key, display_name, &python));
     }
     found
@@ -472,22 +486,23 @@ pub fn find_all_for(notebook_dir: Option<&Path>) -> BTreeMap<String, Spec> {
 
 /// 列出内核及与 `notebook_dir` 相关的 Python 环境。
 pub fn list_for(notebook_dir: Option<&Path>) -> BTreeMap<String, Info> {
-    find_all_for(notebook_dir)
-        .into_iter()
-        .map(|(name, spec)| {
-            let detail = spec
-                .argv
-                .first()
-                .map(|p| program(p))
-                .filter(|p| !p.is_empty())
-                .unwrap_or_else(|| name.clone());
-            let info = Info {
-                display_name: spec.display_name,
-                language: spec.language,
-                detail,
-            };
-            (name, info)
-        })
+    let mut infos = infos(&find_all_for(notebook_dir));
+    for info in infos.values_mut() {
+        info.detail = program(&info.detail);
+    }
+    infos
+}
+
+/// 内核列表中显示的 `specs`。
+pub fn infos(specs: &BTreeMap<String, Spec>) -> BTreeMap<String, Info> {
+    let info = |spec: &Spec| Info {
+        display_name: spec.display_name.clone(),
+        language: spec.language.clone(),
+        detail: spec.argv[0].clone(),
+    };
+    specs
+        .iter()
+        .map(|(name, spec)| (name.clone(), info(spec)))
         .collect()
 }
 

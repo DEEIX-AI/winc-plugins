@@ -13,8 +13,8 @@ use crate::cell::Cell;
 use crate::collector::CollectorId;
 use crate::document::Document;
 use crate::env::{Answer, Cont, Env, Event};
-use crate::kernel::spec::{self, Info};
-use crate::kernel::{self, Died, Kernel, Launch, setup};
+use crate::kernel::spec::{self, Info, Spec};
+use crate::kernel::{self, Died, Kernel, Launch, remote, setup};
 use crate::lang::{tr, trf};
 use crate::msg::Msg;
 use crate::native::{Native, NodeExt, Target, boxed, button, text};
@@ -47,6 +47,16 @@ pub struct Location {
 }
 
 impl Location {
+    pub fn host(&self) -> Option<&str> {
+        self.remote.as_ref()?["host"].as_str()
+    }
+
+    /// 主机上的 notebook 所在的文件夹。
+    fn remote_folder(&self) -> String {
+        let path = self.remote.as_ref().and_then(|r| r["path"].as_str());
+        remote::folder_of(path.unwrap_or_default())
+    }
+
     pub fn to_params(&self) -> Map<String, Value> {
         let mut map = Map::new();
         map.insert("path".to_owned(), json!(self.path));
@@ -54,6 +64,9 @@ impl Location {
         map
     }
 }
+
+/// 主机上的 notebook 所用的本机内核名称的前缀。
+const LOCAL: &str = "local/";
 
 /// notebook 所在的文件夹，其内核在其中运行。
 fn folder_of(path: &str) -> PathBuf {
@@ -212,6 +225,8 @@ pub struct Question {
 /// 内核启动或重启进行到哪一步。
 #[derive(Debug)]
 pub enum Step {
+    /// 正在查找主机上的内核。
+    Finding(u64),
     Restarting,
     Starting,
     Setup(String),
@@ -235,6 +250,8 @@ pub enum Phase {
         msg_id: String,
         collector: CollectorId,
     },
+    /// 正在查找主机上的内核，之后让用户选择。
+    Finding(u64),
     Pick {
         request: u64,
         names: Vec<String>,
@@ -300,6 +317,9 @@ pub struct Page {
     pub closed: bool,
     pub saving: bool,
     pub specs: BTreeMap<String, Info>,
+    /// 最近一次在主机上找到的内核。
+    found: BTreeMap<String, Spec>,
+    find_serial: u64,
     pub queue: Option<RunQueue>,
     queue_serial: u64,
     pub navigation: VecDeque<Reveal>,
@@ -377,6 +397,8 @@ impl Page {
             closed: false,
             saving: false,
             specs: BTreeMap::new(),
+            found: BTreeMap::new(),
+            find_serial: 0,
             queue: None,
             queue_serial: 0,
             navigation: VecDeque::new(),
@@ -740,8 +762,22 @@ impl Page {
     }
 
     pub fn move_to(&mut self, location: Location) {
+        let was_remote = self.location.host().is_some();
+        if self.location.host() != location.host() {
+            self.found.clear();
+        }
         self.session.path = location.path.as_deref().map(folder_of);
         self.location = location;
+        // 运行中的本机内核在 notebook 移到主机后仍是本机的内核。
+        let name = match (was_remote, self.location.host().is_some()) {
+            (false, true) if self.session.kernel.is_some() => format!("{LOCAL}{}", self.kernel),
+            (true, false) => self.kernel.trim_start_matches(LOCAL).to_owned(),
+            _ => return,
+        };
+        if let Some(info) = self.specs.remove(&self.kernel) {
+            self.specs.insert(name.clone(), info);
+        }
+        self.kernel = name;
     }
 
     /// 结束页面。任务停止，内核关闭。
@@ -1525,28 +1561,168 @@ impl Page {
             let changed = self.session.shutdown();
             self.changed(changed);
         }
-        self.specs = spec::list_for(self.session.path.as_deref());
-        let name = self.kernel.clone();
-        if !self.specs.contains_key(&name) {
+        if self.location.host().is_some() && !self.kernel.starts_with(LOCAL) {
+            if !self.found.contains_key(&self.kernel) {
+                let serial = self.find(env);
+                self.set_ensure_step(Step::Finding(serial), restart);
+                return None;
+            }
+            return self.launch(env, restart);
+        }
+        let name = self.kernel.trim_start_matches(LOCAL).to_owned();
+        self.list_kernels();
+        if !self.specs.contains_key(&self.kernel) {
             self.preparing = false;
             self.status(env, "dead");
-            env.notice(if self.kernel == "python3" {
+            env.notice(if name == "python3" {
                 "pythonMissing"
             } else {
                 "missing"
             });
             return Some(false);
         }
-        let Some(spec) = spec::find_all_for(self.session.path.as_deref()).remove(&name) else {
+        self.launch(env, restart)
+    }
+
+    /// 启动列表中的所选内核。
+    fn launch(&mut self, env: &mut Env, restart: bool) -> Option<bool> {
+        let host = self
+            .location
+            .host()
+            .filter(|_| !self.kernel.starts_with(LOCAL));
+        let (spec, remote) = match host {
+            Some(host) => (
+                self.found.get(&self.kernel).cloned(),
+                Some((host.to_owned(), self.location.remote_folder())),
+            ),
+            None => {
+                let name = self.kernel.trim_start_matches(LOCAL);
+                (
+                    spec::find_all_for(self.session.path.as_deref()).remove(name),
+                    None,
+                )
+            }
+        };
+        let Some(spec) = spec else {
             return Some(self.ensure_failed(env));
         };
         let cwd = self.session.path.clone();
         env.kernel_serial += 1;
         self.kernel_serial = env.kernel_serial;
-        let transport = (env.spawn_kernel)(self.tab, self.kernel_serial, Launch { spec, cwd });
+        let launch = Launch { spec, cwd, remote };
+        let transport = (env.spawn_kernel)(self.tab, self.kernel_serial, launch);
         self.session.kernel = Some(Kernel::new(transport));
         self.set_ensure_step(Step::Starting, restart);
         None
+    }
+
+    /// 更新可选的内核。notebook 在主机上时，主机的内核来自最近一次查找，本机的内核另外标明。
+    fn list_kernels(&mut self) {
+        self.specs = spec::list_for(self.session.path.as_deref());
+        if self.location.host().is_none() {
+            return;
+        }
+        let local = std::mem::take(&mut self.specs);
+        self.specs = spec::infos(&self.found);
+        for (name, mut info) in local {
+            info.display_name = trf("localKernel", &[("kernel", &info.display_name)]);
+            self.specs.insert(format!("{LOCAL}{name}"), info);
+        }
+    }
+
+    /// 在后台查找主机上的内核。返回这次查找的序号。
+    fn find(&mut self, env: &Env) -> u64 {
+        self.find_serial += 1;
+        let (tab, epoch, serial) = (self.tab, self.epoch, self.find_serial);
+        let host = self.location.host().unwrap_or_default().to_owned();
+        let dir = self.location.remote_folder();
+        if let Some(events) = env.events.clone() {
+            std::thread::spawn(move || {
+                let result = remote::find(&host, &dir);
+                let _ = events.send(Event::Found {
+                    tab,
+                    epoch,
+                    serial,
+                    result,
+                });
+            });
+        }
+        serial
+    }
+
+    /// 主机上的内核已查找完毕。
+    pub fn kernels_found(
+        &mut self,
+        env: &mut Env,
+        epoch: u64,
+        serial: u64,
+        result: Result<BTreeMap<String, Spec>, String>,
+    ) {
+        if epoch != self.epoch || serial != self.find_serial {
+            return;
+        }
+        let Some((job, choosing)) = self.jobs.iter().find_map(|j| match &j.phase {
+            Phase::Finding(s) if *s == serial => Some((j.id, true)),
+            Phase::Ensure(Ensure {
+                step: Step::Finding(s),
+                ..
+            }) if *s == serial => Some((j.id, false)),
+            _ => None,
+        }) else {
+            return;
+        };
+        let host = self.location.host().unwrap_or_default().to_owned();
+        let error = result.as_ref().err().cloned();
+        self.found = result.unwrap_or_default();
+        self.list_kernels();
+        if let Some(error) = &error {
+            let error = crate::util::clip(error, 300);
+            env.say("hostError", &[("host", &host), ("error", &error)]);
+        }
+        if choosing {
+            self.pick_kernel(env, job);
+            return;
+        }
+        if error.is_none() && !self.found.contains_key(&self.kernel) && self.is_python() {
+            // 主机上没有同名的内核时，使用项目中的环境，其次是其他 Python 环境。
+            let python = |spec: &&Spec| spec.language.eq_ignore_ascii_case("python");
+            let mut others: Vec<&String> = self
+                .found
+                .values()
+                .filter(python)
+                .map(|spec| &spec.name)
+                .collect();
+            others.sort_by_key(|name| !name.starts_with("py-venv-"));
+            if let Some(name) = others.first() {
+                self.kernel = (*name).clone();
+                self.language = "python".to_owned();
+            }
+        }
+        if self.found.contains_key(&self.kernel) {
+            if let Some(ok) = self.launch(env, false) {
+                self.ensure_done(env, job, ok);
+            }
+            return;
+        }
+        self.preparing = false;
+        self.status(env, "dead");
+        if error.is_none() {
+            if self.is_python() {
+                env.say(
+                    "hostNone",
+                    &[("host", &host), ("command", tr("installCommand"))],
+                );
+            } else {
+                env.notice("missing");
+            }
+        }
+        self.ensure_done(env, job, false);
+    }
+
+    fn is_python(&self) -> bool {
+        (self.specs.get(&self.kernel))
+            .map_or(&self.language, |info| &info.language)
+            .eq_ignore_ascii_case("python")
     }
 
     fn set_ensure_step(&mut self, step: Step, restart: bool) {
@@ -1562,7 +1738,13 @@ impl Page {
     fn ensure_failed(&mut self, env: &mut Env) -> bool {
         self.preparing = false;
         self.status(env, "dead");
-        if self
+        if let Some(host) = self.location.host()
+            && !self.kernel.starts_with(LOCAL)
+        {
+            env.say("hostFailed", &[("host", host)]);
+            // 主机上的内核可能有变化，下次重新查找。
+            self.found.clear();
+        } else if self
             .specs
             .get(&self.kernel)
             .is_none_or(|info| info.language.eq_ignore_ascii_case("python"))
@@ -1994,7 +2176,7 @@ impl Page {
                     self.abandon(key, collector);
                 }
             }
-            Phase::Ensure(_) => {
+            Phase::Ensure(_) | Phase::Finding(_) => {
                 self.preparing = false;
             }
             Phase::Pick { request, .. } => {
@@ -2141,10 +2323,21 @@ impl Page {
     // 选择内核
 
     fn begin_choose(&mut self, env: &mut Env, id: u64) {
-        self.specs = spec::list_for(self.session.path.as_deref());
+        if self.location.host().is_some() {
+            let serial = self.find(env);
+            if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
+                job.phase = Phase::Finding(serial);
+            }
+            return;
+        }
+        self.list_kernels();
+        self.pick_kernel(env, id);
+    }
+
+    fn pick_kernel(&mut self, env: &mut Env, id: u64) {
         let mut names: Vec<String> = self.specs.keys().cloned().collect();
-        // 项目本地虚拟环境优先显示，其余按名称排序。
-        names.sort_by_key(|k| (!k.starts_with("py-venv-"), k.clone()));
+        // 项目本地虚拟环境优先显示，其余按名称排序，主机上的 notebook 的本机内核在最后。
+        names.sort_by_key(|k| (k.starts_with(LOCAL), !k.starts_with("py-venv-"), k.clone()));
         names.truncate(1000);
         if names.is_empty() {
             env.notice("noKernels");
