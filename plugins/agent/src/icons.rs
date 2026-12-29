@@ -55,6 +55,9 @@ fn kind_body(kind: &str) -> &'static str {
         "move" => r#"<path d="M2.5 8h10M9 4.5L12.5 8 9 11.5"/>"#,
         "search" => r#"<circle cx="7" cy="7" r="4.25"/><path d="M10.2 10.2l3.3 3.3"/>"#,
         "execute" => r#"<path d="M3.25 4.25l3.75 3.75-3.75 3.75M8.25 11.75h4.5"/>"#,
+        "background" => {
+            r#"<rect x="2.5" y="3" width="11" height="10" rx="1.5"/><path d="M5 6.25l2 1.75-2 1.75M8.5 9.75h2.5"/>"#
+        }
         "subagent" => {
             r#"<rect x="2.75" y="5.25" width="10.5" height="8" rx="2"/><path d="M8 5.25V2.5M6 9v.5M10 9v.5"/>"#
         }

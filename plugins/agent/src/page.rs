@@ -1,5 +1,6 @@
 //! The nodes of the Agent page and the messages that draw and update them.
 
+mod background;
 mod chat;
 mod composer;
 mod context;
@@ -29,6 +30,7 @@ use crate::text::*;
 use crate::winc;
 
 pub use self::chat::{animating, tick_node, unused};
+use self::background::message_parts;
 use self::chat::{center_shown, chat_compact, chat_empty, chat_id, chat_node, text_node};
 pub use self::chat::{show_earlier, show_latest};
 use self::composer::{actions_node, composer_node, input_look, input_node};
@@ -122,6 +124,8 @@ const COMMAND_WIDTH: usize = 30;
 /// How long changes are collected before the page is updated.
 const FLUSH_DELAY: Duration = Duration::from_millis(50);
 /// The longest time between two updates of a reply that is being written.
+/// Display width of the name of a background task.
+const NAME_WIDTH: usize = 48;
 const MAX_TEXT_DELAY: u64 = 1000;
 /// The categories of session options that get a control.
 const SHOWN_CATEGORIES: [&str; 3] = ["model", "thought_level", "mode"];

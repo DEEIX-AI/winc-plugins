@@ -2,6 +2,7 @@ mod acp;
 mod actions;
 mod agents;
 mod attach;
+mod background;
 mod chats;
 mod confirm;
 mod context;

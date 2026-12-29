@@ -457,6 +457,9 @@ impl Agent {
         } else if let Some(agent) = id.strip_prefix("pick:") {
             let agent = agent.to_owned();
             run(ctx, move |ctx| chats::pick_agent(ctx, &agent));
+        } else if let Some([message, task]) = numbers(id, "bg:").as_deref() {
+            let (message, task) = (*message, *task);
+            run(ctx, move |ctx| actions::open_output(ctx, message, task));
         } else if let Some([tool, at]) = numbers(id, "tdiff:").as_deref() {
             let (tool, at) = (*tool, *at);
             run(ctx, move |ctx| actions::tool_diff(ctx, tool, at));
