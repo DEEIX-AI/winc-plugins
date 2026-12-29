@@ -1,0 +1,18 @@
+{
+  "plugin.name": "Hex Editor",
+  "plugin.description": "Edit binary files in place with a hexadecimal and ASCII view, undo, redo, clipboard and ranged saves.",
+  "externalChange": "The file changed on disk. Unsaved edits were discarded.",
+  "conflict": "The file changed on disk since it was opened.",
+  "pasteUnparsed": "The clipboard text is not a sequence of hexadecimal byte pairs.",
+  "selectionLarge": "The selection is too large to copy.",
+  "saveTooLarge": "Too many edits to save in one request.",
+  "readonly": "The file is read-only.",
+  "unsupported": "This version of Winc does not support the interfaces this plugin needs.",
+  "location": "The file could not be located.",
+  "invalid": "The request was malformed.",
+  "limit": "The size limit was exceeded.",
+  "conflictError": "The file changed during the operation.",
+  "busy": "Too many requests are in flight.",
+  "failed": "The operation failed.",
+  "cancelled": "The operation was cancelled."
+}

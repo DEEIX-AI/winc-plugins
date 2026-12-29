@@ -1,0 +1,18 @@
+{
+  "plugin.name": "Hex Editor",
+  "plugin.description": "以十六进制和 ASCII 双栏视图就地编辑二进制文件，支持撤销、重做、剪贴板与按范围保存。",
+  "externalChange": "文件在磁盘上已被修改，未保存的改动被丢弃。",
+  "conflict": "文件自打开起已在磁盘上被修改。",
+  "pasteUnparsed": "剪贴板文字不是成对的十六进制字节序列。",
+  "selectionLarge": "选区太大，无法复制。",
+  "saveTooLarge": "改动太多，无法在一次请求中保存。",
+  "readonly": "文件是只读的。",
+  "unsupported": "当前版本的 Winc 不支持本插件所需的接口。",
+  "location": "无法定位文件。",
+  "invalid": "请求的参数有误。",
+  "limit": "超出了大小限制。",
+  "conflictError": "操作期间文件发生了变化。",
+  "busy": "在途请求过多。",
+  "failed": "操作失败。",
+  "cancelled": "操作已取消。"
+}

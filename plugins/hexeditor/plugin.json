@@ -1,0 +1,54 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "code",
+  "license": "MIT",
+  "id": "winc.hexeditor",
+  "name": "%plugin.name%",
+  "version": "0.1.0",
+  "winc": ">=0.4.0",
+  "description": "%plugin.description%",
+  "categories": ["viewers", "tools"],
+  "permissions": [
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-hexeditor" },
+    { "kind": "process", "command": "${plugin:dir}/.winc-bin/winc-hexeditor.exe" },
+    { "kind": "file", "scope": "all" }
+  ],
+  "main": {
+    "command": {
+      "macos": "${plugin:dir}/.winc-bin/winc-hexeditor",
+      "linux": "${plugin:dir}/.winc-bin/winc-hexeditor",
+      "windows": "${plugin:dir}/.winc-bin/winc-hexeditor.exe"
+    },
+    "platforms": ["macos", "linux", "windows"]
+  },
+  "contributes": {
+    "pages": [
+      {
+        "id": "hex",
+        "title": "%plugin.name%",
+        "icon": "icons/hex.svg",
+        "opens": [
+          "*.bin", "*.dat", "*.hex", "*.rom", "*.img", "*.iso",
+          "*.o", "*.obj", "*.so", "*.dylib", "*.dll", "*.exe", "*.msi",
+          "*.sys", "*.efi", "*.a", "*.lib", "*.ko", "*.wasm", "*.elf",
+          "*.class", "*.jar", "*.pyc", "*.pdb", "*.dmp", "*.core",
+          "*.sqlite", "*.db", "*.pcap", "*.pak", "*.bak", "*.sav"
+        ],
+        "openWithOnly": true
+      }
+    ],
+    "fileIcons": [
+      {
+        "icon": "icons/hex.svg",
+        "extensions": [
+          "bin", "dat", "hex", "rom", "img", "iso",
+          "o", "obj", "so", "dylib", "dll", "exe", "msi",
+          "sys", "efi", "a", "lib", "ko", "wasm", "elf",
+          "class", "jar", "pyc", "pdb", "dmp", "core",
+          "sqlite", "db", "pcap", "pak", "bak", "sav"
+        ]
+      }
+    ]
+  }
+}
