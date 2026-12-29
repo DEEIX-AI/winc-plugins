@@ -1,14 +1,9 @@
-//! The code added to a message: a row for each item above the input and the labels on queued
-//! messages.
+//! The code added to the message being written.
 
 use super::*;
-use crate::state::ContextItem;
 
-/// The labels of `items`, such as `main.rs:12-30, lib.rs:4`.
-pub(super) fn labels(items: &[ContextItem]) -> String {
-    let labels: Vec<String> = items.iter().map(ContextItem::label).collect();
-    labels.join(", ")
-}
+/// The most lines of an item that its tooltip shows.
+const PREVIEW_LINES: usize = 8;
 
 /// Compact inline chips for each attached file or code selection above the input.
 pub(super) fn context_nodes(ctx: &Ctx, state: &State) -> Vec<Value> {
@@ -17,16 +12,18 @@ pub(super) fn context_nodes(ctx: &Ctx, state: &State) -> Vec<Value> {
         .context
         .iter()
         .map(|item| {
-            let full = item.label();
-            let label = short_name(&full, 36);
+            let mut tip = format!("{remove} · {}\n", item.label);
+            for line in item.text.lines().take(PREVIEW_LINES) {
+                tip = format!("{tip}\n{line}");
+            }
             json!({
                 "type": "button",
                 "id": format!("cr:{}", item.id),
                 "style": "chip",
                 "dismiss": true,
                 "icon": "winc:file",
-                "text": label,
-                "tooltip": cut_chars(&format!("{remove} · {full}"), MAX_TOOLTIP),
+                "text": short_name(&item.label, 36),
+                "tooltip": cut_chars(&tip, MAX_TOOLTIP),
             })
         })
         .collect()

@@ -258,6 +258,10 @@ pub struct ContextItem {
     pub start: Position,
     pub end: Position,
     pub text: String,
+    /// The name with the lines, which no other item of the message has.
+    pub label: String,
+    /// Whether Winc has sent a text of the input that names the item.
+    pub named: bool,
 }
 
 /// A message typed during a turn that is not sent yet.
@@ -438,6 +442,8 @@ pub struct State {
     pub unnamed: Vec<Attachment>,
     /// The code added to the message being written.
     pub context: Vec<ContextItem>,
+    /// The code that the text of the message no longer names. It comes back with its name.
+    pub unnamed_context: Vec<ContextItem>,
     /// The images of the chat that Winc holds.
     pub pictures: Pictures,
     pub prompting: bool,
@@ -534,6 +540,7 @@ impl State {
             refocus: false,
             attachments: Vec::new(),
             unnamed: Vec::new(),
+            unnamed_context: Vec::new(),
             context: Vec::new(),
             pictures: Pictures::default(),
             prompting: false,

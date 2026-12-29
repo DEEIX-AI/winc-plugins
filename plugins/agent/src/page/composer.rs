@@ -336,8 +336,9 @@ fn queued_node(ctx: &Ctx, state: &State, queued: &Queued) -> Value {
     } else if paused {
         children.push(muted(ctx.tr(UI_QUEUED_PAUSED)));
     }
-    if !queued.context.is_empty() {
-        children.push(muted(labels(&queued.context)));
+    let unnamed = crate::context::unnamed(&queued.context, &queued.text);
+    if !unnamed.is_empty() {
+        children.push(muted(unnamed.join(", ")));
     }
     children.extend(queued_images(ctx, state, queued));
     let text = json!({"type": "box", "gap": 4, "children": children});

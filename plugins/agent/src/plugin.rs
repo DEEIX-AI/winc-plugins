@@ -114,10 +114,9 @@ impl Handler for Agent {
                     if moved {
                         state.review_seq += 1;
                         state.changes.clear();
-                        if attach::clear(&mut state) {
+                        if attach::clear(&mut state) | context::clear(&mut state) {
                             winc::set_input(&ctx.host, page::INPUT, &state.input);
                         }
-                        state.context.clear();
                         state.workspace = workspace;
                         state.link_lost = false;
                         state.resume = None;
@@ -228,16 +227,16 @@ impl Handler for Agent {
                 }
             }
             "winc/input" if params["id"] == page::INPUT => {
-                let (changed, images) = {
+                let (changed, attached) = {
                     let mut state = ctx.lock();
                     state.input = params["value"].as_str().unwrap_or_default().to_owned();
-                    let images = attach::follow(&mut state);
+                    let attached = attach::follow(&mut state) | context::follow(&mut state);
                     let moved = std::mem::take(&mut state.slash_at) != 0;
                     let reopened = std::mem::take(&mut state.slash_closed);
                     let changed = moved || reopened || slash::shown(&state) != state.shown_commands;
-                    (changed, images)
+                    (changed, attached)
                 };
-                if images {
+                if attached {
                     page::touch(&ctx, &[Dirty::Attachments]);
                 }
                 if changed {

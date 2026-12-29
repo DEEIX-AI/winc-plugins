@@ -11,7 +11,7 @@ use winc_plugin::{Cancel, wire};
 use crate::pictures::{self, MAX_BYTES};
 use crate::state::{Attachment, Ctx, Dirty, Phase, State, Workspace};
 use crate::text::*;
-use crate::{page, winc};
+use crate::{context, page, winc};
 
 /// The most images in one message.
 pub const MAX_ATTACHED: usize = 5;
@@ -55,8 +55,8 @@ pub fn pick(ctx: &Ctx) {
     }
 }
 
-/// Attaches images dropped on the panel/composer as image chips, attaches dropped text files as
-/// file context chips, and falls back to inserting relative paths for non-text items.
+/// Attaches the images dropped on the panel or the input and adds dropped text files to the
+/// message. The text gets the names of the files, and the relative paths of other items.
 pub fn dropped(ctx: &Ctx, paths: &[String]) {
     let root = ctx.lock().workspace.clone();
     let (files, images): (Vec<String>, Vec<String>) =
@@ -71,11 +71,8 @@ pub fn dropped(ctx: &Ctx, paths: &[String]) {
     if !images.is_empty() && accepts(ctx) {
         attach_all(ctx, &Workspace::local(""), &images);
     }
-    let named: Vec<String> = match root.filter(|w| w.host.is_none()) {
-        Some(root) if !files.is_empty() => {
-            let leftover = crate::context::add_files(ctx, &root, &files);
-            leftover.iter().map(|path| name_in(&root, path)).collect()
-        }
+    let named = match root {
+        Some(root) if !files.is_empty() => context::add_files(ctx, &root, &files),
         _ => Vec::new(),
     };
     if named.is_empty() {
@@ -91,6 +88,12 @@ pub fn insert(ctx: &Ctx, names: &[String]) {
     if names.is_empty() {
         return;
     }
+    append(ctx, names);
+    let _ = winc::focus_input(&ctx.host, &Cancel::default(), page::INPUT);
+}
+
+/// Adds `names` to the end of the message being written, each followed by a space.
+pub fn append(ctx: &Ctx, names: &[String]) {
     let text = {
         let mut state = ctx.lock();
         if !state.input.is_empty() && !state.input.ends_with(char::is_whitespace) {
@@ -104,7 +107,6 @@ pub fn insert(ctx: &Ctx, names: &[String]) {
     };
     winc::set_input(&ctx.host, page::INPUT, &text);
     page::touch(ctx, &[Dirty::Commands]);
-    let _ = winc::focus_input(&ctx.host, &Cancel::default(), page::INPUT);
 }
 
 fn is_image(path: &str) -> bool {
@@ -143,35 +145,48 @@ pub fn name_of(number: usize) -> String {
 /// Lets the images follow the text of the input: one that the text no longer names leaves the
 /// message, and one that it names again comes back. The value tells whether an image did either.
 pub fn follow(state: &mut State) -> bool {
-    let State {
-        input,
-        attachments,
-        unnamed,
-        ..
-    } = state;
-    let has = |image: &Attachment| input.contains(&name_of(image.number));
-    for image in attachments.iter_mut().filter(|image| has(image)) {
-        image.named = true;
-    }
-    let gone: Vec<Attachment> = attachments
-        .extract_if(.., |image| image.named && !has(image))
+    let input = &state.input;
+    let changed = follow_names(
+        (&mut state.attachments, &mut state.unnamed),
+        MAX_ATTACHED,
+        |image| input.contains(&name_of(image.number)),
+        |image| &mut image.named,
+    );
+    state.attachments.sort_by_key(|image| image.number);
+    changed
+}
+
+/// Moves the items of `held` that the text no longer names to `unnamed`, and those that it names
+/// again back while `held` has fewer than `max`. `has` tells whether the text names an item, and
+/// `named` is where an item keeps that it was named before. The value tells whether any moved.
+pub fn follow_names<T>(
+    (held, unnamed): (&mut Vec<T>, &mut Vec<T>),
+    max: usize,
+    has: impl Fn(&T) -> bool,
+    named: impl Fn(&mut T) -> &mut bool,
+) -> bool {
+    let gone: Vec<T> = held
+        .extract_if(.., |item| {
+            let has = has(item);
+            let named = named(item);
+            *named |= has;
+            *named && !has
+        })
         .collect();
-    let room = MAX_ATTACHED.saturating_sub(attachments.len());
-    let back: Vec<Attachment> = unnamed
-        .extract_if(.., |image| has(image))
+    let room = max.saturating_sub(held.len());
+    let back: Vec<T> = unnamed
+        .extract_if(.., |item| has(item))
         .take(room)
         .collect();
     let changed = !gone.is_empty() || !back.is_empty();
-    attachments.extend(back);
-    attachments.sort_by_key(|image| image.number);
+    held.extend(back);
     unnamed.extend(gone);
     changed
 }
 
-/// The text without the name of the image `number`.
-fn without(text: &str, number: usize) -> String {
-    let name = name_of(number);
-    text.replace(&format!("{name} "), "").replace(&name, "")
+/// The text without `name`.
+pub fn without(text: &str, name: &str) -> String {
+    text.replace(&format!("{name} "), "").replace(name, "")
 }
 
 /// Removes all images and their names from the message being written. The value tells whether
@@ -180,7 +195,7 @@ pub fn clear(state: &mut State) -> bool {
     state.unnamed.clear();
     let images = std::mem::take(&mut state.attachments);
     for image in &images {
-        state.input = without(&state.input, image.number);
+        state.input = without(&state.input, &name_of(image.number));
     }
     !images.is_empty()
 }
@@ -221,7 +236,7 @@ pub fn remove(ctx: &Ctx, id: u64) {
             return;
         };
         let image = state.attachments.remove(at);
-        state.input = without(&state.input, image.number);
+        state.input = without(&state.input, &name_of(image.number));
         state.input.clone()
     };
     winc::set_input(&ctx.host, page::INPUT, &text);
