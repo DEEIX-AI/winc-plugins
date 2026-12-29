@@ -50,6 +50,7 @@ struct Winc {
     notices: Vec<Value>,
     writes: Vec<Value>,
     reads: Vec<Value>,
+    pending: Vec<u8>,
     next: u64,
 }
 
@@ -106,6 +107,7 @@ impl Winc {
             notices: Vec::new(),
             writes: Vec::new(),
             reads: Vec::new(),
+            pending: Vec::new(),
             next: 0,
         };
         winc.notify(
@@ -167,12 +169,36 @@ impl Winc {
             Some("winc/writeFile") => {
                 let params = &message["params"];
                 self.writes.push(params.clone());
-                let done = if params.get("edits").is_some() {
+                let done = if let Some(edits) = params.get("edits").and_then(Value::as_array) {
+                    let mut out = Vec::new();
+                    let mut cursor = 0usize;
+                    for edit in edits {
+                        let offset = edit["offset"].as_u64().unwrap() as usize;
+                        let length = edit["length"].as_u64().unwrap() as usize;
+                        let data = wire::decode(edit["base64"].as_str().unwrap()).unwrap();
+                        assert!(offset >= cursor, "{edit}");
+                        assert!(offset + length <= self.disk.len(), "{edit}");
+                        out.extend_from_slice(&self.disk[cursor..offset]);
+                        out.extend_from_slice(&data);
+                        cursor = offset + length;
+                    }
+                    out.extend_from_slice(&self.disk[cursor..]);
+                    self.disk = out;
                     true
                 } else {
+                    let offset = params["offset"].as_u64().unwrap_or(0) as usize;
+                    let length = params["length"].as_u64().unwrap_or(0) as usize;
                     let data = wire::decode(params["base64"].as_str().unwrap()).unwrap();
-                    params["offset"].as_u64().unwrap_or(0) + data.len() as u64
-                        >= params["length"].as_u64().unwrap_or(0)
+                    if offset == 0 {
+                        self.pending.clear();
+                    }
+                    assert_eq!(self.pending.len(), offset);
+                    self.pending.extend_from_slice(&data);
+                    let done = offset + data.len() >= length;
+                    if done {
+                        self.disk = std::mem::take(&mut self.pending);
+                    }
+                    done
                 };
                 self.send(&json!({
                     "jsonrpc": "2.0", "id": message["id"], "result": {"written": done}
@@ -303,6 +329,10 @@ fn key(name: &str) -> Value {
 
 fn shift_key(name: &str) -> Value {
     json!({"type": "key", "key": name, "modifiers": ["shift"]})
+}
+
+fn command_key(name: &str) -> Value {
+    json!({"type": "key", "key": name, "modifiers": ["meta"]})
 }
 
 fn edit(command: &str) -> Value {
@@ -564,4 +594,171 @@ fn the_save_request_drops_fields_outside_the_location() {
         write["edits"],
         json!([{"offset": 0, "length": 1, "base64": "Qw=="}])
     );
+}
+
+#[test]
+fn insert_and_delete_bytes_change_the_file_size() {
+    let mut winc = Winc::open("resize", vec![0x11, 0x22, 0x33, 0x44]);
+    winc.picture(vec![], 1200, 800, 1.0);
+    winc.picture(
+        vec![key("ArrowRight"), key("ArrowRight"), key("Insert")],
+        1200,
+        800,
+        1.0,
+    );
+    winc.picture(vec![key("A"), key("A")], 1200, 800, 1.0);
+    assert_eq!(winc.save(), true);
+    assert_eq!(
+        winc.last_edits(),
+        &json!([{"offset": 1, "length": 0, "base64": "qg=="}])
+    );
+    assert_eq!(winc.disk, [0x11, 0xAA, 0x22, 0x33, 0x44]);
+
+    // The cursor is on byte 2 (0x22); Delete removes it.
+    winc.picture(vec![key("Delete")], 1200, 800, 1.0);
+    assert_eq!(winc.save(), true);
+    assert_eq!(
+        winc.last_edits(),
+        &json!([{"offset": 2, "length": 1, "base64": ""}])
+    );
+    assert_eq!(winc.disk, [0x11, 0xAA, 0x33, 0x44]);
+
+    // The cursor stays on byte 2 (0x33); Backspace removes byte 1 (0xAA).
+    winc.picture(vec![key("Backspace")], 1200, 800, 1.0);
+    assert_eq!(winc.save(), true);
+    assert_eq!(
+        winc.last_edits(),
+        &json!([{"offset": 1, "length": 1, "base64": ""}])
+    );
+    assert_eq!(winc.disk, [0x11, 0x33, 0x44]);
+}
+
+#[test]
+fn command_delete_and_backspace_clear_nibbles_and_bytes() {
+    let mut winc = Winc::open("clear", vec![0xAB, 0xCD]);
+    winc.picture(vec![], 1200, 800, 1.0);
+    winc.picture(vec![command_key("Delete")], 1200, 800, 1.0);
+    winc.picture(vec![command_key("Backspace")], 1200, 800, 1.0);
+    assert_eq!(winc.save(), true);
+    assert_eq!(
+        winc.last_edits(),
+        &json!([{"offset": 0, "length": 1, "base64": "AA=="}])
+    );
+    assert_eq!(winc.disk, [0x00, 0xCD]);
+
+    // A plain Delete removes the whole byte instead of clearing it.
+    winc.picture(vec![key("Delete")], 1200, 800, 1.0);
+    assert_eq!(winc.save(), true);
+    assert_eq!(
+        winc.last_edits(),
+        &json!([{"offset": 0, "length": 1, "base64": ""}])
+    );
+    assert_eq!(winc.disk, [0xCD]);
+}
+
+#[test]
+fn deleting_a_selection_removes_all_selected_bytes() {
+    let mut winc = Winc::open("selection-delete", vec![0x10, 0x11, 0x12, 0x13, 0x14]);
+    let mut events = vec![];
+    events.extend((0..4).map(|_| shift_key("ArrowRight")));
+    events.push(key("Delete"));
+    winc.picture(events, 1200, 800, 1.0);
+    assert_eq!(winc.save(), true);
+    assert_eq!(
+        winc.last_edits(),
+        &json!([{"offset": 0, "length": 3, "base64": ""}])
+    );
+    assert_eq!(winc.disk, [0x13, 0x14]);
+}
+
+#[test]
+fn cut_removes_the_selected_bytes() {
+    let mut winc = Winc::open("cut", vec![0x41, 0x42, 0x43, 0x44]);
+    let reply = winc.inline(
+        vec![
+            shift_key("ArrowRight"),
+            shift_key("ArrowRight"),
+            edit("cut"),
+        ],
+        1200,
+        800,
+    );
+    assert_eq!(reply["result"]["clipboard"], "41 42", "{reply}");
+    assert_eq!(winc.save(), true);
+    assert_eq!(
+        winc.last_edits(),
+        &json!([{"offset": 0, "length": 2, "base64": ""}])
+    );
+    assert_eq!(winc.disk, [0x43, 0x44]);
+}
+
+#[test]
+fn inserting_into_an_empty_file_starts_the_document() {
+    let mut winc = Winc::open("empty", vec![]);
+    winc.picture(vec![key("Insert")], 1200, 800, 1.0);
+    winc.picture(vec![key("4"), key("1")], 1200, 800, 1.0);
+    assert_eq!(winc.save(), true);
+    assert_eq!(
+        winc.last_edits(),
+        &json!([{"offset": 0, "length": 0, "base64": "QQ=="}])
+    );
+    assert_eq!(winc.disk, [0x41]);
+}
+
+#[test]
+fn undo_and_redo_cover_inserts_and_deletes_across_saves() {
+    let mut winc = Winc::open("undo-resize", vec![0x11, 0x22]);
+    winc.picture(vec![], 1200, 800, 1.0);
+    winc.picture(vec![key("Insert")], 1200, 800, 1.0);
+    assert!(winc.dirty);
+    winc.picture(vec![edit("undo")], 1200, 800, 1.0);
+    assert!(!winc.dirty);
+    assert_eq!(winc.save(), true);
+    assert_eq!(winc.last_edits(), &json!([]));
+
+    winc.picture(vec![edit("redo")], 1200, 800, 1.0);
+    assert!(winc.dirty);
+    assert_eq!(winc.save(), true);
+    assert_eq!(
+        winc.last_edits(),
+        &json!([{"offset": 0, "length": 0, "base64": "AA=="}])
+    );
+    assert_eq!(winc.disk, [0x00, 0x11, 0x22]);
+
+    winc.picture(vec![edit("undo")], 1200, 800, 1.0);
+    assert!(winc.dirty);
+    assert_eq!(winc.save(), true);
+    assert_eq!(
+        winc.last_edits(),
+        &json!([{"offset": 0, "length": 1, "base64": ""}])
+    );
+    assert_eq!(winc.disk, [0x11, 0x22]);
+}
+
+#[test]
+fn a_large_change_set_after_a_delete_streams_the_new_size() {
+    let size = 1 << 20;
+    let mut winc = Winc::open("chunks-resize", vec![0; size]);
+    winc.picture(vec![], 1200, 800, 1.0);
+    let hex = "41".repeat(256 << 10);
+    winc.picture(vec![paste(&hex); 4], 1200, 800, 1.0);
+    winc.picture(vec![key("Delete")], 1200, 800, 1.0);
+    assert_eq!(winc.save(), true);
+
+    assert_eq!(winc.disk.len(), size - 1);
+    assert_eq!(winc.writes.len(), 2);
+    for (index, write) in winc.writes.iter().enumerate() {
+        assert!(write.get("edits").is_none());
+        assert_eq!(write["saveToken"], "1:7");
+        assert_eq!(write["length"], (size - 1) as u64);
+        assert_eq!(write["offset"], (index * (512 << 10)) as u64);
+        let data = wire::decode(write["base64"].as_str().unwrap()).unwrap();
+        let expected = if index == 0 {
+            512 << 10
+        } else {
+            (512 << 10) - 1
+        };
+        assert_eq!(data.len(), expected);
+        assert!(data.iter().all(|&byte| byte == b'A'));
+    }
 }

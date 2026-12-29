@@ -3,7 +3,7 @@
 use crate::model::{self, Column, Document, Nibble, ROW, Run, ascii, hex_text};
 use crate::render::{Colors, Frame, Layout, Scene, blank, draw};
 use serde_json::{Value, json};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -153,13 +153,13 @@ struct Mount {
 
 struct Snapshot {
     data: Vec<u8>,
+    missing: Vec<u8>,
     size: u64,
     selection: Range<u64>,
     head: u64,
     nibble: Nibble,
     column: Column,
     line: u64,
-    missing: BTreeSet<u64>,
     focused: bool,
     report: Option<(u64, bool)>,
 }
@@ -236,7 +236,7 @@ fn patch_body_len(runs: &[Run]) -> usize {
     let mut len = 2 + runs.len() - 1;
     for run in runs {
         let base64 = run.data.len().div_ceil(3) * 4;
-        len += 33 + base64 + decimal_digits(run.data.len() as u64) + decimal_digits(run.offset);
+        len += 33 + base64 + decimal_digits(run.length) + decimal_digits(run.offset);
     }
     len
 }
@@ -251,14 +251,15 @@ fn decimal_digits(value: u64) -> usize {
     digits
 }
 
-/// The `edits` array of a patch: runs ascending and disjoint, offsets referring
-/// to the file before the save.
+/// The `edits` array of a patch: patches ascending and disjoint, offsets
+/// referring to the file before the save. `length` 0 inserts, empty data
+/// deletes.
 fn patch_edits(runs: &[Run]) -> Vec<Value> {
     runs.iter()
         .map(|run| {
             json!({
                 "offset": run.offset,
-                "length": run.data.len() as u64,
+                "length": run.length,
                 "base64": wire::encode(&run.data),
             })
         })
@@ -370,27 +371,27 @@ impl Plugin {
         cancel: &Cancel,
     ) -> Result<(), RpcError> {
         let offset = block * model::BLOCK;
-        if offset >= mount.doc.size {
+        if offset >= mount.doc.disk_size {
             return Ok(());
         }
-        let length = model::BLOCK.min(mount.doc.size - offset);
+        let length = model::BLOCK.min(mount.doc.disk_size - offset);
         let reply = self.read_range(host, tab, &mount.file, offset, length, cancel);
         let (data, disk, changed) = match reply {
             Ok(reply) => reply,
             Err(e) if e.code() == CONFLICT => {
                 self.reconcile(host, tab, mount, cancel)?;
                 let offset = block * model::BLOCK;
-                if offset >= mount.doc.size {
+                if offset >= mount.doc.disk_size {
                     return Ok(());
                 }
-                let length = model::BLOCK.min(mount.doc.size - offset);
+                let length = model::BLOCK.min(mount.doc.disk_size - offset);
                 let (data, disk, changed) =
                     self.read_range(host, tab, &mount.file, offset, length, cancel)?;
                 if changed {
                     self.adopt(host, tab, mount, disk);
-                } else {
-                    mount.disk = Some(disk);
+                    return Ok(());
                 }
+                mount.disk = Some(disk);
                 mount.doc.store_block(block, data);
                 return Ok(());
             }
@@ -398,14 +399,14 @@ impl Plugin {
         };
         if changed {
             self.adopt(host, tab, mount, disk);
-        } else {
-            mount.disk = Some(disk);
+            return Ok(());
         }
+        mount.disk = Some(disk);
         mount.doc.store_block(block, data);
         Ok(())
     }
 
-    /// Loads every block of `range` that is not cached yet.
+    /// Loads every disk block the content range `range` needs.
     fn ensure_loaded(
         &self,
         host: &Host,
@@ -414,11 +415,6 @@ impl Plugin {
         range: Range<u64>,
         cancel: &Cancel,
     ) -> Result<(), RpcError> {
-        if mount.doc.size == 0 {
-            return Ok(());
-        }
-        let end = range.end.min(mount.doc.size);
-        let range = range.start..end;
         loop {
             let Some(block) = mount.doc.missing_block(range.clone()) else {
                 return Ok(());
@@ -617,6 +613,41 @@ impl Plugin {
                 (mount.doc.head - mount.doc.head % ROW + ROW - 1).min(last),
                 extend,
             ),
+            "Insert" => {
+                if !command {
+                    let at = mount.doc.head;
+                    if mount.doc.insert(at, &[0]) {
+                        mount.doc.move_to(at, false);
+                        mount.doc.nibble = Nibble::High;
+                    }
+                }
+            }
+            "Backspace" | "Delete" if !command => {
+                let backspace = key == "Backspace";
+                let range = mount.doc.selection();
+                if range.end - range.start > 1 {
+                    let start = range.start;
+                    self.ensure_loaded(host, tab, mount, range.clone(), cancel)?;
+                    if mount.doc.delete(range) {
+                        mount.doc.move_to(start, false);
+                    }
+                } else if mount.doc.size > 0 {
+                    let head = mount.doc.head;
+                    if backspace {
+                        if head > 0 {
+                            self.ensure_loaded(host, tab, mount, head - 1..head, cancel)?;
+                            if mount.doc.delete(head - 1..head) {
+                                mount.doc.move_to(head - 1, false);
+                            }
+                        }
+                    } else {
+                        self.ensure_loaded(host, tab, mount, head..head + 1, cancel)?;
+                        if mount.doc.delete(head..head + 1) {
+                            mount.doc.move_to(mount.doc.head, false);
+                        }
+                    }
+                }
+            }
             "Backspace" | "Delete" => {
                 if mount.doc.size == 0 {
                     return Ok(());
@@ -702,7 +733,7 @@ impl Plugin {
                 }
                 let bytes = self.read_bytes(host, tab, mount, range.clone(), cancel)?;
                 let text = clipboard_text(&bytes, mount.doc.column);
-                if command == "cut" && mount.doc.clear_range(range.clone()) > 0 {
+                if command == "cut" && mount.doc.delete(range.clone()) {
                     mount.doc.move_to(range.start, false);
                 }
                 Ok(Some(text))
@@ -917,17 +948,11 @@ impl Plugin {
             mount.line = mount.line.min(last_row);
 
             let first = mount.line * ROW;
-            let end = (first + rows * ROW).min(mount.doc.size);
-            let missing: BTreeSet<u64> = if first < end {
-                (first / model::BLOCK..end.div_ceil(model::BLOCK))
-                    .filter(|block| !mount.doc.block_cached(*block))
-                    .collect()
-            } else {
-                BTreeSet::new()
-            };
             let visible = rows.min(last_row.saturating_sub(mount.line) + 1).max(1);
             let mut data = vec![0u8; (visible * ROW) as usize];
             mount.doc.shown(first, &mut data);
+            let mut missing = vec![0u8; data.len()];
+            mount.doc.missing(first, &mut missing);
             let dirty = mount.doc.is_dirty();
             let report = if !mount.reported || dirty != mount.reported_dirty {
                 mount.version += 1;
@@ -940,13 +965,13 @@ impl Plugin {
             (
                 Snapshot {
                     data,
+                    missing,
                     size: mount.doc.size,
                     selection: mount.doc.selection(),
                     head: mount.doc.head,
                     nibble: mount.doc.nibble,
                     column: mount.doc.column,
                     line: mount.line,
-                    missing,
                     focused: mount.focused,
                     report,
                 },
@@ -965,7 +990,7 @@ impl Plugin {
             colors: look.colors.clone(),
             column: snapshot.column,
             line: snapshot.line,
-            missing: snapshot.missing,
+            missing: &snapshot.missing,
             focused: snapshot.focused,
         };
         let mut rgba = blank(width, height, look.colors.background);
@@ -1070,11 +1095,10 @@ impl Plugin {
                 return Err(RpcError::new(Fault::Limit.code(), "saveTooLarge"));
             }
         }
-        mount.doc.mark_saved(&runs);
+        mount.doc.rebase();
+        mount.disk = Some(mount.doc.size);
         mount.file = file;
-        if !mount.doc.is_dirty() {
-            mount.reported = false;
-        }
+        mount.reported = false;
         Ok(json!(true))
     }
 

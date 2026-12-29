@@ -2,9 +2,8 @@
 //! selection, cursor and theme colours, in the editor font.
 
 use crate::font::{Font, GLYPH_LIMIT, Glyph, GlyphKey};
-use crate::model::{BLOCK, Column, Nibble, ROW, ascii};
+use crate::model::{Column, Nibble, ROW, ascii};
 use ab_glyph_rasterizer::{Point, Rasterizer, point};
-use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::{Arc, PoisonError};
 use ttf_parser::{Face as Parsed, GlyphId, OutlineBuilder};
@@ -358,7 +357,7 @@ pub struct Scene<'a> {
     pub colors: Colors,
     pub column: Column,
     pub line: u64,
-    pub missing: BTreeSet<u64>,
+    pub missing: &'a [u8],
     pub focused: bool,
 }
 
@@ -478,7 +477,7 @@ pub fn draw(frame: &mut Frame, scene: &Scene, font: &Font, line_height: f32) -> 
                     );
                 }
             }
-            let missing = scene.missing.contains(&(at / BLOCK));
+            let missing = scene.missing.get(from + i).copied().unwrap_or(0) != 0;
             let colour = if missing {
                 scene.colors.text_muted
             } else if ascii(byte).is_some() {
@@ -550,7 +549,7 @@ mod tests {
                 colors,
                 column: Column::Hex,
                 line: 0,
-                missing: BTreeSet::new(),
+                missing: &[],
                 focused: true,
             };
             draw(&mut frame, &scene, &font, font.line_height)
@@ -650,7 +649,7 @@ mod tests {
                 colors,
                 column: Column::Hex,
                 line: 0,
-                missing: BTreeSet::new(),
+                missing: &[],
                 focused,
             };
             draw(&mut frame, &scene, &font, font.line_height);
@@ -693,7 +692,7 @@ mod tests {
                 colors,
                 column,
                 line: 0,
-                missing: BTreeSet::new(),
+                missing: &[],
                 focused: true,
             };
             let layout = draw(&mut frame, &scene, &font, font.line_height);

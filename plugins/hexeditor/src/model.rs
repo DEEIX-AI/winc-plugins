@@ -1,7 +1,7 @@
-//! The document model: pending byte edits over cached disk blocks, the nibble
+//! The document model: pending patches over cached disk blocks, the nibble
 //! cursor and selection, undo and redo, paste parsing and save runs.
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ops::Range;
 
 /// Bytes per row of the hex view.
@@ -32,22 +32,46 @@ pub enum Column {
     Ascii,
 }
 
-/// A run of consecutive replacement bytes starting at an offset of the saved file.
-pub struct Run {
+/// A pending replacement of `length` disk bytes at `offset` with `data`.
+/// An insertion has `length` 0; a deletion has empty `data`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Patch {
     pub offset: u64,
+    pub old_len: u64,
     pub data: Vec<u8>,
 }
 
-/// One recorded byte change: the offset, the value before and after, and
-/// whether either side equals the byte on disk. Undo and redo use the flags
-/// instead of consulting the block cache, which may have evicted the block.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Change {
-    pub at: u64,
-    pub old: u8,
-    pub new: u8,
-    pub old_on_disk: bool,
-    pub new_on_disk: bool,
+/// A patch ready to be sent to the host: the disk range it replaces and the
+/// bytes that take its place.
+pub struct Run {
+    pub offset: u64,
+    pub length: u64,
+    pub data: Vec<u8>,
+}
+
+/// One recorded content edit: the position it applied at, the bytes removed
+/// and inserted, and the disk offset of the removed range when it lay on
+/// unpatched disk (so undoing it can drop the patch without the block cache).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Splice {
+    at: u64,
+    removed: Vec<u8>,
+    inserted: Vec<u8>,
+    disk: Option<u64>,
+}
+
+impl Splice {
+    fn weight(&self) -> usize {
+        self.removed.len().max(self.inserted.len())
+    }
+}
+
+/// Where a content position sits in the patch map.
+enum Site {
+    /// Inside or at an edge of the patch `key`'s data, at `index`.
+    Patch { key: u64, index: usize },
+    /// In an unpatched disk region at disk offset `offset`.
+    Disk { offset: u64 },
 }
 
 /// The byte `b` shows in the ASCII column: printable characters only.
@@ -67,15 +91,24 @@ pub fn hex_text(bytes: &[u8]) -> String {
     out
 }
 
-/// A document opened from a file: the disk length, the pending edits and their
-/// history, a small block cache, and the cursor and selection.
+fn intersect(a: (u64, u64), b: (u64, u64)) -> Option<(u64, u64)> {
+    let lo = a.0.max(b.0);
+    let hi = a.1.min(b.1);
+    (lo < hi).then_some((lo, hi))
+}
+
+/// A document opened from a file: the disk length it is based on, the current
+/// content length, the pending patches and their history, a small block cache,
+/// and the cursor and selection.
 pub struct Document {
     /// The length of the file on disk at the version this document is based on.
+    pub disk_size: u64,
+    /// The current content length: the disk length adjusted by the patches.
     pub size: u64,
-    /// Pending edits that differ from the disk, ascending by offset.
-    pub edits: BTreeMap<u64, u8>,
-    undo: VecDeque<Vec<Change>>,
-    redo: VecDeque<Vec<Change>>,
+    /// Pending patches, ascending by disk offset and non-overlapping.
+    edits: BTreeMap<u64, Patch>,
+    undo: VecDeque<Vec<Splice>>,
+    redo: VecDeque<Vec<Splice>>,
     undo_len: usize,
     blocks: HashMap<u64, Vec<u8>>,
     lru: VecDeque<u64>,
@@ -90,6 +123,7 @@ impl Document {
     /// An empty document over a file of `size` bytes whose contents are not read yet.
     pub fn new(size: u64) -> Self {
         Self {
+            disk_size: size,
             size,
             edits: BTreeMap::new(),
             undo: VecDeque::new(),
@@ -107,6 +141,7 @@ impl Document {
 
     /// Drops edits, history and cached blocks, and clamps the cursor to `size`.
     pub fn reset(&mut self, size: u64) {
+        self.disk_size = size;
         self.size = size;
         self.edits.clear();
         self.undo.clear();
@@ -115,19 +150,107 @@ impl Document {
         self.blocks.clear();
         self.lru.clear();
         self.join_typing = false;
-        let last = size.saturating_sub(1);
+        self.clamp_cursor();
+    }
+
+    /// Takes the saved content as the new disk base: clears the patches and
+    /// cached blocks, and keeps the cursor, content and undo history.
+    pub fn rebase(&mut self) {
+        self.disk_size = self.size;
+        self.edits.clear();
+        self.blocks.clear();
+        self.lru.clear();
+        self.join_typing = false;
+    }
+
+    fn clamp_cursor(&mut self) {
+        let last = self.size.saturating_sub(1);
         self.head = self.head.min(last);
         self.anchor = self.anchor.min(last);
     }
 
-    /// The bytes shown from `start`, at most `out.len()` of them: the disk block
-    /// cache overlaid with pending edits. Positions whose block is absent stay 0.
-    pub fn shown(&self, start: u64, out: &mut [u8]) {
-        out.fill(0);
-        if out.is_empty() || self.size == 0 || start >= self.size {
-            return;
+    /// Where content position `pos` falls in the patch map.
+    fn site(&self, pos: u64) -> Site {
+        let mut content = 0u64;
+        let mut disk = 0u64;
+        for (&key, patch) in &self.edits {
+            let content_start = content + (patch.offset - disk);
+            if pos < content_start {
+                return Site::Disk {
+                    offset: disk + (pos - content),
+                };
+            }
+            let data_len = patch.data.len() as u64;
+            let patch_end = content_start + data_len;
+            if data_len == 0 {
+                if pos == content_start {
+                    return Site::Patch { key, index: 0 };
+                }
+            } else if pos < patch_end {
+                return Site::Patch {
+                    key,
+                    index: (pos - content_start) as usize,
+                };
+            }
+            content = patch_end;
+            disk = patch.offset + patch.old_len;
         }
-        let end = (start + out.len() as u64).min(self.size);
+        Site::Disk {
+            offset: disk + (pos - content),
+        }
+    }
+
+    /// The disk offset of the unpatched disk range behind content range
+    /// `[at, at + len)`, if the whole range lies on disk.
+    fn disk_span(&self, at: u64, len: u64) -> Option<u64> {
+        if len == 0 {
+            return None;
+        }
+        let end = at.checked_add(len)?;
+        if end > self.size {
+            return None;
+        }
+        let mut content = 0u64;
+        let mut disk = 0u64;
+        for patch in self.edits.values() {
+            let content_start = content + (patch.offset - disk);
+            let data_len = patch.data.len() as u64;
+            let patch_end = content_start + data_len;
+            if at < content_start {
+                return (end <= content_start).then_some(disk + (at - content));
+            }
+            if at < patch_end {
+                return None;
+            }
+            content = patch_end;
+            disk = patch.offset + patch.old_len;
+        }
+        Some(disk + (at - content))
+    }
+
+    /// The current content byte at `at`, if its disk block is cached.
+    fn content_byte(&self, at: u64) -> Option<u8> {
+        if at >= self.size {
+            return None;
+        }
+        let mut content = 0u64;
+        let mut disk = 0u64;
+        for patch in self.edits.values() {
+            let content_start = content + (patch.offset - disk);
+            if at < content_start {
+                return self.disk_byte(disk + (at - content));
+            }
+            let data_len = patch.data.len() as u64;
+            if at < content_start + data_len {
+                return Some(patch.data[(at - content_start) as usize]);
+            }
+            content = content_start + data_len;
+            disk = patch.offset + patch.old_len;
+        }
+        self.disk_byte(disk + (at - content))
+    }
+
+    fn copy_disk(&self, start: u64, end: u64, out: &mut [u8]) {
         let mut at = start;
         while at < end {
             let block = at / BLOCK;
@@ -144,24 +267,139 @@ impl Document {
             }
             at = block_end;
         }
-        for (&offset, &value) in self.edits.range(start..end) {
-            out[(offset - start) as usize] = value;
+    }
+
+    /// The content bytes from `start`, at most `out.len()` of them: disk
+    /// blocks overlaid with pending patches. Missing disk bytes stay 0.
+    pub fn shown(&self, start: u64, out: &mut [u8]) {
+        out.fill(0);
+        if out.is_empty() || self.size == 0 || start >= self.size {
+            return;
+        }
+        let end = (start + out.len() as u64).min(self.size);
+        let mut content = 0u64;
+        let mut disk = 0u64;
+        for patch in self.edits.values() {
+            let content_start = content + (patch.offset - disk);
+            if let Some((lo, hi)) = intersect((content, content_start), (start, end)) {
+                let d0 = disk + (lo - content);
+                let d1 = disk + (hi - content);
+                let slice = &mut out[(lo - start) as usize..(hi - start) as usize];
+                self.copy_disk(d0, d1, slice);
+            }
+            let data_len = patch.data.len() as u64;
+            let patch_end = content_start + data_len;
+            if let Some((lo, hi)) = intersect((content_start, patch_end), (start, end)) {
+                let from = (lo - content_start) as usize;
+                let to = (hi - content_start) as usize;
+                out[(lo - start) as usize..(hi - start) as usize]
+                    .copy_from_slice(&patch.data[from..to]);
+            }
+            content = patch_end;
+            disk = patch.offset + patch.old_len;
+            if content >= end {
+                return;
+            }
+        }
+        if content < end {
+            let lo = content.max(start);
+            let d0 = disk + (lo - content);
+            let d1 = disk + (end - content);
+            let slice = &mut out[(lo - start) as usize..(end - start) as usize];
+            self.copy_disk(d0, d1, slice);
         }
     }
 
-    /// The first block the view of `range` still needs, if any.
+    fn mark_missing(&self, start: u64, end: u64, out: &mut [u8]) {
+        let mut cursor = start;
+        while cursor < end {
+            let block = cursor / BLOCK;
+            let block_end = ((block + 1) * BLOCK).min(end);
+            if !self.blocks.contains_key(&block) {
+                let from = (cursor - start) as usize;
+                let to = (block_end - start) as usize;
+                out[from..to].fill(1);
+            }
+            cursor = block_end;
+        }
+    }
+
+    /// Marks with 1 every byte of `out` whose content position comes from a
+    /// disk block that is not cached; patched bytes are never missing.
+    pub fn missing(&self, start: u64, out: &mut [u8]) {
+        out.fill(0);
+        if out.is_empty() || self.size == 0 || start >= self.size {
+            return;
+        }
+        let end = (start + out.len() as u64).min(self.size);
+        let mut content = 0u64;
+        let mut disk = 0u64;
+        for patch in self.edits.values() {
+            let content_start = content + (patch.offset - disk);
+            if let Some((lo, hi)) = intersect((content, content_start), (start, end)) {
+                let d0 = disk + (lo - content);
+                let d1 = disk + (hi - content);
+                let slice = &mut out[(lo - start) as usize..(hi - start) as usize];
+                self.mark_missing(d0, d1, slice);
+            }
+            let data_len = patch.data.len() as u64;
+            content = content_start + data_len;
+            disk = patch.offset + patch.old_len;
+            if content >= end {
+                return;
+            }
+        }
+        if content < end {
+            let lo = content.max(start);
+            let d0 = disk + (lo - content);
+            let d1 = disk + (end - content);
+            let slice = &mut out[(lo - start) as usize..(end - start) as usize];
+            self.mark_missing(d0, d1, slice);
+        }
+    }
+
+    fn first_missing_block(&self, start: u64, end: u64) -> Option<u64> {
+        if start >= end {
+            return None;
+        }
+        let first = start / BLOCK;
+        let last = (end - 1) / BLOCK;
+        (first..=last).find(|block| !self.blocks.contains_key(block))
+    }
+
+    /// The first disk block that content range `range` still needs from disk,
+    /// if any. Patched bytes need no block.
     pub fn missing_block(&self, range: Range<u64>) -> Option<u64> {
-        if self.size == 0 || range.start >= range.end {
+        if range.start >= range.end || self.size == 0 {
             return None;
         }
         let end = range.end.min(self.size);
-        let mut at = range.start;
-        while at < end {
-            let block = at / BLOCK;
-            if !self.blocks.contains_key(&block) {
+        let start = range.start.min(end);
+        let mut content = 0u64;
+        let mut disk = 0u64;
+        for patch in self.edits.values() {
+            let content_start = content + (patch.offset - disk);
+            if let Some((lo, hi)) = intersect((content, content_start), (start, end)) {
+                let d0 = disk + (lo - content);
+                let d1 = disk + (hi - content);
+                if let Some(block) = self.first_missing_block(d0, d1) {
+                    return Some(block);
+                }
+            }
+            let data_len = patch.data.len() as u64;
+            content = content_start + data_len;
+            disk = patch.offset + patch.old_len;
+            if content >= end {
+                return None;
+            }
+        }
+        if content < end {
+            let lo = content.max(start);
+            let d0 = disk + (lo - content);
+            let d1 = disk + (end - content);
+            if let Some(block) = self.first_missing_block(d0, d1) {
                 return Some(block);
             }
-            at = ((block + 1) * BLOCK).min(end);
         }
         None
     }
@@ -179,6 +417,7 @@ impl Document {
     }
 
     /// Whether the disk block `block` is in the cache.
+    #[cfg(test)]
     pub fn block_cached(&self, block: u64) -> bool {
         self.blocks.contains_key(&block)
     }
@@ -246,11 +485,11 @@ impl Document {
         !self.edits.is_empty()
     }
 
-    fn seal(&mut self, changes: Vec<Change>, join: bool) {
+    fn seal(&mut self, changes: Vec<Splice>, join: bool) {
         if changes.is_empty() {
             return;
         }
-        let added = changes.len();
+        let added: usize = changes.iter().map(Splice::weight).sum();
         if join && let Some(last) = self.undo.back_mut() {
             last.extend(changes);
         } else {
@@ -262,42 +501,50 @@ impl Document {
             && (self.undo_len > UNDO_CHANGES || self.undo.len() > UNDO_BATCHES)
         {
             if let Some(dropped) = self.undo.pop_front() {
-                self.undo_len -= dropped.len();
+                self.undo_len -= dropped.iter().map(Splice::weight).sum::<usize>();
             }
+        }
+    }
+
+    /// Drops a patch that undo restored to the exact disk bytes.
+    fn restore_clean(&mut self, disk: u64, removed: &[u8]) {
+        let len = removed.len() as u64;
+        if let Some(patch) = self.edits.get(&disk)
+            && patch.old_len == len
+            && patch.data == removed
+        {
+            self.edits.remove(&disk);
         }
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(changes) = self.undo.pop_back() else {
+        let Some(batch) = self.undo.pop_back() else {
             return false;
         };
-        self.undo_len = self.undo_len.saturating_sub(changes.len());
-        for change in changes.iter().rev() {
-            if change.old_on_disk {
-                self.edits.remove(&change.at);
-            } else {
-                self.edits.insert(change.at, change.old);
+        self.undo_len -= batch.iter().map(Splice::weight).sum::<usize>();
+        for splice in batch.iter().rev() {
+            self.replace_content(splice.at, splice.inserted.len() as u64, &splice.removed);
+            if let Some(disk) = splice.disk {
+                self.restore_clean(disk, &splice.removed);
             }
         }
-        self.redo.push_back(changes);
+        self.redo.push_back(batch);
         self.join_typing = false;
+        self.clamp_cursor();
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(changes) = self.redo.pop_back() else {
+        let Some(batch) = self.redo.pop_back() else {
             return false;
         };
-        for change in &changes {
-            if change.new_on_disk {
-                self.edits.remove(&change.at);
-            } else {
-                self.edits.insert(change.at, change.new);
-            }
+        for splice in &batch {
+            self.replace_content(splice.at, splice.removed.len() as u64, &splice.inserted);
         }
-        self.undo_len += changes.len();
-        self.undo.push_back(changes);
+        self.undo_len += batch.iter().map(Splice::weight).sum::<usize>();
+        self.undo.push_back(batch);
         self.join_typing = false;
+        self.clamp_cursor();
         true
     }
 
@@ -307,6 +554,227 @@ impl Document {
             .get(&(at / BLOCK))
             .and_then(|data| data.get((at % BLOCK) as usize))
             .copied()
+    }
+
+    /// Replaces content range `[at, at + remove_len)` with `bytes`.
+    fn replace_content(&mut self, at: u64, remove_len: u64, bytes: &[u8]) {
+        let at = at.min(self.size);
+        let end = (at + remove_len).min(self.size);
+        let mut affected = BTreeSet::new();
+        if end > at {
+            self.remove_content(at, end, &mut affected);
+        }
+        if !bytes.is_empty()
+            && let Some(key) = self.insert_content(at, bytes)
+        {
+            affected.insert(key);
+        }
+        for key in affected {
+            self.trim_patch(key);
+        }
+    }
+
+    fn remove_content(&mut self, at: u64, end: u64, affected: &mut BTreeSet<u64>) {
+        let mut patch_edits: Vec<(u64, usize, usize)> = Vec::new();
+        let mut disk_deletes: Vec<(u64, u64)> = Vec::new();
+        let mut content = 0u64;
+        let mut disk = 0u64;
+        for (&key, patch) in &self.edits {
+            let content_start = content + (patch.offset - disk);
+            if let Some((lo, hi)) = intersect((content, content_start), (at, end)) {
+                disk_deletes.push((disk + (lo - content), hi - lo));
+            }
+            let data_len = patch.data.len() as u64;
+            if let Some((lo, hi)) = intersect((content_start, content_start + data_len), (at, end))
+            {
+                patch_edits.push((
+                    key,
+                    (lo - content_start) as usize,
+                    (hi - content_start) as usize,
+                ));
+            }
+            content = content_start + data_len;
+            disk = patch.offset + patch.old_len;
+        }
+        if let Some((lo, hi)) = intersect((content, self.size), (at, end)) {
+            disk_deletes.push((disk + (lo - content), hi - lo));
+        }
+        for (key, start, stop) in patch_edits {
+            affected.insert(key);
+            let remove = {
+                let Some(patch) = self.edits.get_mut(&key) else {
+                    continue;
+                };
+                patch.data.drain(start..stop);
+                patch.old_len == 0 && patch.data.is_empty()
+            };
+            if remove {
+                self.edits.remove(&key);
+            }
+        }
+        for (offset, len) in disk_deletes {
+            self.delete_disk(offset, len);
+        }
+        self.size -= end - at;
+    }
+
+    fn delete_disk(&mut self, offset: u64, len: u64) {
+        if len == 0 {
+            return;
+        }
+        if let Some(patch) = self.edits.get_mut(&offset) {
+            debug_assert_eq!(patch.old_len, 0);
+            patch.old_len += len;
+        } else {
+            self.edits.insert(
+                offset,
+                Patch {
+                    offset,
+                    old_len: len,
+                    data: Vec::new(),
+                },
+            );
+        }
+    }
+
+    fn insert_content(&mut self, at: u64, bytes: &[u8]) -> Option<u64> {
+        if bytes.is_empty() {
+            return None;
+        }
+        let key = match self.site(at) {
+            Site::Patch { key, index } => {
+                let patch = self.edits.get_mut(&key).expect("patch site");
+                patch.data.splice(index..index, bytes.iter().copied());
+                Some(key)
+            }
+            Site::Disk { offset } => {
+                if let Some(patch) = self.edits.get_mut(&offset) {
+                    debug_assert_eq!(patch.old_len, 0);
+                    patch.data.extend_from_slice(bytes);
+                    Some(offset)
+                } else {
+                    self.edits.insert(
+                        offset,
+                        Patch {
+                            offset,
+                            old_len: 0,
+                            data: bytes.to_vec(),
+                        },
+                    );
+                    None
+                }
+            }
+        };
+        self.size += bytes.len() as u64;
+        key
+    }
+
+    /// Trims bytes of a patch that equal the disk bytes they replace, so a
+    /// restored disk value leaves no edit behind.
+    fn trim_patch(&mut self, key: u64) {
+        let trimmed = {
+            let Some(patch) = self.edits.get(&key) else {
+                return;
+            };
+            let mut offset = patch.offset;
+            let mut old_len = patch.old_len;
+            let (mut start, mut end) = (0usize, patch.data.len());
+            while start < end && old_len > 0 {
+                let Some(disk) = self.disk_byte(offset) else {
+                    break;
+                };
+                if disk != patch.data[start] {
+                    break;
+                }
+                start += 1;
+                offset += 1;
+                old_len -= 1;
+            }
+            while start < end && old_len > 0 {
+                let Some(disk) = self.disk_byte(offset + old_len - 1) else {
+                    break;
+                };
+                if disk != patch.data[end - 1] {
+                    break;
+                }
+                end -= 1;
+                old_len -= 1;
+            }
+            if start == 0
+                && end == patch.data.len()
+                && offset == patch.offset
+                && old_len == patch.old_len
+            {
+                return;
+            }
+            (offset, old_len, patch.data[start..end].to_vec())
+        };
+        let (offset, old_len, data) = trimmed;
+        self.edits.remove(&key);
+        if old_len == 0 && data.is_empty() {
+            return;
+        }
+        if old_len == 0
+            && let Some(next) = self.edits.get_mut(&offset)
+        {
+            next.data.splice(0..0, data);
+            return;
+        }
+        self.edits.insert(
+            offset,
+            Patch {
+                offset,
+                old_len,
+                data,
+            },
+        );
+    }
+
+    /// Inserts `bytes` at content position `at` as one undo batch.
+    pub fn insert(&mut self, at: u64, bytes: &[u8]) -> bool {
+        if bytes.is_empty() {
+            return false;
+        }
+        let at = at.min(self.size);
+        self.replace_content(at, 0, bytes);
+        self.seal(
+            vec![Splice {
+                at,
+                removed: Vec::new(),
+                inserted: bytes.to_vec(),
+                disk: None,
+            }],
+            false,
+        );
+        self.join_typing = false;
+        true
+    }
+
+    /// Deletes content range `range` as one undo batch. Returns whether any
+    /// byte was removed.
+    pub fn delete(&mut self, range: Range<u64>) -> bool {
+        let start = range.start.min(self.size);
+        let end = range.end.min(self.size);
+        if end <= start {
+            return false;
+        }
+        let len = (end - start) as usize;
+        let mut removed = vec![0u8; len];
+        self.shown(start, &mut removed);
+        let disk = self.disk_span(start, len as u64);
+        self.replace_content(start, len as u64, &[]);
+        self.seal(
+            vec![Splice {
+                at: start,
+                removed,
+                inserted: Vec::new(),
+                disk,
+            }],
+            false,
+        );
+        self.join_typing = false;
+        self.clamp_cursor();
+        true
     }
 
     /// Writes `digits` from the cursor, advancing it, as one undo batch that
@@ -320,26 +788,21 @@ impl Document {
         let mut cursor = self.head;
         let mut written = 0u64;
         for &digit in digits {
-            let Some(disk) = self.disk_byte(cursor) else {
+            let Some(old) = self.content_byte(cursor) else {
                 break;
             };
-            let old = self.edits.get(&cursor).copied().unwrap_or(disk);
             let new = match half {
                 Nibble::High => (old & 0x0F) | ((digit & 0x0F) << 4),
                 Nibble::Low => (old & 0xF0) | (digit & 0x0F),
             };
             if old != new {
-                if new == disk {
-                    self.edits.remove(&cursor);
-                } else {
-                    self.edits.insert(cursor, new);
-                }
-                changes.push(Change {
+                let disk = self.disk_span(cursor, 1);
+                self.replace_content(cursor, 1, &[new]);
+                changes.push(Splice {
                     at: cursor,
-                    old,
-                    new,
-                    old_on_disk: old == disk,
-                    new_on_disk: new == disk,
+                    removed: vec![old],
+                    inserted: vec![new],
+                    disk,
                 });
             }
             written += 1;
@@ -379,22 +842,17 @@ impl Document {
             if at >= self.size {
                 break;
             }
-            let Some(disk) = self.disk_byte(at) else {
+            let Some(old) = self.content_byte(at) else {
                 break;
             };
-            let old = self.edits.get(&at).copied().unwrap_or(disk);
             if old != value {
-                if value == disk {
-                    self.edits.remove(&at);
-                } else {
-                    self.edits.insert(at, value);
-                }
-                changes.push(Change {
+                let disk = self.disk_span(at, 1);
+                self.replace_content(at, 1, &[value]);
+                changes.push(Splice {
                     at,
-                    old,
-                    new: value,
-                    old_on_disk: old == disk,
-                    new_on_disk: value == disk,
+                    removed: vec![old],
+                    inserted: vec![value],
+                    disk,
                 });
             }
             at += 1;
@@ -415,53 +873,35 @@ impl Document {
     /// byte leave no edit. Returns the number of bytes written.
     pub fn overwrite(&mut self, at: u64, bytes: &[u8]) -> u64 {
         let capacity = (self.size.saturating_sub(at)).min(bytes.len() as u64) as usize;
-        let mut changes = Vec::with_capacity(capacity);
-        let mut done = 0u64;
-        {
-            let Document { blocks, edits, .. } = self;
-            let mut block_id = u64::MAX;
-            let mut block: Option<&Vec<u8>> = None;
-            for (i, &value) in bytes.iter().take(capacity).enumerate() {
-                let cursor = at + i as u64;
-                let id = cursor / BLOCK;
-                if id != block_id {
-                    block_id = id;
-                    block = blocks.get(&id);
-                }
-                let Some(disk) =
-                    block.and_then(|data| data.get((cursor % BLOCK) as usize).copied())
-                else {
-                    break;
-                };
-                let old = edits.get(&cursor).copied().unwrap_or(disk);
-                if old != value {
-                    if value == disk {
-                        edits.remove(&cursor);
-                    } else {
-                        edits.insert(cursor, value);
-                    }
-                    changes.push(Change {
-                        at: cursor,
-                        old,
-                        new: value,
-                        old_on_disk: old == disk,
-                        new_on_disk: value == disk,
-                    });
-                }
-                done += 1;
-            }
+        if capacity == 0 {
+            self.join_typing = false;
+            return 0;
         }
-        self.seal(changes, false);
+        let mut old = vec![0u8; capacity];
+        self.shown(at, &mut old);
+        let new = &bytes[..capacity];
+        if old.as_slice() != new {
+            let disk = self.disk_span(at, capacity as u64);
+            self.replace_content(at, capacity as u64, new);
+            self.seal(
+                vec![Splice {
+                    at,
+                    removed: old,
+                    inserted: new.to_vec(),
+                    disk,
+                }],
+                false,
+            );
+        }
         self.join_typing = false;
-        done
+        capacity as u64
     }
 
     /// Clears one nibble to zero, recording a single change.
     pub fn clear_nibble(&mut self, at: u64, nibble: Nibble) -> bool {
-        let Some(disk) = self.disk_byte(at) else {
+        let Some(old) = self.content_byte(at) else {
             return false;
         };
-        let old = self.edits.get(&at).copied().unwrap_or(disk);
         let new = match nibble {
             Nibble::High => old & 0x0F,
             Nibble::Low => old & 0xF0,
@@ -470,18 +910,14 @@ impl Document {
         if old == new {
             return true;
         }
-        if new == disk {
-            self.edits.remove(&at);
-        } else {
-            self.edits.insert(at, new);
-        }
+        let disk = self.disk_span(at, 1);
+        self.replace_content(at, 1, &[new]);
         self.seal(
-            vec![Change {
+            vec![Splice {
                 at,
-                old,
-                new,
-                old_on_disk: old == disk,
-                new_on_disk: new == disk,
+                removed: vec![old],
+                inserted: vec![new],
+                disk,
             }],
             false,
         );
@@ -490,73 +926,25 @@ impl Document {
 
     /// Clears one byte to zero, recording a single change.
     pub fn clear_byte(&mut self, at: u64) -> bool {
-        let Some(disk) = self.disk_byte(at) else {
+        let Some(old) = self.content_byte(at) else {
             return false;
         };
-        let old = self.edits.get(&at).copied().unwrap_or(disk);
         self.join_typing = false;
         if old == 0 {
             return true;
         }
-        if disk == 0 {
-            self.edits.remove(&at);
-        } else {
-            self.edits.insert(at, 0);
-        }
+        let disk = self.disk_span(at, 1);
+        self.replace_content(at, 1, &[0]);
         self.seal(
-            vec![Change {
+            vec![Splice {
                 at,
-                old,
-                new: 0,
-                old_on_disk: old == disk,
-                new_on_disk: disk == 0,
+                removed: vec![old],
+                inserted: vec![0],
+                disk,
             }],
             false,
         );
         true
-    }
-
-    /// Clears `range` to zero as one undo batch. Returns the bytes cleared.
-    pub fn clear_range(&mut self, range: Range<u64>) -> u64 {
-        let end = range.end.min(self.size);
-        let mut changes = Vec::new();
-        let mut done = 0u64;
-        {
-            let Document { blocks, edits, .. } = self;
-            let mut block_id = u64::MAX;
-            let mut block: Option<&Vec<u8>> = None;
-            for at in range.start..end {
-                let id = at / BLOCK;
-                if id != block_id {
-                    block_id = id;
-                    block = blocks.get(&id);
-                }
-                let Some(disk) = block.and_then(|data| data.get((at % BLOCK) as usize).copied())
-                else {
-                    break;
-                };
-                let old = edits.get(&at).copied().unwrap_or(disk);
-                done += 1;
-                if old == 0 {
-                    continue;
-                }
-                if disk == 0 {
-                    edits.remove(&at);
-                } else {
-                    edits.insert(at, 0);
-                }
-                changes.push(Change {
-                    at,
-                    old,
-                    new: 0,
-                    old_on_disk: old == disk,
-                    new_on_disk: disk == 0,
-                });
-            }
-        }
-        self.seal(changes, false);
-        self.join_typing = false;
-        done
     }
 
     /// Parses pasted text for `column`, at most `cap` bytes. Hex pairs allow
@@ -597,38 +985,16 @@ impl Document {
         (!bytes.is_empty()).then_some(bytes)
     }
 
-    /// The pending edits merged into consecutive runs, ascending and disjoint.
+    /// The pending patches as runs for the host, ascending and disjoint.
     pub fn runs(&self) -> Vec<Run> {
-        let mut runs: Vec<Run> = Vec::new();
-        for (&at, &value) in &self.edits {
-            match runs.last_mut() {
-                Some(last) if at == last.offset + last.data.len() as u64 => {
-                    last.data.push(value);
-                }
-                _ => runs.push(Run {
-                    offset: at,
-                    data: vec![value],
-                }),
-            }
-        }
-        runs
-    }
-
-    /// Drops the runs that were saved: each edit whose shown value equals the
-    /// written value leaves. Edits that changed again while saving stay.
-    pub fn mark_saved(&mut self, saved: &[Run]) {
-        if saved.is_empty() {
-            return;
-        }
-        self.edits.retain(|&at, &mut value| {
-            let index = saved.partition_point(|run| run.offset <= at);
-            if index == 0 {
-                return true;
-            }
-            let run = &saved[index - 1];
-            let offset = at - run.offset;
-            !(offset < run.data.len() as u64 && run.data[offset as usize] == value)
-        });
+        self.edits
+            .values()
+            .map(|patch| Run {
+                offset: patch.offset,
+                length: patch.old_len,
+                data: patch.data.clone(),
+            })
+            .collect()
     }
 }
 
@@ -684,11 +1050,10 @@ mod tests {
         assert_eq!(done, 4);
         assert_eq!(shown(&d, 0, 4), [0x12, 0x34, 0xAB, 0xAB]);
         assert_eq!((d.head, d.nibble), (2, Nibble::High));
-        assert_eq!(d.edits.get(&0), Some(&0x12));
-        assert_eq!(d.edits.get(&1), Some(&0x34));
 
         d.undo();
-        assert!(d.edits.is_empty());
+        assert!(!d.is_dirty());
+        assert_eq!(shown(&d, 0, 4), [0xAB; 4]);
         d.redo();
         assert_eq!(shown(&d, 0, 4)[0], 0x12);
     }
@@ -711,15 +1076,16 @@ mod tests {
     fn typing_the_disk_value_back_removes_the_edit() {
         let mut d = loaded(vec![0xAB, 0xCD]);
         d.type_nibbles(&digits("3"));
-        assert_eq!(d.edits.get(&0), Some(&0x3B));
+        assert_eq!(shown(&d, 0, 1), [0x3B]);
         d.move_to(0, false);
         d.nibble = Nibble::High;
         d.type_nibbles(&digits("A"));
-        assert!(!d.edits.contains_key(&0));
+        assert!(!d.is_dirty());
         d.undo();
-        assert_eq!(d.edits.get(&0), Some(&0x3B));
+        assert_eq!(shown(&d, 0, 1), [0x3B]);
         d.undo();
-        assert!(!d.edits.contains_key(&0));
+        assert!(!d.is_dirty());
+        assert_eq!(shown(&d, 0, 1), [0xAB]);
     }
 
     #[test]
@@ -730,15 +1096,16 @@ mod tests {
         d.type_bytes(b"Z");
         assert_eq!(d.undo.len(), 1);
         d.undo();
-        assert!(d.edits.is_empty());
+        assert!(!d.is_dirty());
 
         d.type_nibbles(&digits("3"));
         d.move_to(4, false);
         d.type_nibbles(&digits("4"));
         assert_eq!(d.undo.len(), 2);
+        assert_eq!(shown(&d, 4, 1), [0x04]);
         d.undo();
-        assert_eq!(d.edits.get(&4), None);
-        assert_eq!(d.edits.get(&2), Some(&0x30));
+        assert_eq!(shown(&d, 4, 1), [0]);
+        assert_eq!(shown(&d, 2, 1), [0x30]);
     }
 
     #[test]
@@ -749,7 +1116,7 @@ mod tests {
         assert_eq!(shown(&d, 0, 4), [b'h', b'i', 0, 0]);
         assert_eq!(d.head, 2);
         d.undo();
-        assert!(d.edits.is_empty());
+        assert!(!d.is_dirty());
     }
 
     #[test]
@@ -759,14 +1126,20 @@ mod tests {
         d.overwrite(1, &[0x99]);
         d.clear_cache();
         d.undo();
-        assert_eq!(d.edits.get(&1), None);
-        assert_eq!(d.edits.get(&0), Some(&0x12));
+        let runs = d.runs();
+        assert_eq!(runs.len(), 1);
+        assert_eq!((runs[0].offset, runs[0].length), (0, 1));
+        assert_eq!(runs[0].data, [0x12]);
         d.undo();
-        assert!(d.edits.is_empty());
+        assert!(!d.is_dirty());
         d.redo();
         d.redo();
-        assert_eq!(d.edits.get(&0), Some(&0x12));
-        assert_eq!(d.edits.get(&1), Some(&0x99));
+        let runs = d.runs();
+        assert_eq!(runs.len(), 2);
+        assert_eq!((runs[1].offset, runs[1].length), (1, 1));
+        assert_eq!(runs[1].data, [0x99]);
+        d.store_block(0, vec![0xAB, 0xCD]);
+        assert_eq!(shown(&d, 0, 2), [0x12, 0x99]);
     }
 
     #[test]
@@ -775,29 +1148,80 @@ mod tests {
         let done = d.overwrite(4, &[1, 2, 3, 4]);
         assert_eq!(done, 2);
         assert_eq!(shown(&d, 4, 2), [1, 2]);
-        assert_eq!(d.edits.len(), 2);
+        assert_eq!(d.size, 6);
         // Writing the disk value back leaves no edit.
         d.overwrite(0, &[0xFF]);
-        assert!(!d.edits.contains_key(&0));
+        assert_eq!(d.runs().len(), 1);
+        d.overwrite(4, &[0xFF, 0xFF]);
+        assert!(!d.is_dirty());
     }
 
     #[test]
     fn clear_operations_are_single_undo_batches() {
-        let mut d = loaded(vec![0xAB, 0xCD, 0xEF]);
+        let mut d = loaded(vec![0xAB, 0xCD]);
         assert!(d.clear_nibble(0, Nibble::High));
-        assert_eq!(shown(&d, 0, 3), [0x0B, 0xCD, 0xEF]);
+        assert_eq!(shown(&d, 0, 2), [0x0B, 0xCD]);
         assert!(d.clear_byte(1));
-        assert_eq!(shown(&d, 0, 3), [0x0B, 0x00, 0xEF]);
-        let done = d.clear_range(0..3);
-        assert_eq!(done, 3);
-        assert_eq!(shown(&d, 0, 3), [0, 0, 0]);
+        assert_eq!(shown(&d, 0, 2), [0x0B, 0x00]);
         d.undo();
-        assert_eq!(shown(&d, 0, 3), [0x0B, 0x00, 0xEF]);
+        assert_eq!(shown(&d, 0, 2), [0x0B, 0xCD]);
         d.undo();
-        assert_eq!(shown(&d, 0, 3), [0x0B, 0xCD, 0xEF]);
+        assert_eq!(shown(&d, 0, 2), [0xAB, 0xCD]);
+        assert!(!d.is_dirty());
+    }
+
+    #[test]
+    fn insert_and_delete_change_the_content_length_and_undo() {
+        let mut d = loaded(vec![0x11, 0x22, 0x33]);
+        assert!(d.insert(1, &[0xAA, 0xBB]));
+        assert_eq!(d.size, 5);
+        assert_eq!(d.disk_size, 3);
+        assert_eq!(shown(&d, 0, 5), [0x11, 0xAA, 0xBB, 0x22, 0x33]);
+        assert_eq!(d.runs()[0].offset, 1);
+        assert_eq!(d.runs()[0].length, 0);
+        assert_eq!(d.runs()[0].data, [0xAA, 0xBB]);
+
+        assert!(d.delete(1..3));
+        assert_eq!(d.size, 3);
+        assert_eq!(shown(&d, 0, 3), [0x11, 0x22, 0x33]);
+        assert!(!d.is_dirty());
+
         d.undo();
-        assert_eq!(shown(&d, 0, 3), [0xAB, 0xCD, 0xEF]);
-        assert!(d.edits.is_empty());
+        assert_eq!(shown(&d, 0, 5), [0x11, 0xAA, 0xBB, 0x22, 0x33]);
+        d.undo();
+        assert_eq!(d.size, 3);
+        assert_eq!(shown(&d, 0, 3), [0x11, 0x22, 0x33]);
+        assert!(!d.is_dirty());
+        d.redo();
+        d.redo();
+        assert_eq!(shown(&d, 0, 3), [0x11, 0x22, 0x33]);
+    }
+
+    #[test]
+    fn deleting_across_patches_and_disk_regions_keeps_the_content_in_order() {
+        let mut d = loaded(vec![0, 1, 2, 3, 4, 5, 6, 7]);
+        d.overwrite(1, &[0x10, 0x11]);
+        d.insert(6, &[0x20]);
+        assert_eq!(shown(&d, 0, 9), [0, 0x10, 0x11, 3, 4, 5, 0x20, 6, 7]);
+        assert!(d.delete(2..7));
+        assert_eq!(shown(&d, 0, 4), [0, 0x10, 6, 7]);
+        d.undo();
+        assert_eq!(shown(&d, 0, 9), [0, 0x10, 0x11, 3, 4, 5, 0x20, 6, 7]);
+    }
+
+    #[test]
+    fn inserting_into_an_empty_document_starts_it() {
+        let mut d = Document::new(0);
+        assert!(!d.delete(0..1));
+        assert!(d.insert(0, &[0]));
+        assert_eq!(d.size, 1);
+        assert_eq!(shown(&d, 0, 1), [0]);
+        d.type_nibbles(&digits("41"));
+        assert_eq!(shown(&d, 0, 1), [0x41]);
+        d.undo();
+        d.undo();
+        assert_eq!(d.size, 0);
+        assert!(!d.is_dirty());
     }
 
     #[test]
@@ -838,16 +1262,32 @@ mod tests {
     }
 
     #[test]
+    fn patched_bytes_need_no_disk_block() {
+        let mut d = Document::new(BLOCK);
+        d.insert(0, &[0xAA; 4]);
+        assert_eq!(d.missing_block(0..4), None);
+        assert_eq!(d.missing_block(0..5), Some(0));
+        d.store_block(0, vec![0x11; BLOCK as usize]);
+        assert_eq!(d.missing_block(0..5), None);
+        let mut marks = vec![0u8; 5];
+        d.missing(0, &mut marks);
+        assert_eq!(marks, [0, 0, 0, 0, 0]);
+        d.clear_cache();
+        d.missing(0, &mut marks);
+        assert_eq!(marks, [0, 0, 0, 0, 1]);
+    }
+
+    #[test]
     fn reset_clears_edits_history_and_cache_and_clamps_the_cursor() {
         let mut d = loaded(vec![1, 2, 3]);
         d.move_to(2, false);
         d.overwrite(2, &[9]);
         d.reset(2);
-        assert!(d.edits.is_empty());
+        assert!(!d.is_dirty());
+        assert_eq!((d.disk_size, d.size), (2, 2));
         assert_eq!(d.head, 1);
         assert_eq!(d.anchor, 1);
         assert!(!d.block_cached(0));
-        assert!(!d.is_dirty());
         d.reset(0);
         assert_eq!((d.head, d.anchor), (0, 0));
         assert_eq!(d.selection(), 0..0);
@@ -873,26 +1313,36 @@ mod tests {
     }
 
     #[test]
-    fn runs_merge_adjacent_edits_and_mark_saved_drops_written_ones() {
+    fn runs_describe_patches_and_rebase_clears_them() {
         let mut d = loaded(vec![0u8; 16]);
         d.type_nibbles(&digits("aa"));
         d.overwrite(3, &[0x55]);
+        d.insert(5, &[0x01, 0x02]);
         d.move_to(7, false);
         d.nibble = Nibble::Low;
         d.type_nibbles(&digits("9"));
         let runs = d.runs();
-        let describe: Vec<(u64, Vec<u8>)> = runs
+        let describe: Vec<(u64, u64, Vec<u8>)> = runs
             .iter()
-            .map(|run| (run.offset, run.data.clone()))
+            .map(|run| (run.offset, run.length, run.data.clone()))
             .collect();
         assert_eq!(
             describe,
-            [(0, vec![0xAA]), (3, vec![0x55]), (7, vec![0x09])]
+            [
+                (0, 1, vec![0xAA]),
+                (3, 1, vec![0x55]),
+                (5, 1, vec![0x01, 0x02]),
+                (6, 0, vec![0x09]),
+            ]
         );
-        d.mark_saved(&runs[..1]);
-        assert!(!d.edits.contains_key(&0));
-        assert!(d.edits.contains_key(&3));
-        assert!(d.edits.contains_key(&7));
+        let size = d.size;
+        d.rebase();
+        assert!(!d.is_dirty());
+        assert_eq!((d.disk_size, d.size), (size, size));
+        assert!(!d.block_cached(0));
+        d.undo();
+        d.undo();
+        assert_eq!(d.size, 16);
     }
 
     #[test]
@@ -904,7 +1354,7 @@ mod tests {
         assert!(d.undo.len() <= UNDO_BATCHES);
         assert!(d.undo_len <= UNDO_CHANGES + 1);
         while d.undo() {}
-        assert!(d.edits.is_empty());
+        assert!(!d.is_dirty());
     }
 
     #[test]
