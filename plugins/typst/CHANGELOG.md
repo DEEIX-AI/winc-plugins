@@ -2,6 +2,7 @@
 
 ## 1.1.0
 
+- Export the document as PDF, PNG, SVG or HTML from the toolbar or a menu.
 - Show the document as one continuous page as wide as the preview, with a toolbar button and the setting **Continuous preview**.
 
 ## 1.0.0

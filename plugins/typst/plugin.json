@@ -85,6 +85,21 @@
         "title": "%button.continuous%",
         "icon": "icons/continuous.svg",
         "when": { "extensions": ["typ"] }
+      },
+      {
+        "command": "main:winc.typst.export",
+        "where": "toolbar",
+        "title": "%button.export%",
+        "icon": "winc:export",
+        "when": { "extensions": ["typ"] }
+      }
+    ],
+    "menus": [
+      {
+        "command": "main:winc.typst.export",
+        "where": ["file", "tab", "editor"],
+        "title": "%button.export%",
+        "when": { "extensions": ["typ"] }
       }
     ]
   }

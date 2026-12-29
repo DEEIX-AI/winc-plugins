@@ -1,21 +1,24 @@
+use super::export::Export;
 use super::*;
 use crate::parts;
 use std::collections::VecDeque;
 use std::io::{BufReader, Read};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{self, SyncSender};
 use std::thread;
 use winc_plugin::{Cancel, Id, Incoming, ReleaseView, TileRequest, Tiles, ViewKey};
 
 type Key = (u64, u64);
-enum Event {
+pub enum Event {
     Host(Incoming),
     Engine(u64, Option<Value>, Vec<u8>),
     File(u64, Value),
 }
 
-struct Process {
+pub struct Process {
     child: Child,
     serial: u64,
     snapshots: VecDeque<(u64, Value)>,
@@ -29,7 +32,7 @@ impl Drop for Process {
     }
 }
 impl Process {
-    fn spawn(serial: u64, tx: SyncSender<Event>) -> Result<Self, RpcError> {
+    pub fn spawn(serial: u64, tx: SyncSender<Event>) -> Result<Self, RpcError> {
         let mut child = Command::new(std::env::current_exe().map_err(|_| failed())?)
             .arg("--worker")
             // The allocator of macOS then returns freed large blocks at once.
@@ -68,10 +71,10 @@ impl Process {
         })
     }
     /// Whether the ended process reached its memory limit. A panic exits with a code of its own.
-    fn exhausted(&mut self) -> bool {
+    pub fn exhausted(&mut self) -> bool {
         self.child.wait().is_ok_and(|s| s.code() != Some(101))
     }
-    fn write(&mut self, v: &Value) -> Result<(), RpcError> {
+    pub fn write(&mut self, v: &Value) -> Result<(), RpcError> {
         wire::write(self.child.stdin.as_mut().unwrap(), v).map_err(|_| failed())
     }
 }
@@ -134,6 +137,31 @@ fn affects(changed: &Value, included: &Value) -> bool {
         && folded(changed).is_some_and(|p| folded(included).is_some_and(|i| i.starts_with(p)))
 }
 
+/// The innermost open folder with the file.
+pub fn root(folders: &[Value], file: &Value) -> Option<String> {
+    let place = |v: &Value| {
+        let remote = &v["remote"];
+        let path = if remote.is_null() { v } else { remote };
+        path["path"].as_str().map(str::to_owned)
+    };
+    let path = place(file)?;
+    folders
+        .iter()
+        .filter(|folder| folder["remote"]["host"] == file["remote"]["host"])
+        .filter_map(place)
+        .filter(|folder| Path::new(&path).starts_with(folder))
+        .max_by_key(String::len)
+}
+
+/// The containment root for reads requested while compiling the file.
+pub fn allowed_root(folders: &[Value], file: &Value) -> Option<PathBuf> {
+    if let Some(root) = root(folders, file) {
+        return Some(PathBuf::from(root));
+    }
+    let path = file["path"].as_str().or(file["remote"]["path"].as_str())?;
+    Path::new(path).parent().map(Path::to_path_buf)
+}
+
 /// The width in points of a page without breaks, shown with 96 pixels per inch. The reported
 /// width leaves out a margin of 12 pixels at each side of a narrow preview and of 32 pixels
 /// otherwise. A document view always has 32, and pages up to 860 pixels wide.
@@ -165,6 +193,7 @@ struct Server {
     warned: HashMap<u64, Vec<Value>>,
     /// Whether the previews show one page without breaks.
     continuous: bool,
+    exporting: Arc<AtomicBool>,
 }
 
 impl Server {
@@ -187,6 +216,7 @@ impl Server {
             folders: vec![Value::Null],
             warned: HashMap::new(),
             continuous: false,
+            exporting: Arc::default(),
         }
     }
 
@@ -285,7 +315,7 @@ impl Server {
         let (Some(document), Some(file)) = (buffer.path.as_str(), folded(file)) else {
             return false;
         };
-        let root = self.root(buffer).map(|root| root.to_lowercase());
+        let root = root(&self.folders, &buffer.file()).map(|root| root.to_lowercase());
         let document = document.to_lowercase();
         file != Path::new(&document)
             && file.extension().is_some_and(|e| e == "typ")
@@ -330,6 +360,34 @@ impl Server {
         }
     }
 
+    /// Starts an export unless one is running.
+    fn export(&self, context: &Value) {
+        let file = json!({"path":context["path"],"remote":context["remote"]});
+        let notify = |host: &Host, message: &Value| {
+            host.notify("winc/notify", json!({"message":message,"level":"error"}));
+        };
+        if file["path"].is_null() && file["remote"].is_null() {
+            return notify(&self.host, &json!(self.host.tr("export.unsaved")));
+        }
+        if self.exporting.swap(true, Relaxed) {
+            return;
+        }
+        let exporting = self.exporting.clone();
+        let export = Export {
+            host: self.host.clone(),
+            spec: self.config.spec.clone(),
+            folders: self.folders.clone(),
+            file,
+        };
+        thread::spawn(move || {
+            let host = export.host.clone();
+            if let Err(error) = export.run() {
+                notify(&host, &error.to_value(host.messages())["message"]);
+            }
+            exporting.store(false, Relaxed);
+        });
+    }
+
     /// Asks for the layouts that are due. Returns the time until the next one.
     fn refresh(&mut self) -> Option<Duration> {
         let now = Instant::now();
@@ -358,6 +416,7 @@ impl Server {
             }
             "winc/settingsChanged" => self.flow(p["settings"]["continuous"] == true),
             "winc/action" if p["action"] == "continuous" => self.flow(!self.continuous),
+            "winc/action" if p["action"] == "export" => self.export(&p["context"]),
             "winc/pageResized" if p["page"] == PAGE => {
                 let tab = self.tabs.get_mut(&number(&p["tab"])?).ok_or_else(stale)?;
                 let old = flow_width(tab.width);
@@ -413,7 +472,7 @@ impl Server {
                 if name != "winc/documentOpened"
                     && let Some(b) = self.docs.0.get(&id)
                 {
-                    let file = json!({"path":b.path,"remote":b.remote});
+                    let file = b.file();
                     self.plan(|_, _, files| files.iter().any(|f| affects(&file, f)));
                 }
                 if name == "winc/documentClosed" {
@@ -519,7 +578,8 @@ impl Server {
             }
             let input = &j.params["input"];
             let doc = number(&input["document"])?;
-            let root = self.docs.0.get(&doc).and_then(|b| self.root(b));
+            let buffer = self.docs.0.get(&doc);
+            let root = buffer.and_then(|b| root(&self.folders, &b.file()));
             let width = self.mounts.get(&j.key.0).and_then(|t| self.tabs.get(t));
             let width = width.filter(|_| self.continuous);
             let b = self.docs.0.get_mut(&doc).ok_or_else(stale)?;
@@ -630,7 +690,8 @@ impl Server {
                 self.answer_worker(Value::Null);
                 return;
             };
-            let allowed = self.allowed_root(source).is_some_and(|root| {
+            let root = allowed_root(&self.folders, &source.file());
+            let allowed = root.is_some_and(|root| {
                 parts::within_root(&root, Path::new(path), source.remote.is_null())
             });
             if !allowed {
@@ -747,36 +808,6 @@ impl Server {
     fn add_folders(&mut self, p: &Value) {
         let folders = p["folders"].as_array().into_iter().flatten();
         self.folders.extend(folders.cloned());
-    }
-
-    /// The innermost open folder with the document.
-    fn root(&self, buffer: &Buffer) -> Option<String> {
-        let place = |v: &Value| {
-            let remote = &v["remote"];
-            let path = if remote.is_null() { v } else { remote };
-            path["path"].as_str().map(str::to_owned)
-        };
-        let file = json!({"path":buffer.path,"remote":buffer.remote});
-        let path = place(&file)?;
-        self.folders
-            .iter()
-            .filter(|folder| folder["remote"]["host"] == file["remote"]["host"])
-            .filter_map(place)
-            .filter(|folder| Path::new(&path).starts_with(folder))
-            .max_by_key(String::len)
-    }
-
-    /// The containment root for reads requested while compiling `source`.
-    fn allowed_root(&self, source: &Buffer) -> Option<PathBuf> {
-        if let Some(root) = self.root(source) {
-            return Some(PathBuf::from(root));
-        }
-        let doc = if source.remote.is_null() {
-            source.path.as_str()
-        } else {
-            source.remote["path"].as_str()
-        }?;
-        Path::new(doc).parent().map(Path::to_path_buf)
     }
 
     /// Replaces the warnings of a view.

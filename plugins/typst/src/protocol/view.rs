@@ -99,7 +99,7 @@ fn problem(host: &Value, problem: Diagnostic, severity: &str) -> Value {
 }
 
 // With `shown` the message is the first error and its position.
-fn compile_error(host: &Value, errors: Vec<Diagnostic>, shown: bool) -> RpcError {
+pub fn compile_error(host: &Value, errors: Vec<Diagnostic>, shown: bool) -> RpcError {
     let list: Vec<_> = errors
         .into_iter()
         .map(|error| problem(host, error, "error"))
@@ -121,13 +121,18 @@ fn page_size(page: &Page) -> [f64; 2] {
     [page.frame.width(), page.frame.height()].map(|side| side.to_pt().max(1.0))
 }
 
-fn open(mut spec: Value, shown: bool) -> Result<(View, Value), RpcError> {
+/// Whether the current layout asked for the file.
+pub fn used(path: &Path) -> bool {
+    USED.lock().unwrap().iter().any(|file| file == path)
+}
+
+/// The document of a request and the path of its main file.
+pub fn project(spec: &mut Value) -> Result<(Project, Option<PathBuf>), RpcError> {
     let Value::String(text) = spec["text"].take() else {
         return Err(invalid());
     };
-    let host = &spec["remote"]["host"];
     let root = spec["root"].as_str().map(Path::new);
-    let local = !host.is_string();
+    let local = !spec["remote"]["host"].is_string();
     let (path, read): (_, ReadFile) = if local {
         (&spec["path"], include)
     } else {
@@ -136,6 +141,13 @@ fn open(mut spec: Value, shown: bool) -> Result<(View, Value), RpcError> {
     let path = path.as_str().map(Path::new);
     let main = path.and_then(|path| parts::main_of(path, &text, root, local));
     let project = Project::new(path, main.as_deref(), root, text, read).map_err(|_| invalid())?;
+    let main = main.or_else(|| path.map(Path::to_owned));
+    Ok((project, main))
+}
+
+fn open(mut spec: Value, shown: bool) -> Result<(View, Value), RpcError> {
+    let (project, _) = project(&mut spec)?;
+    let host = &spec["remote"]["host"];
     let caps = ViewCaps::from_value(&spec);
     let mut doc = engine::compile(project, spec["width"].as_f64())
         .map_err(|errors| compile_error(host, errors, shown))?;
@@ -375,6 +387,15 @@ pub fn worker() {
             }
             live = live.min(crate::memory::used());
             continue;
+        }
+        if m["method"] == EXPORT {
+            MESSAGES.select(m["spec"]["locale"].as_str().unwrap_or_default());
+            let body = match export::write(m["spec"].take()) {
+                Ok(result) => json!({"result":result}),
+                Err(error) => json!({"error":error.to_value(&MESSAGES)}),
+            };
+            let _ = wire::write(std::io::stdout().lock(), &body);
+            return;
         }
         let Some(snapshot) = m["params"]["snapshot"].as_u64() else {
             return;
