@@ -465,15 +465,13 @@ pub(super) fn tool_node(ctx: &Ctx, state: &State, at: usize, tool: &Tool) -> Val
     } else {
         tool.kind.as_str()
     };
-    let row = tool_row(
-        click,
-        vec![
-            icons::kind(icon_kind, &tip, click),
-            text,
-            icons::status(&tool.status, &status_name(ctx, &tool.status), click),
-        ],
-    );
-    let mut children = vec![row];
+    let mut parts = vec![
+        icons::kind(icon_kind, &tip, click),
+        text,
+        icons::status(&tool.status, &status_name(ctx, &tool.status), click),
+    ];
+    parts.extend(click.map(|_| icons::fold(tool.open)));
+    let mut children = vec![tool_row(click, parts)];
     let pics = tool_images(ctx, state, tool);
     if !pics.is_empty() {
         children.push(json!({
