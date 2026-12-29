@@ -48,6 +48,7 @@ pub const UI_QUEUED_HINT: &str = "ui.queuedHint";
 pub const UI_VIEW: &str = "ui.view";
 pub const UI_SEND_NOW: &str = "ui.sendNow";
 pub const UI_REMOVE: &str = "ui.remove";
+pub const UI_DELETE: &str = "ui.delete";
 pub const UI_AGENT: &str = "ui.agent";
 pub const UI_CANCEL: &str = "ui.cancel";
 pub const UI_EARLIER_MESSAGES: &str = "ui.earlierMessages";
@@ -137,6 +138,7 @@ pub const CONFIRM_QUEUED: &str = "confirm.queued";
 pub const UI_CLOSE_CHAT: &str = "ui.closeChat";
 pub const CONFIRM_REJECT_ALL: &str = "confirm.rejectAll";
 pub const CONFIRM_REMOVE_CUSTOM: &str = "confirm.removeCustom";
+pub const CONFIRM_DELETE_CHAT: &str = "confirm.deleteChat";
 
 pub const PERM_TITLE: &str = "perm.title";
 pub const PERM_ONCE: &str = "perm.once";

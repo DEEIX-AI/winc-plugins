@@ -6,15 +6,17 @@ use std::sync::OnceLock;
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::acp::{self, AcpError};
+use crate::chats;
 use crate::mcp;
 use crate::page;
-use crate::state::{Ctx, Dirty, HistoryEntry, Item, Phase};
+use crate::state::{Ctx, Dirty, HistoryEntry, Item, Phase, State};
 use crate::store::{Memory, Saved};
 use crate::terminals;
 use crate::text::*;
+use crate::winc;
 
 /// The most characters of a stored title.
 const TITLE_CHARS: usize = 80;
@@ -192,7 +194,7 @@ pub fn note_title(ctx: &Ctx) {
 }
 
 /// The most recent non-empty session recorded for the current agent and workspace.
-pub fn last_session(state: &crate::state::State) -> Option<HistoryEntry> {
+pub fn last_session(state: &State) -> Option<HistoryEntry> {
     let workspace = state.workspace.as_ref()?.key();
     state
         .memory
@@ -344,6 +346,37 @@ pub fn choose(ctx: &Ctx, index: usize) {
         Some(entry) => open(ctx, entry),
         None => page::render(ctx),
     }
+}
+
+/// Whether the view offers to delete the session `id`. An open one stays, and so do the sessions
+/// that the agent lists without being able to delete them.
+pub fn deletable(ctx: &Ctx, state: &State, id: &str) -> bool {
+    (state.caps.delete || !state.caps.list) && !ctx.chats().holds(id)
+}
+
+/// Deletes the past session `id` in the agent, when it can do that, and in this plugin.
+pub fn delete(ctx: &Ctx, id: &str) {
+    let (agent, conn) = {
+        let state = ctx.lock();
+        let conn = state.connection.clone().filter(|_| state.caps.delete);
+        (state.provider.clone(), conn)
+    };
+    if chats::holder(ctx, id).is_none() {
+        let done = conn.map_or(Ok(Value::Null), |conn| {
+            conn.request("session/delete", json!({"sessionId": id}))
+        });
+        match done {
+            Ok(_) => {
+                let mut state = ctx.lock();
+                state
+                    .memory
+                    .update(|memory| memory.remove_session(&agent, id));
+                state.history.retain(|entry| entry.id != id);
+            }
+            Err(error) => winc::notify(&ctx.host, &error.message, true),
+        }
+    }
+    page::render(ctx);
 }
 
 /// Opens a past session in place of the one of this chat.

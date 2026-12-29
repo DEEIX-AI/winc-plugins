@@ -47,6 +47,12 @@ fn folder(place: &Value) -> Option<Workspace> {
     place["path"].as_str().map(Workspace::local)
 }
 
+/// The folders added to the window in `winc/initialize` or `winc/foldersChanged`.
+fn folders(params: &Value) -> Vec<Workspace> {
+    let list = params["folders"].as_array();
+    list.into_iter().flatten().filter_map(folder).collect()
+}
+
 /// The numbers after `prefix` in a node id, separated by colons.
 fn numbers(id: &str, prefix: &str) -> Option<Vec<usize>> {
     id.strip_prefix(prefix)?
@@ -64,7 +70,9 @@ impl Handler for Agent {
     fn notify(&self, host: &Host, method: &str, params: Value) {
         let ctx = self.ctx(host);
         match method {
+            "winc/foldersChanged" => ctx.chats().folders = folders(&params),
             "winc/initialize" => {
+                ctx.chats().folders = folders(&params);
                 let memory = Memory::load().unwrap_or_default();
                 let list = agents::with_customs(&ctx, agents::load_list(), &memory);
                 let mut state = ctx.lock();
@@ -476,6 +484,8 @@ impl Agent {
         } else if let Some([at]) = numbers(id, "hs:").as_deref() {
             let at = *at;
             run(ctx, move |ctx| chats::open_history(ctx, at));
+        } else if let Some([at]) = numbers(id, "hd:").as_deref() {
+            confirm::delete_chat(ctx, *at);
         } else if let Some(name) = id.strip_prefix("cmd:") {
             let name = name.to_owned();
             run(ctx, move |ctx| slash::pick(ctx, &name));

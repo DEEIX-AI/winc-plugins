@@ -271,12 +271,28 @@ pub(super) fn chat_id(state: &State) -> String {
 }
 
 /// Whether the working line shows at the end of the chat.
-fn working_line(state: &State) -> bool {
+pub(super) fn working_line(state: &State) -> bool {
     if state.concise() {
         let writing = !state.quiet && matches!(state.items.last(), Some(Item::Agent { .. }));
         return state.prompting && !writing && !state.waiting_approval();
     }
     state.viewing.is_none() && state.prompting && state.quiet && streaming_thought(state).is_none()
+}
+
+/// The tool call that the concise view names while the agent works: the last one of the turn that
+/// runs, else the one that came last.
+fn current_step(state: &State) -> Option<&Tool> {
+    if !state.concise() {
+        return None;
+    }
+    let turn = state.tools.get(state.turn_tools..).unwrap_or_default();
+    let mut running = turn.iter().rev();
+    running
+        .find(|tool| tool.owner.is_none() && tool.status == "in_progress")
+        .or_else(|| match state.items.last() {
+            Some(Item::Tool(at)) => state.tools.get(*at),
+            _ => None,
+        })
 }
 
 /// The id of the thought that is still streaming: the last entry while the session works. The
@@ -317,7 +333,11 @@ pub fn tick_node(ctx: &Ctx, state: &State) -> Option<(String, Value)> {
 
 /// The working line: Winc's native 60fps ring spinner beside a calm muted label, aligned with
 /// timeline rows and disclosures.
-pub fn thinking_node(ctx: &Ctx, _state: &State) -> Value {
+pub(super) fn thinking_node(ctx: &Ctx, state: &State) -> Value {
+    let text = match current_step(state) {
+        Some(tool) => step_node(state, tool),
+        None => muted(ctx.tr(UI_THINKING)),
+    };
     json!({
         "type": "box",
         "id": THINKING,
@@ -326,7 +346,7 @@ pub fn thinking_node(ctx: &Ctx, _state: &State) -> Value {
         "gap": 6,
         "children": [
             {"type": "progress", "kind": "spinner"},
-            {"type": "text", "muted": true, "text": ctx.tr(UI_THINKING)},
+            text,
         ],
     })
 }

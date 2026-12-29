@@ -319,6 +319,12 @@ impl Memory {
         }
     }
 
+    /// Forgets a session of an agent.
+    pub fn remove_session(&mut self, agent: &str, id: &str) {
+        self.sessions
+            .retain(|saved| saved.agent != agent || saved.id != id);
+    }
+
     /// Whether an MCP server is switched off for every agent.
     pub fn mcp_off_for_all(&self, server: &str) -> bool {
         (self.mcp_off.get(server)).is_some_and(|ids| ids.contains(ALL_AGENTS))

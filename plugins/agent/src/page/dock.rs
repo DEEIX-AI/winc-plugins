@@ -60,7 +60,7 @@ fn plan_node(ctx: &Ctx, state: &State) -> Option<Value> {
 }
 
 /// A card with a question and its two buttons.
-fn question(lines: Vec<Value>, yes: (String, bool), no: String) -> Value {
+pub(super) fn question(lines: Vec<Value>, yes: (String, bool), no: String) -> Value {
     let mut children = lines;
     children.push(json!({
         "type": "box",
@@ -105,7 +105,7 @@ pub(super) fn confirm_overlay(ctx: &Ctx, state: &State) -> Option<Value> {
 fn confirm_node(ctx: &Ctx, state: &State) -> Option<Value> {
     match state.confirm.as_ref()? {
         Confirm::CloseChat => Some(close_card(ctx, state)),
-        Confirm::RejectAll => None,
+        Confirm::RejectAll | Confirm::DeleteChat(_) => None,
         Confirm::RemoveCustom => {
             let name = state
                 .memory

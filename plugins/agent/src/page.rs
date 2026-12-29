@@ -32,12 +32,15 @@ use crate::winc;
 
 use self::background::message_parts;
 pub use self::chat::{animating, tick_node, unused};
-use self::chat::{center_shown, chat_compact, chat_empty, chat_id, chat_node, text_node};
+use self::chat::{
+    center_shown, chat_compact, chat_empty, chat_id, chat_node, text_node, thinking_node,
+    working_line,
+};
 pub use self::chat::{show_earlier, show_latest};
 use self::composer::{actions_node, composer_node, input_look, input_node};
 pub use self::composer::{composer_open, composer_writable};
 use self::context::{context_nodes, labels};
-use self::dock::{confirm_overlay, dock_node};
+use self::dock::{confirm_overlay, dock_node, question};
 pub use self::head::custom_setup_shown;
 use self::head::{center_node, head_node, save_node};
 pub use self::images::release as release_images;
@@ -45,7 +48,7 @@ use self::images::{attachments_node, message_image, queued_images, tool_images};
 use self::servers::{server_nodes, servers_node};
 use self::subagents::{subagent_bar, subagent_name, subagent_row};
 pub use self::tools::command_of;
-use self::tools::tool_node;
+use self::tools::{step_node, tool_node};
 pub use self::views::picker_parts;
 use self::views::{history_nodes, picker_nodes, subagent_nodes};
 
@@ -321,8 +324,13 @@ fn flush_nodes(ctx: &Ctx) {
                         push(node_id(&node), node);
                     }
                 }
+                Dirty::Tool(_) if !chat && state.concise() => {
+                    if working_line(&state) {
+                        push(THINKING.to_owned(), thinking_node(ctx, &state));
+                    }
+                }
                 Dirty::Tool(at) if !chat => {
-                    if let Some(tool) = state.tools.get(at).filter(|_| !state.concise()) {
+                    if let Some(tool) = state.tools.get(at) {
                         if tool.owner == state.viewing || tool.prompt.is_some() {
                             push(format!("tool{at}"), tool_node(ctx, &state, at, tool));
                         } else if let Some(row) = state.row_of(tool.owner) {

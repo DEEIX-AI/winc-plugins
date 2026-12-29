@@ -44,9 +44,14 @@ previous results. In the terminal output of Watch and Rebuild the same lines bec
 | Setting | Values | Default |
 | ------- | ------ | ------- |
 | TeX engine | pdfLaTeX, XeLaTeX, LuaLaTeX | pdfLaTeX |
+| Output folder | A folder relative to the document that ends with `/`, such as `build/` | Empty |
+| Auxiliary folder | A folder, such as `build/aux` | Empty |
 
 XeLaTeX and LuaLaTeX handle Unicode text and system fonts. Use one of them for Chinese, Japanese or
 Korean documents, for example with the `ctex` package.
+
+The two folders are `$out_dir` and `$aux_dir` of latexmk and apply to all three commands. An empty
+one leaves the folder to latexmk and its `latexmkrc`. Build PDF opens the PDF in the output folder.
 
 ## Language server
 

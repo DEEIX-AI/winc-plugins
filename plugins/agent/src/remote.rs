@@ -1,6 +1,6 @@
 //! Run agents and manage their files on SSH hosts, in WSL distributions and in Docker containers.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, PoisonError};
@@ -20,6 +20,10 @@ const CACHE: &str = ".cache/winc-agent/agents";
 const MARK: &str = "@@WINC@@";
 /// The longest wait for the `ssh -G` that reads the settings of the user.
 const CONFIG_WAIT: Duration = Duration::from_secs(5);
+/// The longest wait for the `PATH` of the interactive shell, with the time to connect.
+const PATH_WAIT: Duration = Duration::from_secs(10);
+/// The `PATH` that the interactive login shell of an SSH host had when an agent last started there.
+static PATHS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 /// The exit codes of the install scripts.
 const NO_HASH: i32 = 11;
 const BAD_SUM: i32 = 12;
@@ -181,7 +185,16 @@ fn control_path() -> Option<String> {
 /// WSL starts in the home directory of the distribution, so it need not translate the plugin
 /// path, and `--exec` does not start the shell of the user. In a container `sh` runs without a
 /// login profile, which can replace the `PATH` of the image.
+///
+/// On an SSH host the script gets the `PATH` of [`read_path`], when there is one.
 fn invocation(target: &str, tty: bool, script: &str) -> (&'static str, Vec<String>) {
+    let paths = PATHS.lock().unwrap_or_else(PoisonError::into_inner);
+    let path = paths.get(target).cloned();
+    drop(paths);
+    let script = &match path {
+        Some(path) => format!("export PATH={}\n{script}", sq(&path)),
+        None => script.to_owned(),
+    };
     let command = format!("exec sh -c {}", sq(script));
     if let Some(distro) = target.strip_prefix("wsl=") {
         let login = format!(r#"exec "${{SHELL:-/bin/sh}}" -l -c {}"#, sq(&command));
@@ -192,17 +205,41 @@ fn invocation(target: &str, tty: bool, script: &str) -> (&'static str, Vec<Strin
         if let Some((container, host)) = container.split_once('@') {
             let words = format!("{} sh -c {}", sq(container), sq(script));
             let command = format!("exec docker exec {flags} {words}");
-            return ("ssh", ssh_args(host, tty, &command));
+            return ("ssh", ssh_args(host, tty, "-l", &command));
         }
         let args = ["exec", flags, container, "sh", "-c", script];
         ("docker", args.into_iter().map(str::to_owned).collect())
     } else {
-        ("ssh", ssh_args(target, tty, &command))
+        ("ssh", ssh_args(target, tty, "-l", &command))
     }
 }
 
-/// The arguments of `ssh` that run the remote command `script` on `target`.
-fn ssh_args(target: &str, tty: bool, script: &str) -> Vec<String> {
+/// Reads the `PATH` of the interactive login shell of an SSH host, which also has the folders that
+/// startup files such as `~/.bashrc` add for interactive shells only. The shell of the login is
+/// asked alone, so that a startup file which prints text or starts another program cannot disturb
+/// the agent. Without an answer the scripts keep the `PATH` of the login shell.
+fn read_path(target: &str) {
+    if target.starts_with("wsl=") || target.starts_with("docker=") {
+        return;
+    }
+    let script = format!("echo '{MARK}'; printenv PATH");
+    let mut command = Command::new("ssh");
+    command.args(ssh_args(target, false, "-l -i", &script));
+    let path = output_within(&mut command, PATH_WAIT).and_then(|out| {
+        let (_, path) = out.split_once(&format!("{MARK}\n"))?;
+        let path = path.lines().next().filter(|path| !path.is_empty());
+        path.map(str::to_owned)
+    });
+    let mut paths = PATHS.lock().unwrap_or_else(PoisonError::into_inner);
+    match path {
+        Some(path) => paths.insert(target.to_owned(), path),
+        None => paths.remove(target),
+    };
+}
+
+/// The arguments of `ssh` that run the remote command `script` on `target` in the shell of the
+/// user with the options `flags`.
+fn ssh_args(target: &str, tty: bool, flags: &str, script: &str) -> Vec<String> {
     let (host, port) = split_target(target);
     let mut args = vec![
         if tty { "-t" } else { "-T" }.to_owned(),
@@ -218,7 +255,7 @@ fn ssh_args(target: &str, tty: bool, script: &str) -> Vec<String> {
     }
     args.push("--".to_owned());
     args.push(host);
-    args.push(format!("$SHELL -l -c {}", sq(script)));
+    args.push(format!("$SHELL {flags} -c {}", sq(script)));
     args
 }
 
@@ -751,6 +788,9 @@ pub fn prepare(
     report: &dyn Fn(String),
 ) -> Result<Launch, String> {
     report(ctx.format(STEP_REMOTE, &[("host", host)]));
+    if valid_host(&split_target(host).0) {
+        read_path(host);
+    }
     let mut launch = if agents::is_custom(&agent.id) {
         probe(ctx, host, &[], None)?;
         agents::custom(ctx, &agent.id)?
