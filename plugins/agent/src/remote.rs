@@ -218,7 +218,7 @@ fn ssh_args(target: &str, tty: bool, script: &str) -> Vec<String> {
     }
     args.push("--".to_owned());
     args.push(host);
-    args.push(format!("$SHELL -l -c {}", sq(script)));
+    args.push(format!("$SHELL -l -i -c {}", sq(script)));
     args
 }
 
