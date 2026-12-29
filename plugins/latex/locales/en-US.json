@@ -7,6 +7,11 @@
   "setting.engine.pdf": "pdfLaTeX",
   "setting.engine.xelatex": "XeLaTeX",
   "setting.engine.lualatex": "LuaLaTeX",
+  "setting.outdir.title": "Output folder",
+  "setting.outdir.description": "Where the PDF goes, relative to the document and ending with /. Empty leaves it to latexmk.",
+  "setting.outdir.patternMessage": "Enter a relative folder that ends with /, for example build/.",
+  "setting.auxdir.title": "Auxiliary folder",
+  "setting.auxdir.description": "Where files such as .aux and .log go. Empty uses the output folder.",
 
   "command.buildPdf": "LaTeX: Build PDF",
   "command.watch": "LaTeX: Watch and Rebuild",

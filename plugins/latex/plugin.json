@@ -50,6 +50,24 @@
         "options": ["pdf", "xelatex", "lualatex"],
         "optionLabels": ["%setting.engine.pdf%", "%setting.engine.xelatex%", "%setting.engine.lualatex%"],
         "default": "pdf"
+      },
+      {
+        "key": "outdir",
+        "title": "%setting.outdir.title%",
+        "description": "%setting.outdir.description%",
+        "type": "string",
+        "default": "",
+        "placeholder": "build/",
+        "pattern": "([^/\\\\:<>\"|?*]*[^/\\\\:<>\"|?*. ]/)*",
+        "patternMessage": "%setting.outdir.patternMessage%"
+      },
+      {
+        "key": "auxdir",
+        "title": "%setting.auxdir.title%",
+        "description": "%setting.auxdir.description%",
+        "type": "string",
+        "default": "",
+        "placeholder": "build/aux"
       }
     ],
     "commands": [
@@ -63,12 +81,15 @@
           "-interaction=nonstopmode",
           "-file-line-error",
           "-synctex=1",
+          "-e",
+          "$out_dir = $ENV{LATEX_OUTDIR} || $out_dir; $aux_dir = $ENV{LATEX_AUXDIR} || $aux_dir;",
           "./${file:name}"
         ],
         "cwd": "${file:dir}",
+        "env": { "LATEX_OUTDIR": "${setting:outdir}", "LATEX_AUXDIR": "${setting:auxdir}" },
         "in": "background",
         "save": "all",
-        "output": { "to": "open", "path": "${file:dir}/${file:stem}.pdf" },
+        "output": { "to": "open", "path": "${file:dir}/${setting:outdir}${file:stem}.pdf" },
         "when": { "extensions": ["tex"] },
         "problemPattern": "build"
       },
@@ -84,9 +105,12 @@
           "-interaction=nonstopmode",
           "-file-line-error",
           "-synctex=1",
+          "-e",
+          "$out_dir = $ENV{LATEX_OUTDIR} || $out_dir; $aux_dir = $ENV{LATEX_AUXDIR} || $aux_dir;",
           "./${file:name}"
         ],
         "cwd": "${file:dir}",
+        "env": { "LATEX_OUTDIR": "${setting:outdir}", "LATEX_AUXDIR": "${setting:auxdir}" },
         "in": "terminal",
         "save": "all",
         "when": { "extensions": ["tex"] },
@@ -97,8 +121,15 @@
         "title": "%command.clean%",
         "shell": false,
         "command": "latexmk",
-        "args": ["-c", "-${setting:engine}", "./${file:name}"],
+        "args": [
+          "-c",
+          "-${setting:engine}",
+          "-e",
+          "$out_dir = $ENV{LATEX_OUTDIR} || $out_dir; $aux_dir = $ENV{LATEX_AUXDIR} || $aux_dir;",
+          "./${file:name}"
+        ],
         "cwd": "${file:dir}",
+        "env": { "LATEX_OUTDIR": "${setting:outdir}", "LATEX_AUXDIR": "${setting:auxdir}" },
         "in": "background",
         "when": { "extensions": ["tex"] }
       }

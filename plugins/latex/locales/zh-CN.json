@@ -7,6 +7,11 @@
   "setting.engine.pdf": "pdfLaTeX",
   "setting.engine.xelatex": "XeLaTeX",
   "setting.engine.lualatex": "LuaLaTeX",
+  "setting.outdir.title": "输出文件夹",
+  "setting.outdir.description": "存放 PDF 的位置，相对于文档所在文件夹，以 / 结尾。留空时由 latexmk 决定。",
+  "setting.outdir.patternMessage": "请输入以 / 结尾的相对路径，例如 build/。",
+  "setting.auxdir.title": "辅助文件夹",
+  "setting.auxdir.description": "存放 .aux、.log 等文件的位置。留空时使用输出文件夹。",
 
   "command.buildPdf": "LaTeX：编译 PDF",
   "command.watch": "LaTeX：监视并重新编译",
