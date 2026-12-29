@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.1
+
+- Keep wheel scrolling in place instead of snapping back to the cursor, and hide the caret when the
+  cursor is outside the viewport.
+- Show the selection and caret in the hex column when the ASCII column does not fit.
+- Apply a single hex digit to a multi-byte selection and collapse the selection.
+- Stop no-op typing from joining an older undo batch or keeping a stale redo branch.
+- Clear old disk offsets from undo history after saving so undo still restores the previous bytes.
+- Report `Fault::Readonly` with the read-only message.
+- Refuse deletions of selections larger than the block cache instead of looping.
+- Make the Menlo family test independent of the fallback font.
+
 ## 0.2.0
 
 - Insert and delete bytes: Insert inserts a `0x00` byte at the cursor, Delete removes the current
