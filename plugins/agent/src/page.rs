@@ -40,7 +40,7 @@ pub use self::chat::{show_earlier, show_latest};
 use self::composer::{actions_node, composer_node, input_look, input_node};
 pub use self::composer::{composer_open, composer_writable};
 use self::context::{context_nodes, labels};
-use self::dock::{confirm_overlay, dock_node};
+use self::dock::{confirm_overlay, dock_node, question};
 pub use self::head::custom_setup_shown;
 use self::head::{center_node, head_node, save_node};
 pub use self::images::release as release_images;

@@ -167,6 +167,10 @@ starts empty with a notice that it is a new one. Replayed
 file changes are shown on their tool calls but are not added to the list of changes under the
 chat. **New chat** always opens a fresh session.
 
+The delete button of a row asks first, then removes the chat from the agent and from the list. A
+chat that is open in a tab has no such button, and neither do the chats of an agent that lists its
+sessions but cannot delete them.
+
 ## WSL, Docker and SSH workspaces
 
 On Windows, opening a folder in WSL runs the agent, sign-in commands and terminals in the

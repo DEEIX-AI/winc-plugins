@@ -28,6 +28,8 @@ pub struct Label {
     pub look: bool,
     /// The text of the item in the status bar while a request waits for approval.
     waiting: Option<String>,
+    /// The session that the chat holds or is about to open.
+    session: Option<String>,
 }
 
 struct Chat {
@@ -76,10 +78,10 @@ pub struct Chats {
     last_id: u64,
     /// Whether the page is open.
     pub opened: bool,
-    /// The width of the content of the page in pixels, as Winc last told it.
-    pub width: Option<f64>,
     /// The folders added to the window besides its workspace.
     pub folders: Vec<Workspace>,
+    /// The width of the content of the page in pixels, as Winc last told it.
+    pub width: Option<f64>,
     /// Who changed the files whose changes were neither kept nor rejected.
     authors: HashMap<String, Authors>,
     /// The text of the item in the status bar.
@@ -119,6 +121,12 @@ impl Chats {
     pub fn labels(&self) -> (Vec<&Label>, usize) {
         let labels = self.list.iter().map(|chat| &chat.label).collect();
         (labels, self.active)
+    }
+
+    /// Whether a chat has the session `id`.
+    pub fn holds(&self, id: &str) -> bool {
+        let mut labels = self.list.iter().map(|chat| &chat.label);
+        labels.any(|label| label.session.as_deref() == Some(id))
     }
 
     /// Notes that the agent of the chat reported an edit of the file.
@@ -250,6 +258,18 @@ pub fn all(ctx: &Ctx) -> Vec<Ctx> {
     states.map(|state| ctx.with(state)).collect()
 }
 
+/// The session that the chat holds or is about to open.
+fn held(state: &State) -> Option<&String> {
+    let resuming = state.resume.as_ref().map(|entry| &entry.id);
+    state.session.as_ref().or(resuming)
+}
+
+/// The index of the chat with the session `id`.
+pub fn holder(ctx: &Ctx, id: &str) -> Option<usize> {
+    let mut chats = all(ctx).into_iter();
+    chats.position(|chat| held(&chat.lock()).is_some_and(|held| held == id))
+}
+
 /// Brings the tab of the chat and the status bar up to date.
 pub fn publish(ctx: &Ctx) {
     let (id, label) = {
@@ -264,6 +284,7 @@ pub fn publish(ctx: &Ctx) {
                 let agent = crate::agents::find(&state.agents, &state.provider);
                 ctx.format(STATUS_APPROVAL_ITEM, &[("agent", &agent.name)])
             }),
+            session: held(&state).cloned(),
         };
         (state.chat, label)
     };
@@ -417,12 +438,7 @@ pub fn open_history(ctx: &Ctx, index: usize) {
         session::close_view(ctx);
         return;
     }
-    let open_at = all(ctx).iter().position(|chat| {
-        let state = chat.lock();
-        let resuming = state.resume.as_ref().map(|entry| &entry.id);
-        state.session.as_ref().or(resuming) == Some(&entry.id)
-    });
-    if let Some(at) = open_at {
+    if let Some(at) = holder(ctx, &entry.id) {
         leave_views(ctx);
         show(ctx, at);
     } else if !able || free(ctx) {
