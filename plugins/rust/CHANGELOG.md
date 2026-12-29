@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+
+- Fix running a Cargo project that has `src/main.rs` on Windows.
+
 ## 1.2.1
 
 - List this plugin under `languages`, `debuggers`, `snippets` in the Winc plugin catalog.

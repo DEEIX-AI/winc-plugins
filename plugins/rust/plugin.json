@@ -5,7 +5,7 @@
   "license": "MIT",
   "id": "winc.rust",
   "name": "%plugin.name%",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "categories": ["languages", "debuggers", "snippets"],

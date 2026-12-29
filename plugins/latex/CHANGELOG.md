@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.3.0
+
+- Add the settings **Output folder** and **Auxiliary folder**.
+
 ## 1.2.1
 
 - List this plugin under `languages` in the Winc plugin catalog.

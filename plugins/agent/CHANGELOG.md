@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.4.0
+
+- The tabs with chats that were open come back when you open the folder again.
+- Name added code in the text as `[main.rs:12-30]`, which you can move and write about. The code leaves the message when you delete its name and comes back with it.
+- Delete past chats from the history, for agents that can delete them.
+- The mode dropdown ends with **Bypass** for agents without such a mode. It allows each request of this chat once and is never remembered. A request to change the mode still asks.
+- The arrow of a tool row shows that it has details, and the concise chat names the current tool call.
+- The MCP server `winc` lists all folders of the window.
+- Open links to files that agents write as `file://` addresses.
+- Find Node.js on an SSH host when a shell startup file sets it up, such as with `fnm`.
+- A past chat no longer shows the content of the files that were added to a message.
+
 ## 1.3.0
 
 - Show the notices about ended background tasks, which agents such as Pi and Claude Code write into a message, as a row with the name and the result. Choose the row to open the output.
