@@ -15,8 +15,31 @@ pub fn name_of(path: &str) -> String {
     path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()
 }
 
+/// Strips a `file://` (or `file://localhost`) URI scheme from `url`, leaving a filesystem path.
+fn strip_file_scheme(url: &str) -> (&str, bool) {
+    let Some(rest) = url
+        .get(..7)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("file://"))
+        .map(|_| &url[7..])
+    else {
+        return (url, false);
+    };
+    if rest.starts_with('/') {
+        (rest, true)
+    } else if let Some(path) = rest
+        .get(..9)
+        .filter(|host| host.eq_ignore_ascii_case("localhost"))
+        .map(|_| &rest[9..])
+        .filter(|after| after.starts_with('/'))
+    {
+        (path, true)
+    } else {
+        (url, false)
+    }
+}
+
 /// The path and the line that the address of a link names, as in `src/main.rs:12`,
-/// `src/main.rs:12:5`, `src/main.rs:12-20` or `src/main.rs#L12`.
+/// `src/main.rs:12:5`, `src/main.rs:12-20`, `src/main.rs#L12`, or `file:///path/to/file#L12`.
 fn link_target(url: &str) -> (&str, Option<u32>) {
     if let Some((path, lines)) = url.rsplit_once("#L") {
         let digits = lines.split(|c: char| !c.is_ascii_digit()).next();
@@ -34,6 +57,25 @@ fn link_target(url: &str) -> (&str, Option<u32>) {
         },
         None => (url, None),
     }
+}
+
+/// Decodes `url` into a filesystem path and an optional 1-based line number.
+fn parse_link(url: &str) -> (String, Option<u32>) {
+    let (without_scheme, is_file_uri) = strip_file_scheme(url);
+    let (raw_path, line) = link_target(without_scheme);
+    let decoded = percent_decode(raw_path);
+    let bytes = decoded.as_bytes();
+    let path = if is_file_uri
+        && bytes.len() >= 3
+        && bytes[0] == b'/'
+        && bytes[1].is_ascii_alphabetic()
+        && bytes[2] == b':'
+    {
+        decoded[1..].to_owned()
+    } else {
+        decoded
+    };
+    (path, line)
 }
 
 /// `text` with its percent escapes decoded, or as it is when they do not make a text.
@@ -62,8 +104,8 @@ pub fn open_link(ctx: &Ctx, url: &str) {
     let Some(place) = ctx.lock().workspace.clone() else {
         return;
     };
-    let (path, line) = link_target(url);
-    if let Some(file) = place.resolve(&place.join(&percent_decode(path))) {
+    let (path, line) = parse_link(url);
+    if let Some(file) = place.resolve(&place.join(&path)) {
         winc::open_file(&ctx.host, &place, &file, line.filter(|line| *line > 0));
     }
 }
@@ -165,5 +207,71 @@ pub fn choose(ctx: &Ctx, tool: usize, option: usize) {
         let _ = answer.send(Some(option_id));
         page::touch(ctx, &[part, Dirty::Status]);
         page::focus_input(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_link;
+
+    #[test]
+    fn parses_plain_and_line_links() {
+        assert_eq!(parse_link("src/main.rs"), ("src/main.rs".into(), None));
+        assert_eq!(
+            parse_link("src/main.rs:12"),
+            ("src/main.rs".into(), Some(12))
+        );
+        assert_eq!(
+            parse_link("src/main.rs:12:5"),
+            ("src/main.rs".into(), Some(12))
+        );
+        assert_eq!(
+            parse_link("src/main.rs:12-20"),
+            ("src/main.rs".into(), Some(12))
+        );
+        assert_eq!(
+            parse_link("src/main.rs#L12"),
+            ("src/main.rs".into(), Some(12))
+        );
+        assert_eq!(
+            parse_link("src/main.rs#L12-L20"),
+            ("src/main.rs".into(), Some(12))
+        );
+    }
+
+    #[test]
+    fn parses_file_uri_links() {
+        assert_eq!(
+            parse_link("file:///Users/dev/repo/docs/overview.md"),
+            ("/Users/dev/repo/docs/overview.md".into(), None)
+        );
+        assert_eq!(
+            parse_link("file:///Users/dev/repo/src/lib.rs#L42-L50"),
+            ("/Users/dev/repo/src/lib.rs".into(), Some(42))
+        );
+        assert_eq!(
+            parse_link("file:///Users/dev/repo/src/lib.rs:42:3"),
+            ("/Users/dev/repo/src/lib.rs".into(), Some(42))
+        );
+        assert_eq!(
+            parse_link("FILE://localhost/Users/dev/my%20file.md#L7"),
+            ("/Users/dev/my file.md".into(), Some(7))
+        );
+        assert_eq!(
+            parse_link("file:///C:/Users/dev/repo/src/main.rs#L10"),
+            ("C:/Users/dev/repo/src/main.rs".into(), Some(10))
+        );
+        assert_eq!(
+            parse_link("file:///C%3A/Users/dev/repo/src/main.rs:10"),
+            ("C:/Users/dev/repo/src/main.rs".into(), Some(10))
+        );
+    }
+
+    #[test]
+    fn leaves_non_local_file_uri_untouched() {
+        assert_eq!(
+            parse_link("file://remote-host/share/file.md"),
+            ("file://remote-host/share/file.md".into(), None)
+        );
     }
 }
