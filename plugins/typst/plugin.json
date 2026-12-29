@@ -5,7 +5,7 @@
   "license": "MIT",
   "id": "winc.typst",
   "name": "%plugin.name%",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "categories": ["languages", "viewers"],
@@ -23,34 +23,34 @@
     "platforms": ["macos", "linux", "windows"],
     "binaries": {
       "macos-arm64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/typst-macos-arm64.zip",
-        "sha256": "e631fbb9171168f088ffc8cad3eef58bd44957139a28c3c52dc1fbc1570618b0",
-        "size": 19393810
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.4/typst-macos-arm64.zip",
+        "sha256": "fb59cc2174b5abe2c4a1324e7955b5c584fe2e2209851bb6cdd4c287f5ad694a",
+        "size": 20530434
       },
       "macos-x64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/typst-macos-x64.zip",
-        "sha256": "eb885a0415e412c602568695173ca0ce1a38b99fb63b0f356e8fc59a6a1605c6",
-        "size": 20372545
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.4/typst-macos-x64.zip",
+        "sha256": "1dcc465c61e5c366f5f1e400cd59c133f4365c7f93170512d164305418e8060b",
+        "size": 21612360
       },
       "linux-arm64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/typst-linux-arm64.zip",
-        "sha256": "d1869dba314052ffa5940c19c8478468d5e86be0ac7aa59d121a13035263f88c",
-        "size": 20041506
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.4/typst-linux-arm64.zip",
+        "sha256": "c085965e0d8466526c8a47043d5b5ee5d3edb41e41a2975dd581f249fab446b2",
+        "size": 21231311
       },
       "linux-x64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/typst-linux-x64.zip",
-        "sha256": "2cd7439dc37697d0817888bcfcae2cd1162f7a76a96a75ce5203e232edde0a92",
-        "size": 20808775
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.4/typst-linux-x64.zip",
+        "sha256": "a85e766caefdd55dc223fbbe33707ef48f584328c6470bde67e8e1ebb3daf031",
+        "size": 22128997
       },
       "windows-arm64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/typst-windows-arm64.zip",
-        "sha256": "81c7f129003631ed7c167da3812dbed5cb3abebb83d584b2f22833ae17b7a7e6",
-        "size": 20652090
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.4/typst-windows-arm64.zip",
+        "sha256": "0f5974cdacda5b049f81e170805b180cf45094c6aca1cbed694a0ea7aa1abaa6",
+        "size": 21966715
       },
       "windows-x64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/typst-windows-x64.zip",
-        "sha256": "29137998d8399c9b52b26949d197e11d3ed70389b578d25cb3d64796875325a9",
-        "size": 21548699
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.4/typst-windows-x64.zip",
+        "sha256": "7c3d77cb813b3e54847f1ed35037cb01bef9c9ce2157c311a6e7dde56067992e",
+        "size": 22914326
       }
     }
   },
