@@ -383,7 +383,10 @@ fn probe(
     adapter: Option<&Adapter>,
 ) -> Result<Probe, String> {
     let mut script = "uname -sm; ls /lib/ld-musl-* 2>/dev/null | head -n 1\n".to_owned();
-    script.push_str("at() { p=$(command -v \"$1\") && case $p in /*) ;; *) false ;; esac; }\n");
+    // WSL appends the PATH of Windows, whose programs cannot run as the agent of the distribution.
+    script.push_str(
+        "at() { p=$(command -v \"$1\") && case $p in /mnt/[a-z]/*) false ;; /*) ;; *) false ;; esac; }\n",
+    );
     let found: String = (names.iter())
         .map(|name| format!("at {} && echo \"$p\" && break\n", sq(name)))
         .collect();
@@ -765,7 +768,7 @@ pub fn prepare(
         let mut programs: Vec<&str> = distribution["binary"]
             .as_object()
             .and_then(|systems| systems.values().find_map(|system| system["cmd"].as_str()))
-            .map(agents::program_name)
+            .map(|cmd| agents::program_name(&agent.id, cmd))
             .into_iter()
             .collect();
         programs.extend(

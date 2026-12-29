@@ -174,7 +174,7 @@ Claude Code、Codex、Gemini CLI 和您的自定义智能体。
 ## 安装智能体
 
 插件会在后台从 `cdn.agentclientprotocol.com` 加载智能体列表（每天最多一次），并把各智能体的图标下载到
-插件文件夹内的 `.winc-agents/icons` 文件夹。如果智能体的程序（例如 `opencode`、`codex` 或 `gemini`）已在 `PATH` 中，
+插件文件夹内的 `.winc-agents/icons` 文件夹。如果智能体的程序（例如 `opencode`、`codex`、`gemini`，Antigravity 为 `agy`）已在 `PATH` 中，
 插件会使用它，用 `npm install -g` 安装的也一样。本身支持该协议的智能体会直接启动，不会下载。Claude Code、Codex 和 pi 需要适配器，它是一个 npm 包。
 这时插件只安装适配器，并让它运行您的 `claude`、`codex` 或 `pi`，因此登录状态和版本与终端中一致。如果 `claude` 或 `codex` 低于适配器要求的版本，插件会安装自己的一份。
 如果程序无法连接，例如版本太旧，可选择**重新连接**下方的**下载并安装**，改用插件自己的一份。
