@@ -1015,6 +1015,11 @@ impl Page {
                 }
             }
             "run-all" => {
+                for key in std::mem::take(&mut self.editing) {
+                    if self.visible.contains(&key) {
+                        self.replace(env, &key);
+                    }
+                }
                 let cells: Vec<(String, String)> = self
                     .book()
                     .cells
