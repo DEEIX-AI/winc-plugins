@@ -101,6 +101,8 @@ pub fn get_editor(host: &Host, cancel: &Cancel) -> Result<Option<Editor>, Failur
 pub struct Document {
     pub id: u64,
     pub name: String,
+    /// The SSH target as Winc shows it, `None` for a document on this machine.
+    pub host: Option<String>,
     /// The path on the machine that holds the document, `None` for an unsaved document.
     pub path: Option<String>,
     pub language: String,
@@ -125,6 +127,7 @@ pub fn get_document(host: &Host, cancel: &Cancel) -> Result<Option<Document>, Fa
     Ok(Some(Document {
         id: reply["document"].as_u64().unwrap_or_default(),
         name: reply["name"].as_str().unwrap_or_default().to_owned(),
+        host: remote["host"].as_str().map(str::to_owned),
         path: reply["path"]
             .as_str()
             .or_else(|| remote["path"].as_str())

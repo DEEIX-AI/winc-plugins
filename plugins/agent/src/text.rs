@@ -211,7 +211,6 @@ pub const MCP_NONE: &str = "mcp.none";
 pub const MCP_TOOLS: &str = "mcp.tools";
 pub const MCP_UNSUITED: &str = "mcp.unsuited";
 pub const MCP_FOLDER_SERVER: &str = "mcp.folderServer";
-pub const MCP_LOCAL_ONLY: &str = "mcp.localOnly";
 pub const MCP_OUTDATED: &str = "mcp.outdated";
 pub const MCP_LEFT_OUT: &str = "mcp.leftOut";
 pub const MCP_NO_VALUE: &str = "mcp.noValue";

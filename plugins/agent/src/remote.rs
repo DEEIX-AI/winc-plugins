@@ -1,8 +1,8 @@
 //! Run agents and manage their files on SSH hosts, in WSL distributions and in Docker containers.
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Read;
-use std::process::{Command, Stdio};
+use std::io::{self, Read};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -359,6 +359,20 @@ struct Ended {
     code: i32,
     out: String,
     err: String,
+}
+
+/// Starts the script on `target` with pipes for its input and output. The login profile can print
+/// text before the script starts.
+pub fn start(target: &str, script: &str) -> io::Result<Child> {
+    let (program, args) = invocation(target, false, script);
+    let mut command = Command::new(program);
+    hide_console(&mut command);
+    command
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
 }
 
 /// Runs the script on `target` and waits for it. What the login profile prints before the script

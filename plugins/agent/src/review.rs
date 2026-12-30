@@ -1,5 +1,6 @@
 //! Review of editor writes and file changes reported by ACP tools.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::{Component, Path, PathBuf};
@@ -11,6 +12,7 @@ use winc_plugin::Cancel;
 
 use crate::acp::Content;
 use crate::actions::name_of;
+use crate::chats;
 use crate::diffstat::line_stats;
 use crate::page;
 use crate::remote;
@@ -442,6 +444,16 @@ impl State {
             }
         }
     }
+}
+
+/// The paths of the changes that the chats list, and whether an agent created the file.
+pub fn listed(ctx: &Ctx) -> BTreeMap<String, bool> {
+    let mut list = BTreeMap::new();
+    for chat in chats::all(ctx) {
+        let state = chat.lock();
+        list.extend((state.changes.iter()).map(|change| (change.path.clone(), change.created())));
+    }
+    list
 }
 
 /// Takes over the reported changes of a chat that was closed. In a file that this chat lists
