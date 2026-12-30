@@ -179,8 +179,11 @@ pub enum Readiness {
     OnPath,
     /// The program is downloaded or installed the first time the agent starts.
     Downloads,
-    /// The program is an npm package that is not installed and npm is not on the PATH.
+    /// The program is an npm package that is not installed and neither npm nor Node.js is on the
+    /// PATH.
     NeedsNode,
+    /// The same with Node.js on the PATH.
+    NeedsNpm,
 }
 
 /// An agent in the picker.
@@ -224,8 +227,10 @@ impl AgentInfo {
                     Readiness::Cached
                 } else if installed_npm_program(package).is_some() {
                     Readiness::OnPath
-                } else if on_path(&[command_file("npm")]).is_some() {
+                } else if program_on_path("npm").is_some() {
                     Readiness::Downloads
+                } else if program_on_path("node").is_some() {
+                    Readiness::NeedsNpm
                 } else {
                     Readiness::NeedsNode
                 })
@@ -521,7 +526,7 @@ pub fn needs_install(agent: &AgentInfo, workspace: &Workspace) -> bool {
     workspace.host.is_none()
         && matches!(
             agent.readiness(),
-            Some(Readiness::Downloads | Readiness::NeedsNode)
+            Some(Readiness::Downloads | Readiness::NeedsNode | Readiness::NeedsNpm)
         )
 }
 
@@ -709,7 +714,7 @@ fn from_registry(
     };
     // The package alone is enough for a program that is on the `PATH`.
     let light = adapter(id).is_some_and(|adapter| program_on_path(adapter.program).is_some())
-        && on_path(&[command_file("npm")]).is_some();
+        && program_on_path("npm").is_some();
     if light && let Some(done @ (Ok(_) | Err(PrepareError::Cancelled))) = npm(true) {
         return done;
     }
@@ -1358,7 +1363,7 @@ fn install_npm(
         fs::create_dir_all(&partial)
             .map_err(|error| PrepareError::Failed(fail(error.to_string())))?;
         report(ctx.format(STEP_NPM, &[("name", name)]));
-        let mut command = Command::new(command_file("npm"));
+        let mut command = Command::new(found("npm"));
         command
             .args(["install", "--prefix"])
             .arg(&partial)

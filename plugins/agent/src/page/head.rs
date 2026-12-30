@@ -401,18 +401,23 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
             }
         }
         Phase::NeedsInstall => {
-            let needs_node = agent.readiness() == Some(Readiness::NeedsNode);
+            let missing = match agent.readiness() {
+                Some(Readiness::NeedsNode) => Some(("Node.js", REQUIRES_NODE)),
+                Some(Readiness::NeedsNpm) => Some(("npm", ERROR_NO_NPM)),
+                _ => None,
+            };
             let is_npm = matches!(agent.source, agents::Source::Npm { .. });
             let adapted = agent.adapted();
-            let title = if needs_node {
-                ctx.format(UI_INSTALL_NEEDS_NODE, &[("agent", &agent.name)])
+            let title = if let Some((program, _)) = missing {
+                let values = [("agent", &*agent.name), ("program", program)];
+                ctx.format(UI_INSTALL_NEEDS, &values)
             } else if adapted.is_some() {
                 ctx.format(UI_ADAPTER_NOT_INSTALLED, &[("agent", &agent.name)])
             } else {
                 ctx.format(UI_NOT_INSTALLED, &[("agent", &agent.name)])
             };
-            let note = if needs_node {
-                ctx.tr(REQUIRES_NODE)
+            let note = if let Some((_, note)) = missing {
+                ctx.tr(note)
             } else if let Some(program) = adapted {
                 ctx.format(UI_INSTALL_ADAPTER_NOTE, &[("program", program)])
             } else if is_npm {
@@ -420,7 +425,7 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
             } else {
                 ctx.tr(UI_INSTALL_DOWNLOAD_NOTE)
             };
-            let action = if needs_node {
+            let action = if missing.is_some() {
                 ctx.tr(UI_INSTALL_RETRY)
             } else if is_npm {
                 ctx.tr(UI_INSTALL)

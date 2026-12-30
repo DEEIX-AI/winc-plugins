@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.0
+
+- Say whether Node.js or only npm is missing, and find `npm.exe` on Windows.
+
 ## 1.8.0
 
 - **Up** in the empty input brings back your last message, and again the ones before it. **Down** goes to the newer ones and back to the empty input.
