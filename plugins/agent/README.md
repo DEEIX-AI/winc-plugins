@@ -20,7 +20,8 @@ when the agent is an npm package that is not installed and `npm` is not on the `
 the agents are cached on the host.
 The agents you have used come first, above a separator. **Add custom…** stays below the list. The search matches the
 names, and **No matching agents** shows when none does. An empty chat switches to the
-agent, and otherwise the agent opens in a new tab. Choose the close button, press **Escape** in the search box or choose the agent button
+agent, and otherwise the agent opens in a new tab. The agent continues its last chat of the folder,
+or shows the tab that has it. In a chat that you opened with **New chat** it starts a new one. Choose the close button, press **Escape** in the search box or choose the agent button
 again to return to the chat without switching.
 
 The close, **New chat** and **History** buttons stay in place in every state. They are dimmed while they

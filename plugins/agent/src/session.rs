@@ -24,7 +24,8 @@ use crate::picker;
 use crate::remote;
 use crate::review;
 use crate::state::{
-    Attachment, AuthRun, ContextItem, Ctx, Dirty, Item, Phase, State, Workspace, answer_cancelled,
+    Attachment, AuthRun, ContextItem, Ctx, Dirty, HistoryEntry, Item, Phase, State, Workspace,
+    answer_cancelled,
 };
 use crate::store::{Custom, Memory, temp_suffix};
 use crate::terminals;
@@ -498,8 +499,8 @@ pub fn escape(ctx: &Ctx) {
     }
 }
 
-/// Closes the picker and switches to the agent `id`.
-pub fn pick_agent(ctx: &Ctx, id: &str) {
+/// Closes the picker and switches to the agent `id`, which continues the past session `resume`.
+pub fn pick_agent(ctx: &Ctx, id: &str, resume: Option<HistoryEntry>) {
     let known = {
         let mut state = ctx.lock();
         let known = state.agents.iter().any(|agent| agent.id == id);
@@ -515,6 +516,9 @@ pub fn pick_agent(ctx: &Ctx, id: &str) {
     };
     if known {
         select_provider(ctx, id);
+        if resume.is_some() {
+            ctx.lock().resume = resume;
+        }
         connect(ctx);
         page::render(ctx);
         page::focus_input(ctx);

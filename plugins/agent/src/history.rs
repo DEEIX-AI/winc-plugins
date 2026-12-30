@@ -206,15 +206,15 @@ pub fn note_title(ctx: &Ctx) {
     crate::chats::save_open_tabs(ctx);
 }
 
-/// The most recent non-empty session recorded for the current agent and workspace.
-pub fn last_session(state: &State) -> Option<HistoryEntry> {
+/// The most recent non-empty session recorded for the agent `agent` and the current workspace.
+pub fn last_session(state: &State, agent: &str) -> Option<HistoryEntry> {
     let workspace = state.workspace.as_ref()?.key();
     state
         .memory
         .sessions
         .iter()
         .find(|saved| {
-            saved.agent == state.provider && saved.workspace == workspace && !saved.title.is_empty()
+            saved.agent == agent && saved.workspace == workspace && !saved.title.is_empty()
         })
         .map(|saved| HistoryEntry {
             id: saved.id.clone(),

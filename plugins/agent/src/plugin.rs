@@ -143,7 +143,7 @@ impl Handler for Agent {
                             if let Some(stored) = Memory::load() {
                                 state.memory = stored;
                             }
-                            state.resume = history::last_session(&state);
+                            state.resume = history::last_session(&state, &state.provider);
                             state.auto_resume = state.resume.is_some();
                         }
                     }
@@ -182,7 +182,7 @@ impl Handler for Agent {
                         if let Some(stored) = Memory::load() {
                             state.memory = stored;
                         }
-                        state.resume = history::last_session(&state);
+                        state.resume = history::last_session(&state, &state.provider);
                         state.auto_resume = state.resume.is_some();
                     }
                     if chosen {

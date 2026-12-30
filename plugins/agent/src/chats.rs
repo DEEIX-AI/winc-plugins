@@ -523,6 +523,7 @@ fn open(ctx: &Ctx, provider: Option<&str>, entry: Option<HistoryEntry>) {
     if let Some(id) = provider {
         id.clone_into(&mut state.provider);
     }
+    state.fresh = provider.is_none() && entry.is_none();
     state.resume = entry;
     let state = {
         let mut chats = ctx.chats();
@@ -558,22 +559,36 @@ fn leave_views(ctx: &Ctx) {
     session::clear_overlays(&mut ctx.lock());
 }
 
-/// Switches an empty chat to the agent `id`. Another agent gets a new chat otherwise. The entry
-/// that adds a custom agent shows the setup view.
+/// Switches an empty chat to the agent `id`. Another agent gets a new chat otherwise. The agent
+/// continues its last chat of the folder, or shows its tab, unless the user asked for a new one.
+/// The entry that adds a custom agent shows the setup view.
 pub fn pick_agent(ctx: &Ctx, id: &str) {
     if id == agents::CUSTOM_NEW {
         session::edit_custom(ctx, None);
         return;
     }
-    let known = {
-        let state = ctx.lock();
-        state.provider == id || !state.agents.iter().any(|agent| agent.id == id)
+    let (known, last) = {
+        let mut state = ctx.lock();
+        if let Some(stored) = Memory::load() {
+            state.memory = stored;
+        }
+        let known = state.provider == id || !state.agents.iter().any(|agent| agent.id == id);
+        let fresh = known || state.fresh && page::unused(&state);
+        (
+            known,
+            (!fresh)
+                .then(|| history::last_session(&state, id))
+                .flatten(),
+        )
     };
-    if known || free(ctx) {
-        session::pick_agent(ctx, id);
+    if let Some(at) = last.as_ref().and_then(|last| holder(ctx, &last.id)) {
+        leave_views(ctx);
+        show(ctx, at);
+    } else if known || free(ctx) {
+        session::pick_agent(ctx, id, last);
     } else {
         leave_views(ctx);
-        open(ctx, Some(id), None);
+        open(ctx, Some(id), last);
     }
 }
 
