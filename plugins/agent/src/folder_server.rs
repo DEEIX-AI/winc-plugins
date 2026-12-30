@@ -23,6 +23,19 @@ const PORT: &str = "WINC_AGENT_PORT";
 const TOKEN: &str = "WINC_AGENT_TOKEN";
 /// The time a client has to send its token.
 const HELLO_WAIT: Duration = Duration::from_secs(5);
+/// What an agent reads about the server when it connects.
+const INSTRUCTIONS: &str = "\
+This server connects you to the Winc editor. It only reads.
+
+The working directory of the session is one of the folders that can be open in the window. A file, \
+definition or document that you cannot find there may be in another one. Call \
+list_workspace_folders before you conclude that it does not exist, and read the returned paths \
+with your own tools. Entries written as host:path are on another machine.
+
+get_active_editor, read_file and list_changes cover only the working directory of the session. Use \
+get_active_editor when the user refers to the current document or selection, read_file when \
+changes that are not saved yet matter, and list_changes for edits of agents that the user has not \
+kept or rejected.";
 /// The most bytes of text in a result.
 const MAX_RESULT: usize = 64 * 1024;
 
@@ -121,6 +134,7 @@ fn answer(ctx: &Ctx, message: &Value) -> Value {
         Some("initialize") => json!({
             "protocolVersion": params["protocolVersion"].as_str().unwrap_or(VERSION),
             "capabilities": {"tools": {}},
+            "instructions": INSTRUCTIONS,
             "serverInfo": {"name": NAME, "version": env!("CARGO_PKG_VERSION")},
         }),
         Some("ping") => json!({}),
@@ -156,16 +170,18 @@ fn tools() -> Value {
         tool(
             "get_active_editor",
             "The document that is open in the Winc editor: path, language, selections and text, \
-             with changes that are not saved yet.",
+             with changes that are not saved yet. Only for a file in the working directory of the \
+             session.",
             json!({}),
             json!([]),
         ),
         tool(
             "read_file",
-            "Reads a text file of the open folder. For a document that is open in Winc the text \
-             has the changes that are not saved yet.",
+            "Reads a text file in the working directory of the session, not in the other open \
+             folders. For a document that is open in Winc the text has the changes that are not \
+             saved yet.",
             json!({
-                "path": {"type": "string", "description": "Absolute, or relative to the folder"},
+                "path": {"type": "string", "description": "Absolute, or relative to the working directory"},
                 "line": {"type": "integer", "minimum": 1, "description": "The first line"},
                 "limit": {"type": "integer", "minimum": 1, "description": "The most lines"},
             }),
@@ -173,7 +189,8 @@ fn tools() -> Value {
         ),
         tool(
             "list_changes",
-            "The files that agents changed through Winc and the user has not kept or rejected.",
+            "The files in the working directory of the session that agents changed through Winc \
+             and the user has not kept or rejected.",
             json!({}),
             json!([]),
         ),
@@ -221,7 +238,8 @@ fn active_editor(ctx: &Ctx) -> Result<String, String> {
         .map_err(|error| error.message)?
         .ok_or("No text document is open.")?;
     let path = document.path.filter(|path| place.contains(path));
-    let path = path.ok_or("The active document is not a file of the open folder.")?;
+    let path =
+        path.ok_or("The active document is not a file in the working directory of the session.")?;
     let at = |place: Position| format!("{}:{}", place.line, place.column);
     let selections: Vec<String> = (document.selections.iter())
         .map(|(start, end)| format!("{}-{}", at(*start), at(*end)))
@@ -237,9 +255,11 @@ fn active_editor(ctx: &Ctx) -> Result<String, String> {
 fn read_file(ctx: &Ctx, arguments: &Value) -> Result<String, String> {
     let place = folder(ctx)?;
     let path = arguments["path"].as_str().ok_or("The path is missing.")?;
-    let path = place
-        .resolve(&place.join(path))
-        .ok_or_else(|| format!("{path} is not inside the open folder."))?;
+    let path = place.resolve(&place.join(path)).ok_or_else(|| {
+        format!(
+            "{path} is not in the working directory of the session. Read it with your own tools."
+        )
+    })?;
     let text = winc::read_file(&ctx.host, &Cancel::default(), &place, (&path, true))
         .map_err(|error| error.message)?
         .ok_or_else(|| format!("{path} is not a text file."))?;
