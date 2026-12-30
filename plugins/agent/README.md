@@ -294,7 +294,7 @@ why.
 The server `winc` is part of the plugin. It lets agents read the active document with its
 selections, a file with the changes that are not saved yet, the list of changes you have not kept
 or rejected, and the paths of all folders in the window. It only reads, only in the open folder, and
-only for folders on this machine.
+only for folders on this machine. For other folders the view says so.
 
 ### API keys
 

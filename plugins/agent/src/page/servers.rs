@@ -140,13 +140,24 @@ pub(super) fn servers_node(ctx: &Ctx, state: &State) -> Value {
     if let Some(error) = error {
         children.push(tone("error", cut(&error, MAX_TOOL_TEXT)));
     }
+    let remote = (state.workspace.as_ref()).is_some_and(|place| place.host.is_some());
+    if remote {
+        let text = format!("{}  {}", crate::folder_server::NAME, ctx.tr(MCP_LOCAL_ONLY));
+        children.push(json!({
+            "type": "box",
+            "style": "flush",
+            "direction": "row",
+            "gap": 8,
+            "children": [icons::spacer(16, 20), {"type": "text", "spans": [{"text": text, "dim": true}]}],
+        }));
+    }
     for (at, server) in list.iter().enumerate() {
         children.push(server_row(ctx, state, at, server));
         if state.mcp_shown.as_ref() == Some(&server.name) {
             children.push(details(ctx, state, at, server));
         }
     }
-    if list.is_empty() {
+    if list.is_empty() && !remote {
         children.push(inset(NAME_INSET, muted(ctx.tr(MCP_NONE))));
     }
     json!({"type": "box", "id": SERVERS, "grow": true, "gap": 2, "children": children})

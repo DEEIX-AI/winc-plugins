@@ -210,6 +210,7 @@
   "mcp.tools": "{count} 个工具",
   "mcp.unsuited": "{agent} 不支持",
   "mcp.folderServer": "让智能体读取当前文档、未保存的文本和此文件夹待处理的更改",
+  "mcp.localOnly": "仅限本机文件夹",
   "mcp.outdated": "更改尚未生效",
   "mcp.leftOut": "智能体未能使用 MCP 服务启动，已不带服务启动：{error}",
   "mcp.noValue": "{name} 没有值",
