@@ -97,6 +97,26 @@ impl Server {
     fn initialise(&mut self, p: &Value) {
         select(p["locale"].as_str().unwrap_or("en-US"));
         self.env.caps = crate::env::Caps::from_init(p);
+        if let Some(metrics) = crate::measure::Metrics::from_appearance(&p["appearance"]) {
+            self.env.metrics = metrics;
+        }
+    }
+
+    /// 界面字号变化后按新的行高重排各页面。
+    fn appearance_changed(&mut self, appearance: &Value) {
+        let Some(metrics) = crate::measure::Metrics::from_appearance(appearance) else {
+            return;
+        };
+        if metrics == self.env.metrics {
+            return;
+        }
+        self.env.metrics = metrics;
+        let tabs: Vec<u64> = self.pages.keys().copied().collect();
+        for tab in tabs {
+            if let Some(page) = self.pages.get_mut(&tab) {
+                page.retune_fonts(&mut self.env);
+            }
+        }
     }
 
     fn failure(&self, code: i32, default: &str) -> String {
@@ -309,6 +329,8 @@ impl Server {
             if let Some(token) = token {
                 self.env.link.respond(token, Ok(Value::Null));
             }
+        } else if method == "winc/appearanceChanged" {
+            self.appearance_changed(p);
         } else if method == "winc/activeEditorChanged" {
             self.env.active = if p["plugin"] == "winc.ipynb" && p["page"] == "notebook" {
                 self.variables.follow(tab);
@@ -391,8 +413,9 @@ impl Server {
                 "winc/pageResized" => {
                     self.widths
                         .insert(tab, p["width"].as_f64().unwrap_or(WIDTH));
+                    let metrics = self.env.metrics;
                     if let Some(page) = self.pages.get_mut(&tab) {
-                        page.set_width(self.widths[&tab]);
+                        page.set_width(self.widths[&tab], &metrics);
                     }
                 }
                 "winc/click" | "winc/change" | "winc/input" | "winc/submit" if has_page => {
