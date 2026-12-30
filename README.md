@@ -81,6 +81,7 @@ or folder installation when testing plugin source changes.
 
 | Plugin          | Id                     | What it adds                                                   |
 | --------------- | ---------------------- | -------------------------------------------------------------- |
+| Convert Tools   | `winc.convert-tools`   | Convert selected text: URL, Base64, hashes, timestamps, Hex and escapes |
 | Docker          | `winc.docker`          | Build, check and run images, Compose, containers, snippets     |
 | GitHub          | `winc.github`          | Publish, open pages, permalinks, pull requests, gists          |
 | GitLab          | `winc.gitlab`          | Publish, open pages, permalinks, merge requests, snippets      |
@@ -176,7 +177,7 @@ Winc 按官方插件列表中的版本安装和检查更新，并提示插件弃
 
 ### 插件
 
-语言插件、运行时与构建工具、其他工具和文档插件共 50 个，列表见上文英文部分的四张表。每个插件把运行、构建、
+语言插件、运行时与构建工具、其他工具和文档插件共 52 个，列表见上文英文部分的四张表。每个插件把运行、构建、
 测试、检查等主要操作放在标签下方的插件栏中，插件栏只显示适用于当前文件和项目的按钮。全部命令也都在
 菜单和命令面板中，语言插件仍保留运行当前文件的 `ctrl+alt+n` 快捷键。项目命令只在项目含有对应文件时
 出现，例如 `Cargo.toml` 或 `pom.xml`。

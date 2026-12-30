@@ -1,0 +1,425 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "declarative",
+  "license": "MIT",
+  "id": "winc.convert-tools",
+  "name": "%plugin.name%",
+  "version": "1.2.1",
+  "winc": ">=0.4.0",
+  "description": "%plugin.description%",
+  "categories": [
+    "tools"
+  ],
+  "permissions": [
+    {
+      "kind": "process",
+      "command": "python3"
+    }
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "url-encode",
+        "title": "%command.url.encode%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "url-encode"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "url-decode",
+        "title": "%command.url.decode%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "url-decode"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "url-encode-url",
+        "title": "%command.url.encode.url%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "url-encode-url"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "form-url-encode",
+        "title": "%command.form.url.encode%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "form-url-encode"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "form-url-decode",
+        "title": "%command.form.url.decode%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "form-url-decode"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "base64-encode",
+        "title": "%command.base64.encode%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "base64-encode"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "base64-decode",
+        "title": "%command.base64.decode%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "base64-decode"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "md5",
+        "title": "%command.md5%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "md5"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "sha256",
+        "title": "%command.sha256%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "sha256"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "unix-to-datetime",
+        "title": "%command.unix.to.datetime%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "unix-to-datetime"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "datetime-to-unix",
+        "title": "%command.datetime.to.unix%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "datetime-to-unix"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "hex-encode",
+        "title": "%command.hex.encode%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "hex-encode"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "hex-decode",
+        "title": "%command.hex.decode%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "hex-decode"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "html-escape",
+        "title": "%command.html.escape%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "html-escape"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "html-unescape",
+        "title": "%command.html.unescape%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "html-unescape"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "unicode-escape",
+        "title": "%command.unicode.escape%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "unicode-escape"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      },
+      {
+        "id": "unicode-unescape",
+        "title": "%command.unicode.unescape%",
+        "shell": false,
+        "command": "python3",
+        "args": [
+          "${plugin:dir}/scripts/convert.py",
+          "unicode-unescape"
+        ],
+        "in": "background",
+        "stdin": "selection",
+        "output": "replaceSelectionAndKeep",
+        "save": "none"
+      }
+    ],
+    "menus": [
+      {
+        "command": "winc.convert-tools.url-encode",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.url.encode%"
+      },
+      {
+        "command": "winc.convert-tools.url-decode",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.url.decode%"
+      },
+      {
+        "command": "winc.convert-tools.url-encode-url",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.url.encode.url%"
+      },
+      {
+        "command": "winc.convert-tools.form-url-encode",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.form.url.encode%"
+      },
+      {
+        "command": "winc.convert-tools.form-url-decode",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.form.url.decode%"
+      },
+      {
+        "command": "winc.convert-tools.base64-encode",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.base64.encode%"
+      },
+      {
+        "command": "winc.convert-tools.base64-decode",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.base64.decode%"
+      },
+      {
+        "command": "winc.convert-tools.md5",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.md5%"
+      },
+      {
+        "command": "winc.convert-tools.sha256",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.sha256%"
+      },
+      {
+        "command": "winc.convert-tools.unix-to-datetime",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.unix.to.datetime%"
+      },
+      {
+        "command": "winc.convert-tools.datetime-to-unix",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.datetime.to.unix%"
+      },
+      {
+        "command": "winc.convert-tools.hex-encode",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.hex.encode%"
+      },
+      {
+        "command": "winc.convert-tools.hex-decode",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.hex.decode%"
+      },
+      {
+        "command": "winc.convert-tools.html-escape",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.html.escape%"
+      },
+      {
+        "command": "winc.convert-tools.html-unescape",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.html.unescape%"
+      },
+      {
+        "command": "winc.convert-tools.unicode-escape",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.unicode.escape%"
+      },
+      {
+        "command": "winc.convert-tools.unicode-unescape",
+        "where": [
+          "selection",
+          "editor"
+        ],
+        "title": "%command.unicode.unescape%"
+      }
+    ],
+    "keybindings": [
+      {
+        "key": "ctrl+alt+u",
+        "command": "winc.convert-tools.url-encode"
+      },
+      {
+        "key": "ctrl+alt+shift+u",
+        "command": "winc.convert-tools.url-decode"
+      },
+      {
+        "key": "ctrl+alt+b",
+        "command": "winc.convert-tools.base64-encode"
+      },
+      {
+        "key": "ctrl+alt+shift+b",
+        "command": "winc.convert-tools.base64-decode"
+      }
+    ]
+  },
+  "requires": [
+    {
+      "program": "python3",
+      "message": "%requires.python3%",
+      "url": "https://www.python.org/downloads/"
+    }
+  ]
+}

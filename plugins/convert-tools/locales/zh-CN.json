@@ -1,0 +1,22 @@
+{
+  "plugin.name": "Convert Tools",
+  "plugin.description": "对选中文本执行 URL、表单 URL、Base64、MD5、SHA-256、Unix 时间戳、Hex、HTML 与 Unicode 转换。使用 Python 3。",
+  "requires.python3": "Convert Tools 需要 Python 3 才能运行。",
+  "command.url.encode": "convert: url encode",
+  "command.url.decode": "convert: url decode",
+  "command.url.encode.url": "convert: url encode url",
+  "command.form.url.encode": "convert: form url encode",
+  "command.form.url.decode": "convert: form url decode",
+  "command.base64.encode": "convert: base64 encode",
+  "command.base64.decode": "convert: base64 decode",
+  "command.md5": "convert: md5",
+  "command.sha256": "convert: sha256",
+  "command.unix.to.datetime": "convert: unix timestamp to datetime",
+  "command.datetime.to.unix": "convert: datetime to unix timestamp",
+  "command.hex.encode": "convert: hex encode",
+  "command.hex.decode": "convert: hex decode",
+  "command.html.escape": "convert: html escape",
+  "command.html.unescape": "convert: html unescape",
+  "command.unicode.escape": "convert: unicode escape",
+  "command.unicode.unescape": "convert: unicode unescape"
+}
