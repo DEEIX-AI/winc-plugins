@@ -255,9 +255,7 @@ impl Server {
 
 /// The servers that the panel lists: the one for the open folder, then those of the file.
 pub fn listed(ctx: &Ctx, place: Option<&Workspace>) -> (Vec<Server>, Option<String>) {
-    let own = place
-        .filter(|place| place.host.is_none())
-        .and_then(|_| folder_server::entry(ctx));
+    let own = place.and_then(|place| folder_server::entry(ctx, place));
     let (list, error) = load();
     (own.into_iter().chain(list).collect(), error)
 }
@@ -274,6 +272,18 @@ fn chosen(ctx: &Ctx, state: &State) -> Value {
         .collect()
 }
 
+/// Starts the script for the server of a folder on another machine while the agent starts.
+pub fn listen_early(ctx: &Ctx, place: &Workspace) {
+    let on = {
+        let state = ctx.lock();
+        state.memory.mcp_on(NAME, &state.provider)
+    };
+    if let Some(host) = place.host.clone().filter(|_| on) {
+        let ctx = ctx.clone();
+        thread::spawn(move || folder_server::listen(&ctx, &host));
+    }
+}
+
 /// Sends the request `method` that opens a session, with the servers. An agent that fails with
 /// them is asked again without them.
 pub fn open_session(
@@ -282,14 +292,24 @@ pub fn open_session(
     method: &str,
     mut params: Value,
 ) -> Result<Value, AcpError> {
-    let servers = {
+    let (servers, host) = {
         let mut state = ctx.lock();
         // Another window may have changed the switches.
         if let Some(stored) = Memory::load() {
             state.memory = stored;
         }
-        chosen(ctx, &state)
+        let host = state
+            .workspace
+            .as_ref()
+            .and_then(|place| place.host.clone());
+        (chosen(ctx, &state), host)
     };
+    let mut names = servers.as_array().into_iter().flatten();
+    if let Some(host) = host
+        && names.any(|server| server["name"] == NAME)
+    {
+        folder_server::listen(ctx, &host);
+    }
     let none = servers.as_array().is_none_or(Vec::is_empty);
     params["mcpServers"] = servers.clone();
     let reply = conn.request(method, params.clone());
@@ -597,6 +617,9 @@ fn check(ctx: &Ctx, again: bool) {
                 Err(name) => Err(ctx.format(MCP_NO_VALUE, &[("name", &name)])),
                 Ok(Server { kind, .. }) => match kind {
                     Kind::Program { command, args, env } => {
+                        if let Some(host) = place.host.as_ref().filter(|_| server.name == NAME) {
+                            folder_server::listen(&ctx, host);
+                        }
                         let launch = Launch {
                             program: command,
                             args,

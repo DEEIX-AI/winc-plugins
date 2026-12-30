@@ -191,6 +191,7 @@ fn establish(
             state.memory.update(|memory| memory.provider = Some(id));
         }
     }
+    mcp::listen_early(ctx, workspace);
     // The local SSH, WSL or Docker process starts in the plugin folder.
     let (spawned, cwd) = match &workspace.host {
         Some(host) => (
@@ -1093,6 +1094,9 @@ pub fn link_changed(ctx: &Ctx, host: &str, link: &str) {
         state.link_lost = lost;
         lost && !matches!(state.phase, Phase::Idle | Phase::NeedsInstall)
     };
+    if lost {
+        crate::folder_server::stop_listening(host);
+    }
     if running {
         dispose(ctx);
         ctx.lock().phase = Phase::Failed(ctx.format(ERROR_CONNECTION, &[("host", host)]));
