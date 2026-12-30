@@ -23,7 +23,7 @@ names, and **No matching agents** shows when none does. An empty chat switches t
 agent, and otherwise the agent opens in a new tab. Choose the close button, press **Escape** in the search box or choose the agent button
 again to return to the chat without switching.
 
-The **New chat** and **History** buttons stay in place in every state. They are dimmed while they
+The close, **New chat** and **History** buttons stay in place in every state. They are dimmed while they
 do not apply.
 
 **New chat** opens another chat in a new tab, unless the chat is still empty. With two or more chats
@@ -32,7 +32,9 @@ changes, and keeps working while you look at another. A tab shows **○** while 
 **●** when it waits for you, after a reply, a permission request or a failure. The close button at
 the right end of the tabs closes the chat that is shown and ends its agent. When a reply or a
 subagent is running or messages are queued it first asks in the chat, with what will be stopped or
-dropped above the buttons **Close chat** and **Cancel**. The tabs last until Winc closes or the folder changes, and
+dropped above the buttons **Close chat** and **Cancel**. A single chat has its close button left of
+**New chat**. Closing it ends the agent and shows the picker, and the next agent you choose starts a
+new chat. The tabs last until Winc closes or the folder changes, and
 closed chats stay in the history.
 
 The first time you open the panel it shows the picker, and nothing is downloaded or started until

@@ -347,6 +347,8 @@ pub struct State {
     pub resume: Option<HistoryEntry>,
     /// Whether `resume` is an automatic startup/workspace restore that should fall back silently.
     pub auto_resume: bool,
+    /// Whether the user asked for a new chat here, so that a chosen agent starts one too.
+    pub fresh: bool,
     /// The id of the chosen agent.
     pub provider: String,
     /// The agents of the picker.
@@ -489,6 +491,7 @@ impl State {
             unseen: false,
             resume: None,
             auto_resume: false,
+            fresh: false,
             provider: DEFAULT_AGENT.to_owned(),
             agents: Vec::new(),
             picking: false,

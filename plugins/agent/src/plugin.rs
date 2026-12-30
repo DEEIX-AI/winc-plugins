@@ -121,6 +121,7 @@ impl Handler for Agent {
                         state.link_lost = false;
                         state.resume = None;
                         state.auto_resume = false;
+                        state.fresh = false;
                     }
                     (
                         moved,
@@ -164,7 +165,9 @@ impl Handler for Agent {
                     drop(chats);
                     let mut state = ctx.lock();
                     state.unseen = false;
-                    let chosen = state.memory.provider.is_some();
+                    // After the last chat was closed the picker waits for the user.
+                    let closed = state.fresh && state.phase == Phase::Idle;
+                    let chosen = state.memory.provider.is_some() && !closed;
                     state.picking |= !chosen;
                     let try_restore = chosen
                         && state.phase == Phase::Idle
@@ -427,6 +430,7 @@ impl Agent {
             "stop" => run(ctx, session::stop),
             "attach" => run(ctx, attach::pick),
             "new" => run(ctx, chats::new),
+            "closechat" => run(ctx, confirm::close_chat),
             "subback" => run(ctx, subagents::back),
             "substop" => run(ctx, subagents::stop),
             "historyback" => run(ctx, history::back),

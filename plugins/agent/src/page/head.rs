@@ -60,8 +60,15 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
     if let Some(note) = status_note {
         left.push(muted(format!("· {note}")));
     }
-    let children = vec![
-        json!({"type": "box", "direction": "row", "gap": 6, "children": left}),
+    let mut children = vec![json!({"type": "box", "direction": "row", "gap": 6, "children": left})];
+    // With several chats each tab has a close button.
+    if titles.len() == 1 {
+        children.push(disabled(
+            icon_button("closechat", ctx.tr(UI_CLOSE_CHAT), CLOSE_ICON, false),
+            state.history_open || state.mcp_open || state.connection.is_none() && unused(state),
+        ));
+    }
+    children.extend([
         disabled(
             icon_button("new", ctx.tr(UI_NEW), "winc:add", false),
             unused(state),
@@ -75,7 +82,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
             ),
             !history_on,
         ),
-    ];
+    ]);
     let working = matches!(state.phase, Phase::Working(_))
         || (ready && state.working())
         || (state.history_open && state.history_loading);

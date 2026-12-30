@@ -7,6 +7,7 @@ use std::thread;
 
 use crate::agents;
 use crate::attach;
+use crate::context;
 use crate::history;
 use crate::page;
 use crate::review;
@@ -624,12 +625,36 @@ pub fn close_at(ctx: &Ctx, at: usize) {
     }
 }
 
-/// Closes the tab of the chat and ends its agent. The next one is shown. The last chat stays.
+/// Ends the agent of the only chat and shows the picker in place of the conversation.
+fn clear_last(ctx: &Ctx) {
+    session::dispose(ctx);
+    let waiting = {
+        let mut state = ctx.lock();
+        attach::clear(&mut state);
+        context::clear(&mut state);
+        state.input.clear();
+        state.session_title = None;
+        state.fresh = true;
+        session::clear_overlays(&mut state);
+        state.reset_chat()
+    };
+    answer_cancelled(waiting);
+    winc::set_input(&ctx.host, page::INPUT, "");
+    session::toggle_picker(ctx);
+    page::release_images(ctx);
+    publish(ctx);
+    save_open_tabs(ctx);
+}
+
+/// Closes the tab of the chat and ends its agent. The next one is shown.
 pub fn close(ctx: &Ctx) {
     let id = ctx.lock().chat;
+    if ctx.chats().list.len() == 1 {
+        return clear_last(ctx);
+    }
     let next = {
         let mut chats = ctx.chats();
-        let Some(at) = chats.position(id).filter(|_| chats.list.len() > 1) else {
+        let Some(at) = chats.position(id) else {
             return;
         };
         chats.list.remove(at);
