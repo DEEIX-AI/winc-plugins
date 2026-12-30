@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0
+
+- Close the last chat too. The agent ends and the picker shows, and the next agent starts a new chat.
+- An agent chosen in the picker continues its last chat of the folder. In a chat opened with **New chat** it starts a new one.
+- Rename chats in the history. The name shows on the tab too.
+- The dropdowns below the input stay in one line with **Send** in a narrow panel.
+- The MCP server `winc` tells agents which folder its tools cover and how to find the other folders of the window. The view of the servers says when the folder is not on this machine.
+
 ## 1.4.0
 
 - The tabs with chats that were open come back when you open the folder again.

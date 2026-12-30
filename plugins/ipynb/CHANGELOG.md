@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0
+
+- The output of a cell has a background and padding.
+- Text output shows from its first line after the cell has finished, and errors and warnings get
+  enough height.
+- **Run all** shows every Markdown cell as a preview.
+
 ## 1.1.0
 
 - The variables panel groups variables by kind and shows the content of an open row below it. Arrays,
