@@ -43,7 +43,7 @@ pub use self::composer::{composer_open, composer_writable};
 use self::context::context_nodes;
 use self::dock::{confirm_overlay, dock_node, question};
 pub use self::head::custom_setup_shown;
-use self::head::{center_node, head_node, save_node};
+use self::head::{center_node, head_node, panel_width, save_node, share, tab_text, text_width};
 pub use self::images::release as release_images;
 use self::images::{attachments_node, message_image, queued_images, tool_images};
 use self::servers::{server_nodes, servers_node};

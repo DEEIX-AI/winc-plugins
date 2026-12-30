@@ -199,6 +199,7 @@ impl Handler for Agent {
                     chats.width = params["width"].as_f64();
                     chats.labels().0.len() > 1
                 };
+                page::touch(&ctx, &[Dirty::Actions]);
                 if tabs {
                     page::touch(&ctx, &[Dirty::Status]);
                 }

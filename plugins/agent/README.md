@@ -343,8 +343,8 @@ have one, which may cost more. Its icon is filled while fast mode is on. When th
 the right. Each shows only its current value, with the names of the agent in full, and hovering
 over it shows its name and value, such as Mode: Manual, with the description of the agent. A short
 description, such as the price of a model, also stands behind the name in the menu. The menus open upwards. A dropdown is
-left out when the agent offers no choice for it. In a narrow panel the dropdowns wrap, and
-**Send** keeps its place. When the
+left out when the agent offers no choice for it. In a narrow panel the values are cut
+so that the dropdowns stay in one line with **Send**. When the
 agent refuses a change, the chat says which setting failed. The
 plugin remembers the model, the thinking level and the speed for each agent and applies them in the next
 session and again when you load a past chat. The mode holds for one chat only, so a mode without
