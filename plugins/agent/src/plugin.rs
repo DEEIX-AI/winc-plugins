@@ -508,6 +508,7 @@ impl Agent {
             _ => self.card_click(ctx, id),
         }
     }
+            "question" => page::show_question(ctx),
 
     fn card_click(&self, ctx: &Ctx, id: &str) {
         let change = |prefix: &str, task: fn(&Ctx, u64)| {

@@ -207,6 +207,7 @@
   "ui.bypassTip": "“跳过审批”会自动批准本对话的请求",
   "ui.contextUnknown": "上下文：暂无数据",
   "ui.installNeeds": "安装 {agent} 需要 {program}",
+  "ui.question": "上一个提问",
   "ui.installDownloadNote": "首次使用需下载并安装到本地缓存目录",
   "ui.installNpmNote": "首次使用需通过 npm 安装到本地缓存目录",
   "ui.installAdapterNote": "使用本机已有的 {program}",

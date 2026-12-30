@@ -470,6 +470,7 @@ pub fn supports(host: &Host, revision: u64) -> bool {
 }
 
 /// `winc/reveal`: scrolls the node `id` into view without waiting for the answer.
+pub const REV_SELECTION: u64 = 48;
 pub fn reveal(host: &Host, id: &str) {
     host.request_then("winc/reveal", json!({"page": PAGE, "id": id}), |_, _| {});
 }
@@ -483,6 +484,12 @@ pub fn focus_input(host: &Host, cancel: &Cancel, id: &str) -> Result<(), Failure
 /// `winc/showInput`: a dialog with one text field that holds `value`. `None` when the user cancels.
 pub fn show_input(
     host: &Host,
+/// The same with the node at the top of the page.
+pub fn reveal_top(host: &Host, id: &str) {
+    let params = json!({"page": PAGE, "id": id, "place": "top"});
+    host.request_then("winc/reveal", params, |_, _| {});
+}
+
     cancel: &Cancel,
     (title, placeholder): (&str, &str),
     value: &str,

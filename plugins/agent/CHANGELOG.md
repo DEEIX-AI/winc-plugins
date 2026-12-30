@@ -34,6 +34,12 @@
 
 ## 1.4.0
 
+## 1.9.0
+
+- Go back through your questions with a button in the top bar.
+- Say whether Node.js or only npm is missing, and find `npm.exe` on Windows.
+- The button needs protocol revision 48 of Winc.
+
 - The tabs with chats that were open come back when you open the folder again.
 - Name added code in the text as `[main.rs:12-30]`, which you can move and write about. The code leaves the message when you delete its name and comes back with it.
 - Delete past chats from the history, for agents that can delete them.

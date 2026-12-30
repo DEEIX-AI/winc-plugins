@@ -207,6 +207,7 @@
   "ui.bypassTip": "Bypass approves the requests of this chat",
   "ui.contextUnknown": "Context: no data yet",
   "ui.installNeeds": "{agent} requires {program}",
+  "ui.question": "Previous question",
   "ui.installDownloadNote": "Download and install locally before first use",
   "ui.installNpmNote": "Install locally with npm before first use",
   "ui.installAdapterNote": "It runs the {program} on this machine",

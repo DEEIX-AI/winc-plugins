@@ -37,7 +37,7 @@ pub use self::chat::{animating, tick_node, unused, working_line};
 use self::chat::{
     center_shown, chat_compact, chat_empty, chat_id, chat_node, text_node, thinking_node,
 };
-pub use self::chat::{show_earlier, show_latest};
+pub use self::chat::{show_earlier, show_latest, show_question};
 pub use self::composer::{BYPASS, bypass_entry};
 use self::composer::{actions_node, composer_node, input_look, input_node};
 pub use self::composer::{can_steer, composer_open, composer_writable, suggestion};
@@ -90,6 +90,7 @@ const STEER_ICON: &str = "icons/steer.svg";
 const CLOSE_ICON: &str = "icons/close.svg";
 const RENAME_ICON: &str = "icons/rename.svg";
 const BACK_ICON: &str = "icons/back.svg";
+const PREVIOUS_ICON: &str = "icons/previous.svg";
 /// The link at the end of an earlier part of the chat.
 const LATEST: &str = "latest";
 /// The gap between the parts of the chat view. The dock and the list of commands bring it

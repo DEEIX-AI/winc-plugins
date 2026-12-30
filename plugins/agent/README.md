@@ -123,6 +123,9 @@ Some agents, such as Pi and Claude Code, write a notice into the chat when a bac
 ended. It shows as one row with the name and the result of the task, and the error below it when
 the task failed. Choose the row to open the output of the task when it was saved in a file.
 
+The arrow button in the top bar goes back to your last question, and with each click to the one
+before it.
+
 A long chat shows its newest part. **Earlier messages** at the top shows the part before it,
 and **Latest messages** goes back to the end.
 

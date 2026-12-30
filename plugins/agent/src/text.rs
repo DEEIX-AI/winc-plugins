@@ -20,6 +20,7 @@ pub const UI_INSTALLED: &str = "ui.installed";
 pub const UI_NEEDS: &str = "ui.needs";
 pub const UI_NOT_INSTALLED: &str = "ui.notInstalled";
 pub const UI_INSTALL_NEEDS: &str = "ui.installNeeds";
+pub const UI_QUESTION: &str = "ui.question";
 pub const UI_INSTALL_DOWNLOAD_NOTE: &str = "ui.installDownloadNote";
 pub const UI_INSTALL_NPM_NOTE: &str = "ui.installNpmNote";
 pub const UI_ADAPTER_NOT_INSTALLED: &str = "ui.adapterNotInstalled";

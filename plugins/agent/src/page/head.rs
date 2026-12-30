@@ -62,6 +62,12 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
         left.push(muted(format!("· {note}")));
     }
     let mut children = vec![json!({"type": "box", "direction": "row", "gap": 6, "children": left})];
+    if winc::supports(&ctx.host, winc::REV_SELECTION) && !overlay(state) {
+        children.push(disabled(
+            icon_button("question", ctx.tr(UI_QUESTION), PREVIOUS_ICON, false),
+            !chat::asked(state),
+        ));
+    }
     // With several chats each tab has a close button.
     if titles.len() == 1 {
         children.push(disabled(
