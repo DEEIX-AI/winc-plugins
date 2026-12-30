@@ -74,7 +74,7 @@ If labels appear as boxes, install a listed font, restart the kernel and rerun t
 - Winc limits reads and writes to **16 MiB**, including chunked transfers. An oversized file opens with an error and cannot be saved from that tab. Clear large outputs or split the notebook in Jupyter before reopening it. If a run takes the file over the limit, clear large outputs before saving. For invalid JSON, open the file as text and repair the syntax or restore a backup.
 - Scrolling near the end loads more cells until the page is full. Longer notebooks show the range of
   cells at the top. Click it to go to a cell.
-- Text output follows new lines. Scroll up to pause following and return to the bottom to resume.
+- Text output follows new lines while the cell runs, and shows from its first line afterwards. Scroll up to pause following and return to the bottom to resume.
   Text over 2,000 lines or the page budget shows the last 40 lines and can be expanded.
   **Copy output** includes all retained plain text.
 - Source over 100,000 characters or containing unsupported controls is protected from truncated edits. Use the text editor for those cells. Preview limits leave stored outputs intact.
