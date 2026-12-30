@@ -581,8 +581,9 @@ pub fn save_custom(ctx: &Ctx) {
         }
         let known = state.memory.custom(&custom.id);
         let new = known.is_none();
-        let changed =
-            known.is_none_or(|known| known.command != custom.command || known.args != custom.args);
+        let changed = known.is_none_or(|known| {
+            known.command != custom.command || known.args != custom.args || known.env != custom.env
+        });
         let running = matches!(
             state.phase,
             Phase::Ready | Phase::Working(_) | Phase::NeedAuth

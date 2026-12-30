@@ -331,6 +331,7 @@ fn draw(ctx: &Ctx) {
                 (page::CUSTOM_NAME, custom.name),
                 (page::CUSTOM_COMMAND, custom.command),
                 (page::CUSTOM_ARGS, custom.args),
+                (page::CUSTOM_ENV, custom.env),
             ]);
         }
         inputs

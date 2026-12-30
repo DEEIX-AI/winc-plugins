@@ -62,6 +62,8 @@ pub struct Custom {
     pub command: String,
     /// The arguments, one per line.
     pub args: String,
+    /// Environment variables, one `NAME=VALUE` per line.
+    pub env: String,
 }
 
 impl Custom {
@@ -149,6 +151,7 @@ impl Memory {
                 name: text("name"),
                 command: text("command"),
                 args: text("args"),
+                env: text("env"),
             }
         };
         // A file without a list holds at most one custom agent.
@@ -250,6 +253,7 @@ impl Memory {
                 "name": custom.name,
                 "command": custom.command,
                 "args": custom.args,
+                "env": custom.env,
             })).collect::<Vec<_>>(),
             "choices": self.choices,
             "names": self.names,

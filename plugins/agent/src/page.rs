@@ -58,6 +58,7 @@ pub const FILTER: &str = "filter";
 pub const CUSTOM_NAME: &str = "customname";
 pub const CUSTOM_COMMAND: &str = "customcmd";
 pub const CUSTOM_ARGS: &str = "customargs";
+pub const CUSTOM_ENV: &str = "customenv";
 pub const THINKING: &str = "thinking";
 pub const ERROR_DETAILS: &str = "errdetails";
 /// The titles of the chats.
