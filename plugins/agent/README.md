@@ -177,6 +177,9 @@ starts empty with a notice that it is a new one. Replayed
 file changes are shown on their tool calls but are not added to the list of changes under the
 chat. **New chat** always opens a fresh session.
 
+The pencil of a row gives the chat a name of your own, which its tab shows too. The name stays in the
+plugin. Leave it empty to return to the title of the agent.
+
 The delete button of a row asks first, then removes the chat from the agent and from the list. A
 chat that is open in a tab has no such button, and neither do the chats of an agent that lists its
 sessions but cannot delete them.

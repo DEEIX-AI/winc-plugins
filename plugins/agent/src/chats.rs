@@ -278,7 +278,7 @@ pub fn publish(ctx: &Ctx) {
         let waiting = state.waiting_approval();
         let stuck = matches!(state.phase, Phase::NeedAuth | Phase::Failed(_));
         let label = Label {
-            title: page::chat_title(&state).map(str::to_owned),
+            title: page::shown_title(&state).map(str::to_owned),
             working: state.working() || matches!(state.phase, Phase::Working(_)),
             look: waiting || stuck || (state.unseen && !state.prompting),
             waiting: waiting.then(|| {
@@ -468,6 +468,11 @@ pub fn restore_open_tabs(ctx: &Ctx) -> bool {
     }
 
     let first = &saved.tabs[0];
+    let label = |state: &State, tab: &OpenTab| {
+        let name = state.memory.name(&tab.agent, &tab.session);
+        let title = name.unwrap_or(&tab.title);
+        (!title.is_empty()).then(|| title.to_owned())
+    };
     {
         let mut state = ctx.lock();
         state.provider = first.agent.clone();
@@ -483,7 +488,7 @@ pub fn restore_open_tabs(ctx: &Ctx) -> bool {
     let active_state = {
         let mut chats = ctx.chats();
         if let Some(first_chat) = chats.list.first_mut() {
-            first_chat.label.title = (!first.title.is_empty()).then(|| first.title.clone());
+            first_chat.label.title = label(&base, first);
         }
         for tab in saved.tabs.iter().skip(1) {
             if chats.list.len() >= MAX_CHATS {
@@ -500,7 +505,7 @@ pub fn restore_open_tabs(ctx: &Ctx) -> bool {
             extra.session_title = (!tab.title.is_empty()).then(|| tab.title.clone());
             chats.insert(extra);
             if let Some(inserted) = chats.list.last_mut() {
-                inserted.label.title = (!tab.title.is_empty()).then(|| tab.title.clone());
+                inserted.label.title = label(&base, tab);
             }
         }
         chats.active = saved.active.min(chats.list.len().saturating_sub(1));

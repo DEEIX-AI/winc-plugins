@@ -772,6 +772,13 @@ impl State {
         self.working() || !self.queue.is_empty()
     }
 
+    /// The name that the user gave the session that the chat holds or is about to open.
+    pub fn name(&self) -> Option<&str> {
+        let resuming = self.resume.as_ref().map(|entry| &entry.id);
+        let id = self.session.as_ref().or(resuming)?;
+        self.memory.name(&self.provider, id)
+    }
+
     /// Whether the user has chosen the agent `id`. The default agent counts once it is started.
     pub fn chosen(&self, id: &str) -> bool {
         self.provider == id && self.memory.provider.is_some()

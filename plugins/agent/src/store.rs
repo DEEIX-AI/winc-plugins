@@ -101,6 +101,8 @@ pub struct Memory {
     pub sessions: Vec<Saved>,
     /// The agents for which each MCP server is switched off. [`ALL_AGENTS`] stands for all.
     mcp_off: BTreeMap<String, BTreeSet<String>>,
+    /// The names that the user gave sessions, by agent and session.
+    names: BTreeMap<String, BTreeMap<String, String>>,
     /// Open chat tabs per workspace key, restored on next startup.
     pub open_tabs: BTreeMap<String, OpenTabs>,
 }
@@ -112,22 +114,16 @@ impl Memory {
     pub fn load() -> Option<Self> {
         let bytes = fs::read(data_dir().join("state.json")).ok()?;
         let value = serde_json::from_slice::<Value>(&bytes).ok()?;
-        let choices = value["choices"]
-            .as_object()
-            .map(|providers| {
-                providers
-                    .iter()
-                    .map(|(provider, options)| {
-                        let options = options.as_object().map_or_else(BTreeMap::new, |map| {
-                            map.iter()
-                                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())))
-                                .collect()
-                        });
-                        (provider.clone(), options)
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
+        let texts = |key: &str| -> BTreeMap<String, BTreeMap<String, String>> {
+            let agents = value[key].as_object().into_iter().flatten();
+            agents
+                .map(|(agent, map)| {
+                    let map = map.as_object().into_iter().flatten();
+                    let map = map.filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned())));
+                    (agent.clone(), map.collect())
+                })
+                .collect()
+        };
         let sessions = value["sessions"]
             .as_array()
             .map(|items| {
@@ -203,7 +199,8 @@ impl Memory {
             open_tabs,
             provider: value["provider"].as_str().map(str::to_owned),
             customs,
-            choices,
+            choices: texts("choices"),
+            names: texts("names"),
             sessions,
         })
     }
@@ -221,11 +218,6 @@ impl Memory {
     }
 
     fn save(&self) {
-        let choices: Map<String, Value> = self
-            .choices
-            .iter()
-            .map(|(provider, options)| (provider.clone(), json!(options)))
-            .collect();
         let open_tabs: Map<String, Value> = self
             .open_tabs
             .iter()
@@ -259,7 +251,8 @@ impl Memory {
                 "command": custom.command,
                 "args": custom.args,
             })).collect::<Vec<_>>(),
-            "choices": choices,
+            "choices": self.choices,
+            "names": self.names,
             "mcpOff": self.mcp_off,
             "openTabs": open_tabs,
             "sessions": self.sessions.iter().map(|saved| json!({
@@ -298,6 +291,7 @@ impl Memory {
         self.customs.retain(|custom| custom.id != id);
         self.sessions.retain(|saved| saved.agent != id);
         self.choices.remove(id);
+        self.names.remove(id);
         self.provider.take_if(|provider| provider == id);
         self.open_tabs.retain(|_, entry| {
             entry.tabs.retain(|tab| tab.agent != id);
@@ -323,6 +317,24 @@ impl Memory {
     pub fn remove_session(&mut self, agent: &str, id: &str) {
         self.sessions
             .retain(|saved| saved.agent != agent || saved.id != id);
+        self.set_name(agent, id, None);
+    }
+
+    /// The name that the user gave a session.
+    pub fn name(&self, agent: &str, id: &str) -> Option<&str> {
+        self.names.get(agent)?.get(id).map(String::as_str)
+    }
+
+    /// Names a session, or takes its name away.
+    pub fn set_name(&mut self, agent: &str, id: &str, name: Option<String>) {
+        let names = self.names.entry(agent.to_owned()).or_default();
+        match name {
+            Some(name) => names.insert(id.to_owned(), name),
+            None => names.remove(id),
+        };
+        if names.is_empty() {
+            self.names.remove(agent);
+        }
     }
 
     /// Whether an MCP server is switched off for every agent.

@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::history::{self, Day};
+use crate::state::HistoryEntry;
 
 /// The horizontal inset of flush clickable rows so headers and empty states align with them.
 const ROW_PAD: u32 = 8;
@@ -34,8 +35,11 @@ pub(super) fn subagent_nodes(ctx: &Ctx, state: &State, at: usize) -> Value {
     )
 }
 
-fn entry_title(ctx: &Ctx, title: &str) -> String {
-    let cleaned = history::title_of(title);
+fn entry_title(ctx: &Ctx, state: &State, entry: &HistoryEntry) -> String {
+    if let Some(name) = state.memory.name(&state.provider, &entry.id) {
+        return name.to_owned();
+    }
+    let cleaned = history::title_of(&entry.title);
     if cleaned.is_empty() {
         ctx.tr(UI_UNTITLED)
     } else {
@@ -47,7 +51,7 @@ fn entry_title(ctx: &Ctx, title: &str) -> String {
 /// or a button that deletes. The question before that takes the place of the row.
 fn entry_node(ctx: &Ctx, state: &State, at: usize) -> Value {
     let entry = &state.history[at];
-    let title = cut_line(&entry_title(ctx, &entry.title), 72);
+    let title = cut_line(&entry_title(ctx, state, entry), 72);
     if matches!(&state.confirm, Some(Confirm::DeleteChat(id)) if *id == entry.id) {
         let text = ctx.format(CONFIRM_DELETE_CHAT, &[("title", &title)]);
         return question(
@@ -61,7 +65,10 @@ fn entry_node(ctx: &Ctx, state: &State, at: usize) -> Value {
     if !ago.is_empty() {
         spans.push(json!({"text": format!("  {ago}"), "dim": true}));
     }
-    let mut children = vec![json!({"type": "text", "spans": spans})];
+    let mut children = vec![
+        json!({"type": "text", "spans": spans}),
+        icon_button(&format!("hr:{at}"), ctx.tr(UI_RENAME), RENAME_ICON, false),
+    ];
     if state.session.as_deref() == Some(entry.id.as_str()) {
         children.push(icons::mark("completed", &ctx.tr(UI_CURRENT_CHAT)));
     } else if history::deletable(ctx, state, &entry.id) {
@@ -88,7 +95,7 @@ fn history_node(ctx: &Ctx, state: &State) -> Value {
         back["icon"] = json!(BACK_ICON);
         children.push(json!({"type": "box", "direction": "row", "children": [back]}));
         children.push(tone("warning", ctx.tr(NOTICE_NO_RESUME)));
-        children.push(bold(entry_title(ctx, &entry.title)));
+        children.push(bold(entry_title(ctx, state, entry)));
     } else if state.history_loading || state.history.is_empty() {
         centered = true;
         let agent = agents::find(&state.agents, &state.provider);

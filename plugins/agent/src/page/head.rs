@@ -34,7 +34,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
         Phase::Ready => ctx.tr(STATUS_READY),
     };
     let mut tip = format!("{} · {} ({status_tip})", ctx.tr(UI_AGENT), agent.name);
-    if let Some(title) = chat_title(state) {
+    if let Some(title) = shown_title(state) {
         let title = crate::history::title_of(title);
         if !title.is_empty() {
             tip.push('\n');

@@ -19,6 +19,8 @@
   "ui.stop": "停止",
   "ui.new": "新对话",
   "ui.closeChat": "关闭对话",
+  "ui.rename": "重命名",
+  "ui.renameChat": "重命名对话",
   "ui.agent": "选择智能体",
   "ui.cancel": "取消",
   "ui.latestMessages": "最新的消息",

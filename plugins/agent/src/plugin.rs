@@ -503,6 +503,9 @@ impl Agent {
         } else if let Some([at]) = numbers(id, "hs:").as_deref() {
             let at = *at;
             run(ctx, move |ctx| chats::open_history(ctx, at));
+        } else if let Some([at]) = numbers(id, "hr:").as_deref() {
+            let at = *at;
+            run(ctx, move |ctx| history::rename(ctx, at));
         } else if let Some([at]) = numbers(id, "hd:").as_deref() {
             confirm::delete_chat(ctx, *at);
         } else if let Some(name) = id.strip_prefix("cmd:") {

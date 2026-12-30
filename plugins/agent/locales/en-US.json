@@ -19,6 +19,8 @@
   "ui.stop": "Stop",
   "ui.new": "New chat",
   "ui.closeChat": "Close chat",
+  "ui.rename": "Rename",
+  "ui.renameChat": "Rename chat",
   "ui.agent": "Choose an agent",
   "ui.cancel": "Cancel",
   "ui.latestMessages": "Latest messages",
