@@ -7,6 +7,7 @@ use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
+use winc_plugin::Cancel;
 
 use crate::acp::{self, AcpError};
 use crate::chats;
@@ -206,15 +207,15 @@ pub fn note_title(ctx: &Ctx) {
     crate::chats::save_open_tabs(ctx);
 }
 
-/// The most recent non-empty session recorded for the current agent and workspace.
-pub fn last_session(state: &State) -> Option<HistoryEntry> {
+/// The most recent non-empty session recorded for the agent `agent` and the current workspace.
+pub fn last_session(state: &State, agent: &str) -> Option<HistoryEntry> {
     let workspace = state.workspace.as_ref()?.key();
     state
         .memory
         .sessions
         .iter()
         .find(|saved| {
-            saved.agent == state.provider && saved.workspace == workspace && !saved.title.is_empty()
+            saved.agent == agent && saved.workspace == workspace && !saved.title.is_empty()
         })
         .map(|saved| HistoryEntry {
             id: saved.id.clone(),
@@ -388,6 +389,40 @@ pub fn delete(ctx: &Ctx, id: &str) {
             }
             Err(error) => winc::notify(&ctx.host, &error.message, true),
         }
+    }
+    page::render(ctx);
+}
+
+/// Asks for a name of the past session at `index` of the history view. The title of the agent
+/// comes back when the name is empty.
+pub fn rename(ctx: &Ctx, index: usize) {
+    let (agent, id, title, name) = {
+        let state = ctx.lock();
+        let Some(entry) = state.history.get(index) else {
+            return;
+        };
+        let title = title_of(&entry.title);
+        let name = state.memory.name(&state.provider, &entry.id);
+        let name = name.unwrap_or(&title).to_owned();
+        (state.provider.clone(), entry.id.clone(), title, name)
+    };
+    let hint: String = title.chars().take(TITLE_CHARS).collect();
+    let texts = (&*ctx.tr(UI_RENAME_CHAT), &*hint);
+    let text = match winc::show_input(&ctx.host, &Cancel::default(), texts, &name) {
+        Ok(Some(text)) => text,
+        Ok(None) => return,
+        Err(error) => return winc::notify(&ctx.host, &error.message, true),
+    };
+    let text: String = text.trim().chars().take(TITLE_CHARS).collect();
+    let name = Some(text).filter(|text| !text.is_empty() && *text != title);
+    let memory = {
+        let mut state = ctx.lock();
+        (state.memory).update(|memory| memory.set_name(&agent, &id, name));
+        state.memory.clone()
+    };
+    for chat in chats::all(ctx) {
+        chat.lock().memory = memory.clone();
+        chats::publish(&chat);
     }
     page::render(ctx);
 }

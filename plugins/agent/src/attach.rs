@@ -46,6 +46,7 @@ pub fn pick(ctx: &Ctx) {
         &ctx.host,
         &Cancel::default(),
         (&ctx.tr(UI_ATTACH), &ctx.tr(ATTACH_PLACEHOLDER)),
+        "",
     );
     if let Ok(Some(text)) = reply {
         let text = text.trim().trim_matches(['"', '\'']);

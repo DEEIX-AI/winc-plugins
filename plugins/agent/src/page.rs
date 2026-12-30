@@ -43,7 +43,7 @@ pub use self::composer::{composer_open, composer_writable};
 use self::context::context_nodes;
 use self::dock::{confirm_overlay, dock_node, question};
 pub use self::head::custom_setup_shown;
-use self::head::{center_node, head_node, save_node};
+use self::head::{center_node, head_node, panel_width, save_node, share, tab_text, text_width};
 pub use self::images::release as release_images;
 use self::images::{attachments_node, message_image, queued_images, tool_images};
 use self::servers::{server_nodes, servers_node};
@@ -85,6 +85,7 @@ const SPEED_ICONS: [&str; 3] = [
     "icons/speed-max.svg",
 ];
 const CLOSE_ICON: &str = "icons/close.svg";
+const RENAME_ICON: &str = "icons/rename.svg";
 const BACK_ICON: &str = "icons/back.svg";
 /// The link at the end of an earlier part of the chat.
 const LATEST: &str = "latest";
@@ -548,6 +549,11 @@ pub fn chat_title(state: &State) -> Option<&str> {
         })
     };
     state.session_title.as_deref().or_else(first)
+}
+
+/// The name that the user gave the chat, else its title.
+pub fn shown_title(state: &State) -> Option<&str> {
+    state.name().or_else(|| chat_title(state))
 }
 
 /// The text cut to the size of one node.

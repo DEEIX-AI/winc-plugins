@@ -121,6 +121,7 @@ impl Handler for Agent {
                         state.link_lost = false;
                         state.resume = None;
                         state.auto_resume = false;
+                        state.fresh = false;
                     }
                     (
                         moved,
@@ -142,7 +143,7 @@ impl Handler for Agent {
                             if let Some(stored) = Memory::load() {
                                 state.memory = stored;
                             }
-                            state.resume = history::last_session(&state);
+                            state.resume = history::last_session(&state, &state.provider);
                             state.auto_resume = state.resume.is_some();
                         }
                     }
@@ -164,7 +165,9 @@ impl Handler for Agent {
                     drop(chats);
                     let mut state = ctx.lock();
                     state.unseen = false;
-                    let chosen = state.memory.provider.is_some();
+                    // After the last chat was closed the picker waits for the user.
+                    let closed = state.fresh && state.phase == Phase::Idle;
+                    let chosen = state.memory.provider.is_some() && !closed;
                     state.picking |= !chosen;
                     let try_restore = chosen
                         && state.phase == Phase::Idle
@@ -179,7 +182,7 @@ impl Handler for Agent {
                         if let Some(stored) = Memory::load() {
                             state.memory = stored;
                         }
-                        state.resume = history::last_session(&state);
+                        state.resume = history::last_session(&state, &state.provider);
                         state.auto_resume = state.resume.is_some();
                     }
                     if chosen {
@@ -196,6 +199,7 @@ impl Handler for Agent {
                     chats.width = params["width"].as_f64();
                     chats.labels().0.len() > 1
                 };
+                page::touch(&ctx, &[Dirty::Actions]);
                 if tabs {
                     page::touch(&ctx, &[Dirty::Status]);
                 }
@@ -427,6 +431,7 @@ impl Agent {
             "stop" => run(ctx, session::stop),
             "attach" => run(ctx, attach::pick),
             "new" => run(ctx, chats::new),
+            "closechat" => run(ctx, confirm::close_chat),
             "subback" => run(ctx, subagents::back),
             "substop" => run(ctx, subagents::stop),
             "historyback" => run(ctx, history::back),
@@ -499,6 +504,9 @@ impl Agent {
         } else if let Some([at]) = numbers(id, "hs:").as_deref() {
             let at = *at;
             run(ctx, move |ctx| chats::open_history(ctx, at));
+        } else if let Some([at]) = numbers(id, "hr:").as_deref() {
+            let at = *at;
+            run(ctx, move |ctx| history::rename(ctx, at));
         } else if let Some([at]) = numbers(id, "hd:").as_deref() {
             confirm::delete_chat(ctx, *at);
         } else if let Some(name) = id.strip_prefix("cmd:") {

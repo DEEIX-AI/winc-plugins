@@ -8,6 +8,11 @@ use crate::native::NodeExt;
 
 /// 输出中相邻两个节点的间距（逻辑像素）。
 pub const GAP: f64 = 8.0;
+/// 输出区域上下留白之和，以及左右留白之和。
+pub const PAD: f64 = 16.0;
+pub const INSET: f64 = 20.0;
+/// 有语气的文字上下留白之和。
+const TONE: f64 = 16.0;
 const MONO_LINE: f64 = 16.0;
 const MONO_CHAR: f64 = 7.0;
 const TEXT_LINE: f64 = 20.0;
@@ -336,11 +341,13 @@ fn height_in(node: &Value, width: f64, row: f64) -> f64 {
                 })
                 .chain(node["text"].as_str())
                 .collect();
-            if node["mono"] == true {
+            let pad = if node["tone"].is_string() { TONE } else { 0.0 };
+            let text = if node["mono"] == true {
                 lines(&joined, width / MONO_CHAR) * MONO_LINE
             } else {
                 lines(&joined, width / TEXT_CHAR) * TEXT_LINE
-            }
+            };
+            text + pad
         }
         "code" => lines(node["text"].as_str().unwrap_or_default(), width / MONO_CHAR) * 16.0 + 26.0,
         "markdown" => markdown(node["source"].as_str().unwrap_or_default(), width),

@@ -34,7 +34,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
         Phase::Ready => ctx.tr(STATUS_READY),
     };
     let mut tip = format!("{} · {} ({status_tip})", ctx.tr(UI_AGENT), agent.name);
-    if let Some(title) = chat_title(state) {
+    if let Some(title) = shown_title(state) {
         let title = crate::history::title_of(title);
         if !title.is_empty() {
             tip.push('\n');
@@ -60,8 +60,15 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
     if let Some(note) = status_note {
         left.push(muted(format!("· {note}")));
     }
-    let children = vec![
-        json!({"type": "box", "direction": "row", "gap": 6, "children": left}),
+    let mut children = vec![json!({"type": "box", "direction": "row", "gap": 6, "children": left})];
+    // With several chats each tab has a close button.
+    if titles.len() == 1 {
+        children.push(disabled(
+            icon_button("closechat", ctx.tr(UI_CLOSE_CHAT), CLOSE_ICON, false),
+            state.history_open || state.mcp_open || state.connection.is_none() && unused(state),
+        ));
+    }
+    children.extend([
         disabled(
             icon_button("new", ctx.tr(UI_NEW), "winc:add", false),
             unused(state),
@@ -75,7 +82,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
             ),
             !history_on,
         ),
-    ];
+    ]);
     let working = matches!(state.phase, Phase::Working(_))
         || (ready && state.working())
         || (state.history_open && state.history_loading);
@@ -103,6 +110,15 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
     json!({"type": "box", "id": HEAD, "gap": 5, "children": rows})
 }
 
+fn width_of(chats: &chats::Chats) -> f64 {
+    chats.width.unwrap_or(CONTENT_WIDTH)
+}
+
+/// The width of the content of the page.
+pub(super) fn panel_width(ctx: &Ctx) -> f64 {
+    width_of(&ctx.chats())
+}
+
 /// The titles of the chats and the index of the one that is shown. A full dot marks another chat
 /// that waits for the user, an empty one another chat that works. The titles share the width of the
 /// page, and only those longer than an equal share of what the others leave are cut.
@@ -124,7 +140,7 @@ fn tab_titles(ctx: &Ctx) -> (Vec<String>, usize) {
         (mark, title)
     });
     let tabs: Vec<(&str, String)> = tabs.collect();
-    let room = chats.width.unwrap_or(CONTENT_WIDTH) - TAB_ROOM * tabs.len() as f64;
+    let room = width_of(&chats) - TAB_ROOM * tabs.len() as f64;
     let widths = tabs
         .iter()
         .map(|(mark, title)| text_width(mark) + text_width(title));
@@ -136,7 +152,7 @@ fn tab_titles(ctx: &Ctx) -> (Vec<String>, usize) {
 }
 
 /// The most width that each text gets when texts of the `widths` share `room`.
-fn share(mut widths: Vec<f64>, mut room: f64) -> f64 {
+pub(super) fn share(mut widths: Vec<f64>, mut room: f64) -> f64 {
     widths.sort_by(f64::total_cmp);
     for (at, width) in widths.iter().enumerate() {
         let equal = room / (widths.len() - at) as f64;
@@ -154,7 +170,7 @@ fn share(mut widths: Vec<f64>, mut room: f64) -> f64 {
 
 /// The title of a tab behind its mark, cut at `limit` pixels. When there is no room for the start of
 /// the title, the mark stands alone, or the first letter without a mark.
-fn tab_text(mark: &str, title: &str, limit: f64) -> String {
+pub(super) fn tab_text(mark: &str, title: &str, limit: f64) -> String {
     let room = limit - text_width(mark);
     if text_width(title) <= room {
         return format!("{mark}{title}");
@@ -175,7 +191,7 @@ fn tab_text(mark: &str, title: &str, limit: f64) -> String {
 }
 
 /// The pixels that `text` takes at most in the interface font at its default size.
-fn text_width(text: &str) -> f64 {
+pub(super) fn text_width(text: &str) -> f64 {
     text.chars().map(char_width).sum()
 }
 
@@ -183,7 +199,7 @@ fn char_width(c: char) -> f64 {
     match c {
         ' ' | '!' | '\'' | ',' | '.' | ':' | ';' | 'I' | 'i' | 'j' | 'l' | '|' => 4.0,
         '(' | ')' | '/' | '[' | '\\' | ']' | 'f' | 'r' | 't' | '{' | '}' => 5.0,
-        '%' | '@' | 'M' | 'W' | 'm' | 'w' => 12.0,
+        '%' | '@' | 'M' | 'W' | 'm' | 'w' | '…' => 12.0,
         'a' | 'c' | 'e' | 'k' | 's' | 'v' | 'x' | 'y' | 'z' => 7.4,
         'A'..='Z' => 9.5,
         '\0'..='\x7f' => 8.0,

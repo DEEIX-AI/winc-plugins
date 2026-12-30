@@ -7,6 +7,10 @@ use super::*;
 const SHORT_NOTE: usize = 24;
 /// The most characters of the chosen option in the row below the input.
 const MAX_LABEL: usize = 18;
+/// The width of an icon button, of the ring for the context, and of a dropdown beside its label.
+const BUTTON: f64 = 28.0;
+const RING: f64 = 16.0;
+const DROPDOWN: f64 = 28.0;
 
 /// The button of the speed of the model. A click chooses the next speed, and the first one after
 /// the last. The icon is an outline for the first speed, filled for the second and doubled above.
@@ -43,7 +47,7 @@ pub fn bypass_entry(choice: &Choice, on: bool) -> Option<usize> {
 
 /// The dropdowns for the choices the agent offers: model, thinking level,
 /// then mode. Each is a compact select with its name and value as the tooltip. A choice without
-/// values is left out. They wrap inside their own box, so Send stays at the right end.
+/// values is left out. Labels that do not fit in one line share the room before Send.
 fn selects_node(ctx: &Ctx, state: &State) -> Value {
     let mut controls: Vec<Value> = Vec::new();
     if state.phase == Phase::Ready {
@@ -74,7 +78,46 @@ fn selects_node(ctx: &Ctx, state: &State) -> Value {
             }));
         }
     }
+    fit_labels(ctx, state, &mut controls);
     json!({"type": "box", "direction": "row", "gap": SELECT_GAP, "children": controls})
+}
+
+/// Cuts the labels of the chosen options so that the dropdowns fit beside the other controls.
+fn fit_labels(ctx: &Ctx, state: &State, controls: &mut [Value]) {
+    let shown = |control: &Value| {
+        let option = &control["options"][control["value"].as_u64()? as usize];
+        option
+            .as_str()
+            .or(option["label"].as_str())
+            .map(str::to_owned)
+    };
+    let labels: Vec<String> = (controls.iter())
+        .map(|control| shown(control).unwrap_or_default())
+        .collect();
+    let speeds = state.choices.iter().filter(|choice| is_speed(choice));
+    let buttons = 2 + speeds.count();
+    let gap = f64::from(SELECT_GAP);
+    let others = BUTTON * buttons as f64 + RING + gap * (buttons + 1) as f64;
+    let own = DROPDOWN * controls.len() as f64 + gap * controls.len().saturating_sub(1) as f64;
+    let room = panel_width(ctx) - others - own;
+    let limit = share(labels.iter().map(|label| text_width(label)).collect(), room);
+    for (control, label) in controls.iter_mut().zip(labels) {
+        let Some(at) = control["value"].as_u64() else {
+            continue;
+        };
+        let option = &mut control["options"][at as usize];
+        let cut = json!(tab_text("", &label, limit));
+        if option.is_string() {
+            *option = cut;
+        } else {
+            option["label"] = cut;
+        }
+    }
+}
+
+/// Whether the choice is the speed of the model, which a button of its own changes.
+fn is_speed(choice: &Choice) -> bool {
+    choice.category.as_deref() == Some("speed") && !choice.values.is_empty()
 }
 
 /// Splits an option display name into `(clean_label, optional_group)`.
@@ -302,9 +345,7 @@ pub(super) fn actions_node(ctx: &Ctx, state: &State) -> Value {
     ];
     if state.phase == Phase::Ready {
         let choices = state.choices.iter().enumerate();
-        let speeds = choices.filter(|(_, choice)| {
-            choice.category.as_deref() == Some("speed") && !choice.values.is_empty()
-        });
+        let speeds = choices.filter(|(_, choice)| is_speed(choice));
         children.extend(speeds.map(|(at, choice)| speed_node(at, choice)));
     }
     let (percent, tip) = match state.usage {

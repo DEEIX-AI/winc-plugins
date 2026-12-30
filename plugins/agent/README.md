@@ -20,10 +20,11 @@ when the agent is an npm package that is not installed and `npm` is not on the `
 the agents are cached on the host.
 The agents you have used come first, above a separator. **Add custom…** stays below the list. The search matches the
 names, and **No matching agents** shows when none does. An empty chat switches to the
-agent, and otherwise the agent opens in a new tab. Choose the close button, press **Escape** in the search box or choose the agent button
+agent, and otherwise the agent opens in a new tab. The agent continues its last chat of the folder,
+or shows the tab that has it. In a chat that you opened with **New chat** it starts a new one. Choose the close button, press **Escape** in the search box or choose the agent button
 again to return to the chat without switching.
 
-The **New chat** and **History** buttons stay in place in every state. They are dimmed while they
+The close, **New chat** and **History** buttons stay in place in every state. They are dimmed while they
 do not apply.
 
 **New chat** opens another chat in a new tab, unless the chat is still empty. With two or more chats
@@ -32,7 +33,9 @@ changes, and keeps working while you look at another. A tab shows **○** while 
 **●** when it waits for you, after a reply, a permission request or a failure. The close button at
 the right end of the tabs closes the chat that is shown and ends its agent. When a reply or a
 subagent is running or messages are queued it first asks in the chat, with what will be stopped or
-dropped above the buttons **Close chat** and **Cancel**. The tabs last until Winc closes or the folder changes, and
+dropped above the buttons **Close chat** and **Cancel**. A single chat has its close button left of
+**New chat**. Closing it ends the agent and shows the picker, and the next agent you choose starts a
+new chat. The tabs last until Winc closes or the folder changes, and
 closed chats stay in the history.
 
 The first time you open the panel it shows the picker, and nothing is downloaded or started until
@@ -174,6 +177,9 @@ starts empty with a notice that it is a new one. Replayed
 file changes are shown on their tool calls but are not added to the list of changes under the
 chat. **New chat** always opens a fresh session.
 
+The pencil of a row gives the chat a name of your own, which its tab shows too. The name stays in the
+plugin. Leave it empty to return to the title of the agent.
+
 The delete button of a row asks first, then removes the chat from the agent and from the list. A
 chat that is open in a tab has no such button, and neither do the chats of an agent that lists its
 sessions but cannot delete them.
@@ -294,7 +300,7 @@ why.
 The server `winc` is part of the plugin. It lets agents read the active document with its
 selections, a file with the changes that are not saved yet, the list of changes you have not kept
 or rejected, and the paths of all folders in the window. It only reads, only in the open folder, and
-only for folders on this machine.
+only for folders on this machine. For other folders the view says so.
 
 ### API keys
 
@@ -337,8 +343,8 @@ have one, which may cost more. Its icon is filled while fast mode is on. When th
 the right. Each shows only its current value, with the names of the agent in full, and hovering
 over it shows its name and value, such as Mode: Manual, with the description of the agent. A short
 description, such as the price of a model, also stands behind the name in the menu. The menus open upwards. A dropdown is
-left out when the agent offers no choice for it. In a narrow panel the dropdowns wrap, and
-**Send** keeps its place. When the
+left out when the agent offers no choice for it. In a narrow panel the values are cut
+so that the dropdowns stay in one line with **Send**. When the
 agent refuses a change, the chat says which setting failed. The
 plugin remembers the model, the thinking level and the speed for each agent and applies them in the next
 session and again when you load a past chat. The mode holds for one chat only, so a mode without

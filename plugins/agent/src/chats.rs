@@ -7,6 +7,7 @@ use std::thread;
 
 use crate::agents;
 use crate::attach;
+use crate::context;
 use crate::history;
 use crate::page;
 use crate::review;
@@ -277,7 +278,7 @@ pub fn publish(ctx: &Ctx) {
         let waiting = state.waiting_approval();
         let stuck = matches!(state.phase, Phase::NeedAuth | Phase::Failed(_));
         let label = Label {
-            title: page::chat_title(&state).map(str::to_owned),
+            title: page::shown_title(&state).map(str::to_owned),
             working: state.working() || matches!(state.phase, Phase::Working(_)),
             look: waiting || stuck || (state.unseen && !state.prompting),
             waiting: waiting.then(|| {
@@ -467,6 +468,11 @@ pub fn restore_open_tabs(ctx: &Ctx) -> bool {
     }
 
     let first = &saved.tabs[0];
+    let label = |state: &State, tab: &OpenTab| {
+        let name = state.memory.name(&tab.agent, &tab.session);
+        let title = name.unwrap_or(&tab.title);
+        (!title.is_empty()).then(|| title.to_owned())
+    };
     {
         let mut state = ctx.lock();
         state.provider = first.agent.clone();
@@ -482,7 +488,7 @@ pub fn restore_open_tabs(ctx: &Ctx) -> bool {
     let active_state = {
         let mut chats = ctx.chats();
         if let Some(first_chat) = chats.list.first_mut() {
-            first_chat.label.title = (!first.title.is_empty()).then(|| first.title.clone());
+            first_chat.label.title = label(&base, first);
         }
         for tab in saved.tabs.iter().skip(1) {
             if chats.list.len() >= MAX_CHATS {
@@ -499,7 +505,7 @@ pub fn restore_open_tabs(ctx: &Ctx) -> bool {
             extra.session_title = (!tab.title.is_empty()).then(|| tab.title.clone());
             chats.insert(extra);
             if let Some(inserted) = chats.list.last_mut() {
-                inserted.label.title = (!tab.title.is_empty()).then(|| tab.title.clone());
+                inserted.label.title = label(&base, tab);
             }
         }
         chats.active = saved.active.min(chats.list.len().saturating_sub(1));
@@ -522,6 +528,7 @@ fn open(ctx: &Ctx, provider: Option<&str>, entry: Option<HistoryEntry>) {
     if let Some(id) = provider {
         id.clone_into(&mut state.provider);
     }
+    state.fresh = provider.is_none() && entry.is_none();
     state.resume = entry;
     let state = {
         let mut chats = ctx.chats();
@@ -557,22 +564,36 @@ fn leave_views(ctx: &Ctx) {
     session::clear_overlays(&mut ctx.lock());
 }
 
-/// Switches an empty chat to the agent `id`. Another agent gets a new chat otherwise. The entry
-/// that adds a custom agent shows the setup view.
+/// Switches an empty chat to the agent `id`. Another agent gets a new chat otherwise. The agent
+/// continues its last chat of the folder, or shows its tab, unless the user asked for a new one.
+/// The entry that adds a custom agent shows the setup view.
 pub fn pick_agent(ctx: &Ctx, id: &str) {
     if id == agents::CUSTOM_NEW {
         session::edit_custom(ctx, None);
         return;
     }
-    let known = {
-        let state = ctx.lock();
-        state.provider == id || !state.agents.iter().any(|agent| agent.id == id)
+    let (known, last) = {
+        let mut state = ctx.lock();
+        if let Some(stored) = Memory::load() {
+            state.memory = stored;
+        }
+        let known = state.provider == id || !state.agents.iter().any(|agent| agent.id == id);
+        let fresh = known || state.fresh && page::unused(&state);
+        (
+            known,
+            (!fresh)
+                .then(|| history::last_session(&state, id))
+                .flatten(),
+        )
     };
-    if known || free(ctx) {
-        session::pick_agent(ctx, id);
+    if let Some(at) = last.as_ref().and_then(|last| holder(ctx, &last.id)) {
+        leave_views(ctx);
+        show(ctx, at);
+    } else if known || free(ctx) {
+        session::pick_agent(ctx, id, last);
     } else {
         leave_views(ctx);
-        open(ctx, Some(id), None);
+        open(ctx, Some(id), last);
     }
 }
 
@@ -624,12 +645,36 @@ pub fn close_at(ctx: &Ctx, at: usize) {
     }
 }
 
-/// Closes the tab of the chat and ends its agent. The next one is shown. The last chat stays.
+/// Ends the agent of the only chat and shows the picker in place of the conversation.
+fn clear_last(ctx: &Ctx) {
+    session::dispose(ctx);
+    let waiting = {
+        let mut state = ctx.lock();
+        attach::clear(&mut state);
+        context::clear(&mut state);
+        state.input.clear();
+        state.session_title = None;
+        state.fresh = true;
+        session::clear_overlays(&mut state);
+        state.reset_chat()
+    };
+    answer_cancelled(waiting);
+    winc::set_input(&ctx.host, page::INPUT, "");
+    session::toggle_picker(ctx);
+    page::release_images(ctx);
+    publish(ctx);
+    save_open_tabs(ctx);
+}
+
+/// Closes the tab of the chat and ends its agent. The next one is shown.
 pub fn close(ctx: &Ctx) {
     let id = ctx.lock().chat;
+    if ctx.chats().list.len() == 1 {
+        return clear_last(ctx);
+    }
     let next = {
         let mut chats = ctx.chats();
-        let Some(at) = chats.position(id).filter(|_| chats.list.len() > 1) else {
+        let Some(at) = chats.position(id) else {
             return;
         };
         chats.list.remove(at);

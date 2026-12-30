@@ -347,6 +347,8 @@ pub struct State {
     pub resume: Option<HistoryEntry>,
     /// Whether `resume` is an automatic startup/workspace restore that should fall back silently.
     pub auto_resume: bool,
+    /// Whether the user asked for a new chat here, so that a chosen agent starts one too.
+    pub fresh: bool,
     /// The id of the chosen agent.
     pub provider: String,
     /// The agents of the picker.
@@ -489,6 +491,7 @@ impl State {
             unseen: false,
             resume: None,
             auto_resume: false,
+            fresh: false,
             provider: DEFAULT_AGENT.to_owned(),
             agents: Vec::new(),
             picking: false,
@@ -767,6 +770,13 @@ impl State {
     /// review belong to the files and stay.
     pub fn needs_close_confirm(&self) -> bool {
         self.working() || !self.queue.is_empty()
+    }
+
+    /// The name that the user gave the session that the chat holds or is about to open.
+    pub fn name(&self) -> Option<&str> {
+        let resuming = self.resume.as_ref().map(|entry| &entry.id);
+        let id = self.session.as_ref().or(resuming)?;
+        self.memory.name(&self.provider, id)
     }
 
     /// Whether the user has chosen the agent `id`. The default agent counts once it is started.

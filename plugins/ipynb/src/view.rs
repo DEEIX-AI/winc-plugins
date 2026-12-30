@@ -39,7 +39,7 @@ const TALL: i64 = 2400;
 /// 有一项内容的输出行的节点数。没有内容的输出行只有两个节点。
 const OUTPUT: usize = 5;
 /// 文字流的输出区域可取的高度（逻辑像素）。
-const STEPS: [i64; 7] = [GUTTER, 48, 80, 128, 192, 272, REGION];
+const STEPS: [i64; 7] = [32, 64, 96, 144, 208, 288, REGION];
 
 fn icon(action: &str) -> &'static str {
     match action {
@@ -619,23 +619,31 @@ impl Page {
             clean
         };
         let size = if display.len() > 5 { 8 } else { 10 };
+        // 编号与输出区域中的第一行对齐。
+        let region = self.groups.get(key) != Some(&-1)
+            && (self.native.get(key)).is_some_and(|native| !native.nodes.is_empty());
+        let top = if region { measure::PAD as i64 / 2 } else { 0 };
         let mut body = String::new();
         if !display.is_empty() {
             body = format!(
-                r#"<text x="14" y="12" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="{size}" {colour}>{display}</text>"#,
+                r#"<text x="14" y="{}" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="{size}" {colour}>{display}</text>"#,
+                top + 12,
             );
         }
         let stale = some
             && !self.session.running.contains(key)
             && self.submitted.get(key).is_some_and(|s| *s != cell.source);
         if stale {
-            body.push_str(r##"<circle cx="14" cy="20" r="2.5" fill="#e2a336"/>"##);
+            body.push_str(&format!(
+                r##"<circle cx="14" cy="{}" r="2.5" fill="#e2a336"/>"##,
+                top + 20,
+            ));
         }
         let mut node = drawing(GUTTER, height, &body).with("id", id);
         if stale {
             node.set(
                 "hotspots",
-                json!([{"x": 0, "y": 0, "w": GUTTER, "h": 24, "tooltip": tr("oldOutput")}]),
+                json!([{"x": 0, "y": top, "w": GUTTER, "h": 24, "tooltip": tr("oldOutput")}]),
             );
         }
         node
@@ -1215,14 +1223,14 @@ impl Page {
         (node, need)
     }
 
-    /// 正文一列的宽度（逻辑像素）。第一次绘制之前的最大宽度按绘制后的最大宽度计。
+    /// 输出内容的宽度（逻辑像素）。第一次绘制之前的最大宽度按绘制后的最大宽度计。
     fn column(&self) -> f64 {
         let width = if self.width == UNDRAWN {
             WIDE
         } else {
             self.width
         };
-        (width - MARGINS as f64).max(160.0)
+        (width - MARGINS as f64 - measure::INSET).max(160.0)
     }
 
     /// 采用页面内容一栏的新宽度，重绘因此放不下或重新放得下的输出。
@@ -1231,7 +1239,7 @@ impl Page {
         self.width = width;
         let after = self.column();
         let clipped = |key: &str, nodes: &[Value], column: f64| {
-            measure::column(nodes, column).ceil() as i64 > self.row_height(key)
+            (measure::column(nodes, column) + measure::PAD).ceil() as i64 > self.row_height(key)
         };
         let keys = self
             .native
@@ -1312,14 +1320,14 @@ impl Page {
             return row(vec![self.marker(key, height)]).with("id", id);
         }
         let column = self.column();
-        let mut need = need;
+        let mut need = need.max(measure::PAD);
         if asking {
             let input = self.input_node();
             let room = measure::height(&input, column);
             need += room + measure::GAP;
             children.push(input);
             // 输入框始终完整可见，回答之后区域保持这个高度。
-            let room = room.ceil() as i64;
+            let room = (room + measure::PAD).ceil() as i64;
             self.asked.insert(key.to_owned(), room);
             if let Some(height) = self.heights.get_mut(key) {
                 *height = (*height).max(room);
@@ -1332,14 +1340,15 @@ impl Page {
         let clipped = need.ceil() as i64 > height;
         if clipped {
             for node in &mut children {
-                measure::fit(node, column, height as f64);
+                measure::fit(node, column, height as f64 - measure::PAD);
             }
         }
         let mut region = boxed(children)
             .with("id", self.name(key, "history"))
+            .with("style", "surface")
             .with("gap", measure::GAP)
             .with("maxHeight", height);
-        if stream || asking {
+        if stream && self.session.running.contains(key) || asking {
             region.set("anchor", "end");
         }
         let mut nodes = vec![self.marker(key, height), region];
@@ -1499,7 +1508,7 @@ impl Page {
         let (top, end) = self.output_controls(key, hidden, start, end < count);
         align(&mut nodes);
         let mut children: Vec<Value> = top.into_iter().chain(nodes).chain(end).collect();
-        let mut need = measure::column(&children, self.column());
+        let mut need = measure::column(&children, self.column()) + measure::PAD;
         if streaming && let Some(item) = &last_item {
             let (tail, room) = self.stream_tail(env, key, item);
             if let Some(id) = collector {

@@ -477,13 +477,14 @@ pub fn focus_input(host: &Host, cancel: &Cancel, id: &str) -> Result<(), Failure
     call(host, "winc/focus", params, TIMEOUT, cancel).map(|_| ())
 }
 
-/// `winc/showInput`: a dialog with one text field. `None` when the user cancels.
+/// `winc/showInput`: a dialog with one text field that holds `value`. `None` when the user cancels.
 pub fn show_input(
     host: &Host,
     cancel: &Cancel,
     (title, placeholder): (&str, &str),
+    value: &str,
 ) -> Result<Option<String>, Failure> {
-    let params = json!({"title": title, "value": "", "placeholder": placeholder});
+    let params = json!({"title": title, "value": value, "placeholder": placeholder});
     let reply = call(host, "winc/showInput", params, WAIT, cancel)?;
     Ok(reply["value"].as_str().map(str::to_owned))
 }
