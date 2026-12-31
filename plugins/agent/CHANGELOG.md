@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0
+
+- Guide a running reply. **Add to the current reply** on a queued message gives it to the agent without stopping the work. Claude, Codex and OpenCode support this.
+- The empty input shows the message that the agent suggests to send next. **Tab** puts it into the input, and you send it. Claude suggests messages from the second reply on.
+- Answer questions of the agent with buttons, type another answer or skip the question.
+- **Stop and send** on a queued message has the stop icon.
+
 ## 1.6.0
 
 - Agents in a folder on an SSH host, in WSL or in a container can use the MCP server `winc` too: the open document, files with their unsaved text, the pending changes and the folders of the window.
