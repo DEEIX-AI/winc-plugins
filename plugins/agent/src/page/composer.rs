@@ -259,10 +259,28 @@ pub fn composer_open(state: &State) -> bool {
     state.workspace.is_some() && state.phase == Phase::Ready && !custom_setup_shown(state)
 }
 
+/// The suggested message while the input shows it: nothing is typed and the agent is idle.
+pub fn suggestion<'a>(ctx: &Ctx, state: &'a State) -> Option<&'a str> {
+    let shown = composer_open(state)
+        && !state.prompting
+        && state.input.is_empty()
+        && winc::supports(&ctx.host, winc::REV_KEYS);
+    state.suggestion.as_deref().filter(|_| shown)
+}
+
 /// Whether the input box is disabled and its placeholder.
 fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
     let agent = agents::find(&state.agents, &state.provider);
     if composer_writable(state) {
+        if let Some(suggestion) = suggestion(ctx, state) {
+            return (
+                false,
+                cut_chars(
+                    &suggestion.split_whitespace().collect::<Vec<_>>().join(" "),
+                    MAX_NODE_TEXT,
+                ),
+            );
+        }
         let key = if state.prompting && state.waiting_approval() {
             STATUS_APPROVAL
         } else if state.prompting {
@@ -296,7 +314,8 @@ pub(super) fn input_look(ctx: &Ctx, state: &State) -> String {
     let keys = slash::keys_active(ctx, state);
     let drops = takes_drops(ctx, state);
     let open = composer_open(state);
-    format!("{disabled}|{open}|{keys}|{drops}|{placeholder}")
+    let suggests = suggestion(ctx, state).is_some();
+    format!("{disabled}|{open}|{keys}|{suggests}|{drops}|{placeholder}")
 }
 
 pub(super) fn input_node(ctx: &Ctx, state: &State) -> Value {
@@ -316,6 +335,9 @@ pub(super) fn input_node(ctx: &Ctx, state: &State) -> Value {
     }
     if !disabled && slash::keys_active(ctx, state) {
         node["keys"] = json!(slash::KEYS);
+    } else if suggestion(ctx, state).is_some() {
+        node["keys"] = json!(["tab"]);
+        node["tooltip"] = json!(ctx.tr(UI_TAKE_SUGGESTION));
     }
     if !disabled && takes_drops(ctx, state) {
         node["images"] = json!(true);

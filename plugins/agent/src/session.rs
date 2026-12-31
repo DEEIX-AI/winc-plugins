@@ -235,6 +235,7 @@ fn establish(
                     "terminal": true,
                     "auth": {"terminal": true},
                     "subagents": {},
+                    "session": {"promptSuggestions": {}},
                 },
                 "clientInfo": {
                     "name": CLIENT_NAME,
@@ -961,6 +962,7 @@ fn begin(state: &mut State, draft: Draft) -> Result<Turn, Draft> {
         !matches!(item, Item::Plan(entries) if entries.iter().all(|e| e.status == "completed"))
     });
     state.prompting = true;
+    state.suggestion = None;
     state.turn += 1;
     state.turn_tools = state.tools.len();
     state.dots = 0;
@@ -1227,6 +1229,22 @@ pub fn steer(ctx: &Ctx, id: u64) {
     }
     page::touch(ctx, &[Dirty::Chat]);
     send_next(ctx);
+}
+
+/// Puts the suggested message into the input. `false` when none is shown.
+pub fn take_suggestion(ctx: &Ctx) -> bool {
+    let text = {
+        let mut state = ctx.lock();
+        let Some(text) = page::suggestion(ctx, &state).map(str::to_owned) else {
+            return false;
+        };
+        state.input.clone_from(&text);
+        text
+    };
+    winc::set_input(&ctx.host, page::INPUT, &text);
+    page::touch(ctx, &[Dirty::Commands]);
+    page::focus_input(ctx);
+    true
 }
 
 /// Removes the queued message `id`.
@@ -1532,6 +1550,7 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
             | acp::Update::Commands(_)
             | acp::Update::Usage { .. }
             | acp::Update::Title(_)
+            | acp::Update::Suggestion(_)
             | acp::Update::Mode(_)
                 if owner.is_some() => {}
             acp::Update::UserImage(image) => {
@@ -1634,6 +1653,10 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
                 state.session_title = Some(history::title_of(&title));
                 titled = state.turn > 0;
                 dirty.push(Dirty::Status);
+            }
+            acp::Update::Suggestion(text) => {
+                state.suggestion = text;
+                dirty.push(Dirty::Commands);
             }
             acp::Update::Mode(mode) => {
                 if let Some(choice) = state.choices.iter_mut().find(|c| c.legacy_mode) {

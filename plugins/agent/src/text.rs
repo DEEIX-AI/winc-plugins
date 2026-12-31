@@ -51,6 +51,7 @@ pub const UI_QUEUED_HINT: &str = "ui.queuedHint";
 pub const UI_VIEW: &str = "ui.view";
 pub const UI_SEND_NOW: &str = "ui.sendNow";
 pub const UI_STEER: &str = "ui.steer";
+pub const UI_TAKE_SUGGESTION: &str = "ui.takeSuggestion";
 pub const UI_REMOVE: &str = "ui.remove";
 pub const UI_DELETE: &str = "ui.delete";
 pub const UI_AGENT: &str = "ui.agent";

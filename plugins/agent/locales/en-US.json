@@ -105,6 +105,7 @@
   "ui.view": "View",
   "ui.sendNow": "Send now",
   "ui.steer": "Add to the current reply",
+  "ui.takeSuggestion": "Press Tab to use the suggestion",
   "ui.remove": "Remove",
   "ui.delete": "Delete",
   "ui.history": "History",

@@ -459,6 +459,8 @@ pub struct State {
     pub turn: u64,
     /// The index in `tools` of the first tool call of the running turn.
     pub turn_tools: usize,
+    /// The message that the agent suggests to send next.
+    pub suggestion: Option<String>,
     /// The messages typed during a turn, in the order they are sent.
     pub queue: Vec<Queued>,
     /// The queued message to send as soon as the agent is ready and idle, even when the others
@@ -552,6 +554,7 @@ impl State {
             prompting: false,
             turn: 0,
             turn_tools: 0,
+            suggestion: None,
             queue: Vec::new(),
             send_now: None,
             paused: 0,
@@ -747,6 +750,7 @@ impl State {
         self.subagents.clear();
         self.tools.clear();
         self.terminals.clear();
+        self.suggestion = None;
         self.queue.clear();
         self.send_now = None;
         self.paused = 0;

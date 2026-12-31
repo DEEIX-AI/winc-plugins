@@ -77,6 +77,10 @@ the queued messages are sent one at a time in order. **Stop** ends the reply wit
 **Send now** button. A reply that ends with an error pauses them too. They stay paused
 when you send another message, until you choose **Send now**. Queued messages are dropped when you close the chat.
 
+After a reply, the empty input can show a message in gray that the agent suggests to send next.
+**Tab** puts it into the input, where you can change and send it. Claude suggests messages from the
+second reply on, which takes one more request per reply. The setting for prompt suggestions in Claude Code turns this off.
+
 A link to a file of the folder in a message opens the file, at its line when the link names one.
 
 **Alt+Cmd+I** on macOS and **Ctrl+Alt+I** on Linux and Windows add the text you selected in the editor to
