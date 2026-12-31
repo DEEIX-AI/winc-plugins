@@ -232,6 +232,7 @@ struct Original {
     rec: Record,
     kind: String,
     source: String,
+    metadata: Map<String, Value>,
     outputs: Rc<Vec<Value>>,
     count: Value,
     attachments: Option<Rc<Map<String, Value>>>,
@@ -278,6 +279,7 @@ impl Document {
                         rec: rec.clone(),
                         kind: c.kind.clone(),
                         source: c.source.clone(),
+                        metadata: c.metadata.clone(),
                         outputs: c.outputs.clone(),
                         count: c.execution_count.clone(),
                         attachments: c.attachments.clone(),
@@ -442,6 +444,7 @@ fn changes(
     };
     if cell.kind == original.kind
         && original.source == cell.source
+        && original.metadata == cell.metadata
         && Rc::ptr_eq(&cell.outputs, &original.outputs)
         && original.count == cell.execution_count
         && same_attachments(&cell.attachments, &original.attachments)
@@ -469,6 +472,7 @@ fn changes(
     let attachments_same = same_attachments(&cell.attachments, &original.attachments);
     if cell.kind != original.kind
         || !attachments_same
+        || (original.metadata != cell.metadata && rec.field("metadata").is_none())
         || rec.field("source").is_none()
         || (original.kind == "code"
             && (rec.field("outputs").is_none() || rec.field("execution_count").is_none()))
@@ -476,6 +480,7 @@ fn changes(
         let outputs_same = Rc::ptr_eq(&cell.outputs, &original.outputs);
         if cell.kind != original.kind
             || original.source != cell.source
+            || original.metadata != cell.metadata
             || !outputs_same
             || !attachments_same
         {
@@ -507,6 +512,10 @@ fn changes(
             }
         };
         found.push(("outputs", encoded));
+    }
+    if original.metadata != cell.metadata {
+        let value = Value::Object(cell.metadata.clone());
+        found.push(("metadata", encode(book, &value, 3)));
     }
     if original.count != cell.execution_count {
         found.push(("execution_count", encode(book, &cell.execution_count, 3)));

@@ -77,6 +77,11 @@ enum Op {
         before: State,
         after: State,
     },
+    SetSourceHidden {
+        key: String,
+        before: Map<String, Value>,
+        after: Map<String, Value>,
+    },
     ClearOutputs {
         before: Vec<(String, State)>,
     },
@@ -442,6 +447,46 @@ impl Notebook {
         Ok(())
     }
 
+    /// 设置代码单元格的源码是否收起。收起状态保存在单元格的 `metadata.jupyter.source_hidden`
+    /// 中，与 JupyterLab 相同，重新打开笔记本时保持。
+    pub fn set_source_hidden(&mut self, key: &str, hidden: bool) {
+        let Some(cell) = self.cell(key) else {
+            return;
+        };
+        if cell.kind != "code" || cell.source_hidden() == hidden {
+            return;
+        }
+        let before = cell.metadata.clone();
+        let mut after = before.clone();
+        if hidden {
+            match after.get_mut("jupyter") {
+                Some(Value::Object(map)) => {
+                    map.insert("source_hidden".to_owned(), Value::Bool(true));
+                }
+                Some(_) => return,
+                None => {
+                    let mut map = Map::new();
+                    map.insert("source_hidden".to_owned(), Value::Bool(true));
+                    after.insert("jupyter".to_owned(), Value::Object(map));
+                }
+            }
+        } else if let Some(Value::Object(map)) = after.get_mut("jupyter") {
+            map.remove("source_hidden");
+            let empty = map.is_empty();
+            if empty {
+                after.remove("jupyter");
+            }
+        }
+        self.apply(
+            Op::SetSourceHidden {
+                key: key.to_owned(),
+                before,
+                after,
+            },
+            None,
+        );
+    }
+
     /// 替换代码单元格的输出和执行计数。输出的文本是字符串或字符串列表，按 nbformat 的规则写出：
     /// `text`、`text/*`、`application/javascript` 和 `image/svg+xml` 写成行列表，其他类型写成字符
     /// 串。
@@ -623,6 +668,11 @@ impl Notebook {
                     }
                 }
             }
+            Op::SetSourceHidden { key, after, .. } => {
+                if let Some(cell) = self.cell_mut(key) {
+                    cell.metadata.clone_from(after);
+                }
+            }
         }
         self.reindex();
     }
@@ -658,6 +708,11 @@ impl Notebook {
                     if let Some(index) = self.index(key) {
                         restore(&mut self.cells[index], state);
                     }
+                }
+            }
+            Op::SetSourceHidden { key, before, .. } => {
+                if let Some(cell) = self.cell_mut(key) {
+                    cell.metadata.clone_from(before);
                 }
             }
         }
