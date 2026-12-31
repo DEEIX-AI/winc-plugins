@@ -30,6 +30,10 @@ const MAX_STDERR_LINE: usize = 64 << 10;
 /// How long a stopped agent has to end its commands and leave. Winc waits 2 seconds for the
 /// plugin when it closes.
 const EXIT_GRACE: Duration = Duration::from_millis(1500);
+/// The argument that makes the program watch an agent process group.
+pub(crate) const GUARD: &str = "--guard";
+#[cfg(unix)]
+const GUARD_TICK: Duration = Duration::from_millis(100);
 
 enum ReadLine {
     Eof,
@@ -107,6 +111,76 @@ pub(crate) fn kill_child(child: &mut Child) {
     kill_group(child.id());
     let _ = child.kill();
     let _ = child.wait();
+}
+
+/// Starts a copy of this program that kills the agent process group `agent` when this plugin
+/// ends without stopping it first, as when Winc ends the plugin process.
+#[cfg(unix)]
+pub(crate) fn watch(agent: u32) {
+    let Ok(program) = std::env::current_exe() else {
+        return;
+    };
+    let mut command = Command::new(program);
+    command
+        .arg(GUARD)
+        .arg(agent.to_string())
+        .arg(std::process::id().to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    if let Ok(mut guard) = command.spawn() {
+        thread::spawn(move || {
+            let _ = guard.wait();
+        });
+    }
+}
+
+/// Watches the agent process group `agent` for the plugin process `parent`, given as
+/// arguments `[agent, parent]`. Kills the group when the plugin ends and leaves when the
+/// agent ends first.
+pub(crate) fn guard(args: &[String]) {
+    #[cfg(unix)]
+    {
+        let parse = |arg: Option<&String>| arg.and_then(|text| text.parse::<u32>().ok());
+        let (Some(agent), Some(parent)) = (parse(args.first()), parse(args.get(1))) else {
+            return;
+        };
+        while parent_is(parent) {
+            if !process_exists(agent) {
+                return;
+            }
+            thread::sleep(GUARD_TICK);
+        }
+        kill_group(agent);
+    }
+    #[cfg(not(unix))]
+    let _ = args;
+}
+
+#[cfg(unix)]
+fn parent_is(pid: u32) -> bool {
+    unsafe extern "C" {
+        fn getppid() -> i32;
+    }
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    unsafe { getppid() == pid }
+}
+
+#[cfg(unix)]
+fn process_exists(pid: u32) -> bool {
+    unsafe extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    let Ok(pid) = i32::try_from(pid) else {
+        return false;
+    };
+    pid > 0 && unsafe { kill(pid, 0) } == 0
 }
 
 /// An error object of a JSON-RPC reply.
@@ -203,6 +277,8 @@ impl Connection {
             command.creation_flags(0x0800_0000);
         }
         let mut child = command.spawn()?;
+        #[cfg(unix)]
+        watch(child.id());
         let mut stdin = child.stdin.take();
         if let Some(pipe) = stdin.as_mut().filter(|_| !launch.input.is_empty()) {
             let _ = pipe.write_all(launch.input.as_bytes());

@@ -40,11 +40,16 @@ fn fault_key(fault: Fault) -> &'static str {
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some(folder_server::PROXY) {
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some(folder_server::PROXY) {
         if let Err(error) = folder_server::proxy() {
             eprintln!("{error}");
             std::process::exit(1);
         }
+        return;
+    }
+    if args.get(1).map(String::as_str) == Some(acp::GUARD) {
+        acp::guard(&args[2..]);
         return;
     }
     let messages = Messages::new(
