@@ -22,7 +22,7 @@ fn fresh_id() -> String {
     format!("a{high:016x}{low:016x}")
 }
 
-const KINDS: [&str; 7] = [
+const KINDS: [&str; 10] = [
     "text",
     "rectangle",
     "ellipse",
@@ -30,6 +30,9 @@ const KINDS: [&str; 7] = [
     "highlighter",
     "line",
     "arrow",
+    "highlight",
+    "underline",
+    "strikeout",
 ];
 
 /// The mark an edit describes, which must carry exactly the members of its kind.
@@ -45,6 +48,7 @@ fn unpack(object: &Value, uid: String, size: [f64; 2], limits: &Limits) -> Res<M
             &["from", "to", "width"],
         ),
         "pen" | "highlighter" => (member("points")?.clone(), "width", &["points", "width"]),
+        "highlight" | "underline" | "strikeout" => (member("rects")?.clone(), "", &["rects"]),
         "text" => (
             member("rect")?.clone(),
             "fontSize",
@@ -54,7 +58,10 @@ fn unpack(object: &Value, uid: String, size: [f64; 2], limits: &Limits) -> Res<M
     };
     let colour = text(member("color")?)?.to_owned();
     let alpha = member("opacity")?.clone();
-    let weight = member(extent)?.clone();
+    let weight = match extent {
+        "" => json!(0),
+        extent => member(extent)?.clone(),
+    };
     let expected: BTreeSet<&str> = ["kind", "color", "opacity"]
         .into_iter()
         .chain(keys.iter().copied())

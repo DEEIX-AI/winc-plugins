@@ -8,6 +8,9 @@ use std::ptr::null_mut;
 use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
+pub const ANNOT_HIGHLIGHT: c_int = 9;
+pub const ANNOT_UNDERLINE: c_int = 10;
+pub const ANNOT_STRIKEOUT: c_int = 12;
 pub const ANNOT_STAMP: c_int = 13;
 pub const ANNOT_INK: c_int = 15;
 pub const FLAG_PRINT: c_int = 4;
@@ -503,6 +506,23 @@ impl Annot {
             lib().FPDFAnnot_AddInkStroke(self.handle, points.as_ptr(), points.len() as _)
         };
         require(index >= 0).map_err(|_| Failure::Invalid)
+    }
+
+    /// Adds the corners of a marked line: the upper left, upper right, lower left and lower right
+    /// one in reading direction.
+    pub fn add_quad(&self, corners: [(f64, f64); 4]) -> Res<()> {
+        let [a, b, c, d] = corners.map(|(x, y)| (x as f32, y as f32));
+        let quad = FS_QUADPOINTSF {
+            x1: a.0,
+            y1: a.1,
+            x2: b.0,
+            y2: b.1,
+            x3: c.0,
+            y3: c.1,
+            x4: d.0,
+            y4: d.1,
+        };
+        ok(unsafe { lib().FPDFAnnot_AppendAttachmentPoints(self.handle, &quad) }).map(drop)
     }
 
     pub fn set_string(&self, key: &str, value: &str) -> Res<()> {
