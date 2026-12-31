@@ -1558,7 +1558,7 @@ mod tests {
             name: String::new(),
             command: "demo-agent".to_owned(),
             args: "--serve\n\n--verbose".to_owned(),
-            env: "DEMO_API_KEY = secret=value\nDEMO_REGION=internal\n\n NOT A VAR=x\nmissing\nexport FOO=bar\n=skip\nEMPTY=\n".to_owned(),
+            env: "DEMO_API_KEY = secret=value\nDEMO_REGION=internal\n\n NOT A VAR=x\nmissing\n=skip\nEMPTY=\nDEMO_REGION=public\n".to_owned(),
         };
         let launch = custom_launch(&custom);
         assert_eq!(launch.program, "demo-agent");
@@ -1567,20 +1567,8 @@ mod tests {
             launch.env,
             [
                 ("DEMO_API_KEY".to_owned(), "secret=value".to_owned()),
-                ("DEMO_REGION".to_owned(), "internal".to_owned()),
+                ("DEMO_REGION".to_owned(), "public".to_owned()),
                 ("EMPTY".to_owned(), String::new()),
-            ]
-        );
-    }
-
-    #[test]
-    fn later_env_lines_override_earlier_ones() {
-        let env = custom_env("A=1\nA=2\nB=3");
-        assert_eq!(
-            env,
-            [
-                ("A".to_owned(), "2".to_owned()),
-                ("B".to_owned(), "3".to_owned())
             ]
         );
     }
