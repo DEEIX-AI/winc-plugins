@@ -226,9 +226,10 @@ impl State {
         true
     }
 
-    /// Marks the state of all subagents as unknown, as after the end of the connection. The
-    /// waiting requests are returned to be answered.
+    /// Marks the state of all subagents as unknown, as after the end of the connection. All
+    /// questions of the agent are cancelled. The waiting requests are returned to be answered.
     pub fn lose_subagents(&mut self) -> Vec<Sender<Option<String>>> {
+        self.questions.clear();
         let mut waiting = Vec::new();
         for at in 0..self.subagents.len() {
             waiting.extend(self.take_waiting(Some(at)));

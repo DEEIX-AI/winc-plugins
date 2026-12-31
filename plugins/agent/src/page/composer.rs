@@ -259,12 +259,31 @@ pub fn composer_open(state: &State) -> bool {
     state.workspace.is_some() && state.phase == Phase::Ready && !custom_setup_shown(state)
 }
 
+/// The suggested message while the input shows it: nothing is typed and the agent is idle.
+pub fn suggestion<'a>(ctx: &Ctx, state: &'a State) -> Option<&'a str> {
+    let shown = composer_open(state)
+        && !state.prompting
+        && state.input.is_empty()
+        && winc::supports(&ctx.host, winc::REV_KEYS);
+    state.suggestion.as_deref().filter(|_| shown)
+}
+
 /// Whether the input box is disabled and its placeholder.
 fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
     let agent = agents::find(&state.agents, &state.provider);
     if composer_writable(state) {
-        let key = if state.prompting && state.waiting_approval() {
-            STATUS_APPROVAL
+        if let Some(suggestion) = suggestion(ctx, state) {
+            return (
+                false,
+                cut_chars(
+                    &suggestion.split_whitespace().collect::<Vec<_>>().join(" "),
+                    MAX_NODE_TEXT,
+                ),
+            );
+        }
+        let waiting = state.waiting().filter(|_| state.prompting);
+        let key = if let Some(waiting) = waiting {
+            waiting
         } else if state.prompting {
             UI_PLACEHOLDER_QUEUE
         } else if state.commands.is_empty() {
@@ -296,7 +315,8 @@ pub(super) fn input_look(ctx: &Ctx, state: &State) -> String {
     let keys = slash::keys_active(ctx, state);
     let drops = takes_drops(ctx, state);
     let open = composer_open(state);
-    format!("{disabled}|{open}|{keys}|{drops}|{placeholder}")
+    let suggests = suggestion(ctx, state).is_some();
+    format!("{disabled}|{open}|{keys}|{suggests}|{drops}|{placeholder}")
 }
 
 pub(super) fn input_node(ctx: &Ctx, state: &State) -> Value {
@@ -316,6 +336,9 @@ pub(super) fn input_node(ctx: &Ctx, state: &State) -> Value {
     }
     if !disabled && slash::keys_active(ctx, state) {
         node["keys"] = json!(slash::KEYS);
+    } else if suggestion(ctx, state).is_some() {
+        node["keys"] = json!(["tab"]);
+        node["tooltip"] = json!(ctx.tr(UI_TAKE_SUGGESTION));
     }
     if !disabled && takes_drops(ctx, state) {
         node["images"] = json!(true);
@@ -401,7 +424,17 @@ pub(super) fn composer_node(ctx: &Ctx, state: &State) -> Value {
     node
 }
 
-/// A message waiting in the queue: text/attachments on the left, Send-now and Remove on the right.
+/// Whether the message can join the running turn. A command needs a turn of its own.
+pub fn can_steer(state: &State, queued: &Queued) -> bool {
+    state.caps.steering
+        && state.phase == Phase::Ready
+        && state.prompting
+        && state.stop_sent.is_none()
+        && state.send_now.is_none()
+        && !queued.text.starts_with('/')
+}
+
+/// A message waiting in the queue: text/attachments on the left, the buttons on the right.
 fn queued_node(ctx: &Ctx, state: &State, queued: &Queued) -> Value {
     let paused = match state.phase {
         _ if queued.id <= state.paused => true,
@@ -426,14 +459,21 @@ fn queued_node(ctx: &Ctx, state: &State, queued: &Queued) -> Value {
     children.extend(queued_images(ctx, state, queued));
     let text = json!({"type": "box", "gap": 4, "children": children});
     let mut row = vec![text];
+    if queued.steering {
+        return file_row(row);
+    }
+    if can_steer(state, queued) {
+        let id = format!("qg:{}", queued.id);
+        row.push(icon_button(&id, ctx.tr(UI_STEER), STEER_ICON, false));
+    }
     if state.phase == Phase::Ready {
-        let send = if state.prompting {
-            UI_STOP_AND_SEND
+        let (send, icon) = if state.prompting {
+            (UI_STOP_AND_SEND, "winc:stop")
         } else {
-            UI_SEND_NOW
+            (UI_SEND_NOW, "winc:send")
         };
         let id = format!("qs:{}", queued.id);
-        row.push(icon_button(&id, ctx.tr(send), "winc:send", false));
+        row.push(icon_button(&id, ctx.tr(send), icon, false));
     }
     let id = format!("qr:{}", queued.id);
     row.push(icon_button(&id, ctx.tr(UI_REMOVE), CLOSE_ICON, false));

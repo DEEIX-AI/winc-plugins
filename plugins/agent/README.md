@@ -64,16 +64,27 @@ and afterwards it reads **Thought**. The working line sits above any queued mess
 queue stays last.
 
 The input stays enabled while the agent works, and its placeholder reads **Queue a follow-up…**,
-or **Waiting for approval** while a permission request is open. While the agent starts or asks you
+**Waiting for approval** while a permission request is open or **Waiting for your answer** while
+a question is open. While the agent starts or asks you
 to sign in, and after it failed, you can already write a message. It stays in the input, and
 **Send** works once the agent is ready.
 A message sent with **Enter** during a reply joins the queue and appears in the chat with the word
-**Queued** and two icon buttons at the right end, **Stop and send** and **Remove**. **Stop and send**
+**Queued** and icon buttons at the right end. **Add to the current reply** gives the message to the
+agent without stopping it, and the agent reads it after its current step. The button shows for agents
+that support this, such as Claude, Codex and OpenCode, and not for commands. **Stop and send**
 stops the current reply, waits for it to end and sends that message. When a reply ends normally,
 the queued messages are sent one at a time in order. **Stop** ends the reply with the notice
 **Stopped** and sends nothing, and the messages that are left say **Not sent**, each with a
 **Send now** button. A reply that ends with an error pauses them too. They stay paused
 when you send another message, until you choose **Send now**. Queued messages are dropped when you close the chat.
+
+When the agent asks a question, a card at the end of the chat shows its choices. A click on a choice
+answers. You can also type another answer and press **Enter**, or choose **Skip**. A card with several
+questions, or one that allows several choices, is sent with **Send**.
+
+After a reply, the empty input can show a message in gray that the agent suggests to send next.
+**Tab** puts it into the input, where you can change and send it. Claude suggests messages from the
+second reply on, which takes one more request per reply. The setting for prompt suggestions in Claude Code turns this off.
 
 A link to a file of the folder in a message opens the file, at its line when the link names one.
 

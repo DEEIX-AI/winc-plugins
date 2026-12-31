@@ -1,6 +1,7 @@
 mod acp;
 mod actions;
 mod agents;
+mod ask;
 mod attach;
 mod background;
 mod chats;

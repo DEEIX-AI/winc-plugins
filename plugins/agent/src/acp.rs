@@ -446,6 +446,8 @@ pub struct Capabilities {
     pub close: bool,
     /// `session/delete` is available and removes a past session.
     pub delete: bool,
+    /// `_session/steering` is available and adds a message to the running turn.
+    pub steering: bool,
     /// Prompts may contain images.
     pub image: bool,
     /// Prompts may contain resources with their text.
@@ -466,6 +468,7 @@ pub fn capabilities(init: &Value) -> Capabilities {
         resume: session["resume"].is_object() || session["resume"] == true,
         close: session["close"].is_object() || session["close"] == true,
         delete: session["delete"].is_object() || session["delete"] == true,
+        steering: init["_meta"]["steering"]["supported"] == true,
         image: caps["promptCapabilities"]["image"] == true,
         embedded_context: caps["promptCapabilities"]["embeddedContext"] == true,
         mcp_http: caps["mcpCapabilities"]["http"] == true,
@@ -814,6 +817,8 @@ pub enum Update {
     },
     /// The title that the agent gives the session.
     Title(String),
+    /// The message that the user is likely to send next.
+    Suggestion(Option<String>),
     /// What a session reports about a child session in which a subagent works.
     Subagent(SubagentReport),
     /// A message from one session to another. `more` is set when `text` continues the message.
@@ -825,6 +830,18 @@ pub enum Update {
         more: bool,
     },
     Ignored,
+}
+
+/// The first suggested message that consists of text only.
+fn suggestion(update: &Value) -> Option<String> {
+    update["suggestions"].as_array()?.iter().find_map(|entry| {
+        let blocks = entry["prompt"].as_array()?.iter();
+        let text: String = blocks
+            .map(|block| block["text"].as_str().filter(|_| block["type"] == "text"))
+            .collect::<Option<_>>()?;
+        let text = text.trim();
+        (!text.is_empty()).then(|| text.to_owned())
+    })
 }
 
 fn tool_report(update: &Value) -> Option<ToolReport> {
@@ -1072,6 +1089,7 @@ pub fn update(update: &Value) -> Update {
             _ => Update::Ignored,
         },
         Some("session_info_update") => session_title(update).map_or(Update::Ignored, Update::Title),
+        Some("prompt_suggestions_update") => Update::Suggestion(suggestion(update)),
         Some("current_mode_update") => update["currentModeId"]
             .as_str()
             .map_or(Update::Ignored, |id| Update::Mode(id.to_owned())),

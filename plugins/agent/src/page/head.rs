@@ -20,8 +20,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
         Phase::Failed(_) => Some(ctx.tr(STATUS_IDLE)),
         Phase::Working(_) => None,
         Phase::NeedAuth => Some(ctx.tr(STATUS_AUTH)),
-        Phase::Ready if state.waiting_approval() => Some(ctx.tr(STATUS_APPROVAL)),
-        Phase::Ready => None,
+        Phase::Ready => state.waiting().map(|key| ctx.tr(key)),
     };
     let status_tip = match &state.phase {
         Phase::Idle => ctx.tr(STATUS_IDLE),
@@ -29,9 +28,11 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
         Phase::Failed(message) => message.clone(),
         Phase::Working(step) => step.clone(),
         Phase::NeedAuth => ctx.tr(STATUS_AUTH),
-        Phase::Ready if state.waiting_approval() => ctx.tr(STATUS_APPROVAL),
-        Phase::Ready if state.working() => ctx.tr(STATUS_WORKING),
-        Phase::Ready => ctx.tr(STATUS_READY),
+        Phase::Ready => ctx.tr(match state.waiting() {
+            Some(waiting) => waiting,
+            None if state.working() => STATUS_WORKING,
+            None => STATUS_READY,
+        }),
     };
     let mut tip = format!("{} · {} ({status_tip})", ctx.tr(UI_AGENT), agent.name);
     if let Some(title) = shown_title(state) {

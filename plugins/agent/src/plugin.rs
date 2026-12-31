@@ -11,7 +11,7 @@ use crate::chats::Chats;
 use crate::state::{Ctx, Dirty, Item, Phase, Settings, Workspace, answer_cancelled};
 use crate::store::Memory;
 use crate::{
-    actions, attach, chats, confirm, context, history, mcp, page, permission, picker, review,
+    actions, ask, attach, chats, confirm, context, history, mcp, page, permission, picker, review,
     session, slash, subagents, terminals, winc,
 };
 
@@ -233,11 +233,14 @@ impl Handler for Agent {
             "winc/input" if params["id"] == page::INPUT => {
                 let (changed, attached) = {
                     let mut state = ctx.lock();
+                    let blank = state.input.is_empty();
                     state.input = params["value"].as_str().unwrap_or_default().to_owned();
+                    let ghost = state.suggestion.is_some() && blank != state.input.is_empty();
                     let attached = attach::follow(&mut state) | context::follow(&mut state);
                     let moved = std::mem::take(&mut state.slash_at) != 0;
                     let reopened = std::mem::take(&mut state.slash_closed);
-                    let changed = moved || reopened || slash::shown(&state) != state.shown_commands;
+                    let changed =
+                        moved || reopened || ghost || slash::shown(&state) != state.shown_commands;
                     (changed, attached)
                 };
                 if attached {
@@ -271,6 +274,20 @@ impl Handler for Agent {
                     custom.name = params["value"].as_str().unwrap_or_default().to_owned();
                 }
             }
+            "winc/input" | "winc/submit"
+                if params["id"]
+                    .as_str()
+                    .is_some_and(|id| id.starts_with("askt:")) =>
+            {
+                let id = params["id"].as_str().unwrap_or_default();
+                if let Some([question, field]) = numbers(id, "askt:").as_deref() {
+                    let text = params["value"].as_str().unwrap_or_default();
+                    ask::typed(&ctx, *question, *field, text);
+                    if method == "winc/submit" {
+                        ask::send(&ctx, *question);
+                    }
+                }
+            }
             "winc/input" if params["id"] == page::FILTER => {
                 {
                     let mut state = ctx.lock();
@@ -282,6 +299,7 @@ impl Handler for Agent {
             "winc/key" => {
                 let key = params["key"].as_str().unwrap_or_default();
                 match params["id"].as_str() {
+                    Some(page::INPUT) if key == "tab" && session::take_suggestion(&ctx) => {}
                     Some(page::INPUT) => slash::key(&ctx, key),
                     Some(page::FILTER) => picker::key(&ctx, key),
                     Some("") if key == "escape" => run(&ctx, session::escape),
@@ -489,6 +507,15 @@ impl Agent {
         } else if let Some([at, value]) = numbers(id, "speed:").as_deref() {
             let (at, value) = (*at, *value);
             run(ctx, move |ctx| session::set_choice(ctx, at, value));
+        } else if let Some([question, field, choice]) = numbers(id, "askp:").as_deref() {
+            ask::pick(ctx, *question, *field, *choice);
+        } else if let Some([question]) = numbers(id, "asks:").as_deref() {
+            ask::send(ctx, *question);
+        } else if let Some([question]) = numbers(id, "askx:").as_deref() {
+            ask::skip(ctx, *question);
+        } else if let Some([queued]) = numbers(id, "qg:").as_deref() {
+            let queued = *queued as u64;
+            run(ctx, move |ctx| session::steer(ctx, queued));
         } else if let Some([queued]) = numbers(id, "qs:").as_deref() {
             let queued = *queued as u64;
             run(ctx, move |ctx| session::send_now(ctx, queued));

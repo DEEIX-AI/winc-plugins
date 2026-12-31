@@ -248,6 +248,7 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
             .filter(|(_, tool)| tool.prompt.is_some() && tool.owner != state.viewing)
             .map(|(at, tool)| tool_node(ctx, state, at, tool)),
     );
+    children.extend(state.questions.iter().map(|asked| ask_node(ctx, asked)));
     let root = state.viewing.is_none();
     if let Some(at) = state.viewing {
         let error = state.subagents[at].error.as_deref();
@@ -288,7 +289,7 @@ pub(super) fn chat_id(state: &State) -> String {
 /// Whether the working line shows at the end of the chat.
 pub fn working_line(state: &State) -> bool {
     let row = state.tool_active() || streaming_thought(state).is_some();
-    state.prompting && !state.waiting_approval() && (state.concise() || !row)
+    state.prompting && state.waiting().is_none() && (state.concise() || !row)
 }
 
 /// The tool call that the concise view names while the agent works: the last one of the turn that
