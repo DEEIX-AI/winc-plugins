@@ -1,5 +1,6 @@
 //! Winc events: page lifecycle, settings, terminal exits, the controls and the buttons.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
@@ -234,13 +235,17 @@ impl Handler for Agent {
                 let (changed, attached) = {
                     let mut state = ctx.lock();
                     let blank = state.input.is_empty();
+                    let recalled = session::recalls(&state);
                     state.input = params["value"].as_str().unwrap_or_default().to_owned();
                     let ghost = state.suggestion.is_some() && blank != state.input.is_empty();
                     let attached = attach::follow(&mut state) | context::follow(&mut state);
                     let moved = std::mem::take(&mut state.slash_at) != 0;
                     let reopened = std::mem::take(&mut state.slash_closed);
-                    let changed =
-                        moved || reopened || ghost || slash::shown(&state) != state.shown_commands;
+                    let changed = moved
+                        || reopened
+                        || ghost
+                        || recalled != session::recalls(&state)
+                        || slash::shown(&state) != state.shown_commands;
                     (changed, attached)
                 };
                 if attached {
@@ -305,6 +310,12 @@ impl Handler for Agent {
                 let key = params["key"].as_str().unwrap_or_default();
                 match params["id"].as_str() {
                     Some(page::INPUT) if key == "tab" && session::take_suggestion(&ctx) => {}
+                    Some(page::INPUT)
+                        if matches!(key, "up" | "down")
+                            && !slash::keys_active(&ctx, &ctx.lock()) =>
+                    {
+                        session::recall(&ctx, key == "down");
+                    }
                     Some(page::INPUT) => slash::key(&ctx, key),
                     Some(page::FILTER) => picker::key(&ctx, key),
                     Some("") if key == "escape" => run(&ctx, session::escape),
@@ -330,7 +341,25 @@ impl Handler for Agent {
                             .collect()
                     })
                     .unwrap_or_default();
-                run(&ctx, move |ctx| attach::dropped(ctx, &paths));
+                let mut hosts: BTreeMap<String, Vec<String>> = BTreeMap::new();
+                for file in params["remote"].as_array().into_iter().flatten() {
+                    if let (Some(host), Some(path)) = (file["host"].as_str(), file["path"].as_str())
+                    {
+                        hosts.entry(host.into()).or_default().push(path.into());
+                    }
+                }
+                run(&ctx, move |ctx| {
+                    if !paths.is_empty() || hosts.is_empty() {
+                        attach::dropped(ctx, &Workspace::local(""), &paths);
+                    }
+                    for (host, paths) in hosts {
+                        let place = Workspace {
+                            path: String::new(),
+                            host: Some(host),
+                        };
+                        attach::dropped(ctx, &place, &paths);
+                    }
+                });
             }
             "winc/submit" if params["id"] == page::INPUT => {
                 let text = params["value"].as_str().unwrap_or_default().to_owned();

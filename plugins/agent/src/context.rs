@@ -273,8 +273,9 @@ pub fn add_files(ctx: &Ctx, root: &Workspace, paths: &[String]) -> Vec<String> {
     let mut names = Vec::new();
     let mut reasons: Vec<Refusal> = Vec::new();
     let local = Workspace::local("");
+    let place = if root.host.is_some() { root } else { &local };
     for path in paths {
-        let text = match winc::read_file(&ctx.host, &Cancel::default(), &local, (path, true)) {
+        let text = match winc::read_file(&ctx.host, &Cancel::default(), place, (path, true)) {
             Ok(Some(text)) => text,
             _ => {
                 names.push(attach::name_in(root, path));
