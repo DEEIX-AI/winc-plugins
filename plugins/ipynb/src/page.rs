@@ -334,6 +334,7 @@ pub struct Page {
     pub near_end: bool,
     pub visible: Visible,
     pub editing: HashSet<String>,
+    pub folded: HashSet<String>,
     pub groups: HashMap<String, i64>,
     pub expanded: HashSet<String>,
     pub removed: Vec<Removed>,
@@ -376,6 +377,12 @@ impl Page {
             }
         });
         let session = crate::session::Session::new(location.path.as_deref().map(folder_of));
+        let folded: HashSet<String> = book
+            .cells
+            .iter()
+            .filter(|cell| cell.kind == "code" && cell.source_hidden())
+            .map(|cell| cell.key.clone())
+            .collect();
         Self {
             tab,
             location,
@@ -412,6 +419,7 @@ impl Page {
             near_end: false,
             visible: Visible::default(),
             editing: HashSet::new(),
+            folded,
             groups: HashMap::new(),
             expanded: HashSet::new(),
             removed: Vec::new(),
@@ -1091,8 +1099,12 @@ impl Page {
                 self.confirmation = None;
                 let index = index.min(self.book().cells.len());
                 let key = kept.cell.key.clone();
+                let hidden = kept.cell.kind == "code" && kept.cell.source_hidden();
                 let _ = self.book_mut().restore_cell(index, kept.cell.clone());
                 self.attach(*kept);
+                if hidden {
+                    self.folded.insert(key.clone());
+                }
                 let start = self.start;
                 self.show_or_fail(env, start, false, Some(index));
                 self.go(key, false);
@@ -1187,8 +1199,10 @@ impl Page {
             self.confirmation = None;
             self.session.forget(key);
             self.forget_region(key);
+            self.book_mut().set_source_hidden(key, false);
             let _ = self.book_mut().set_kind(key, kind);
             self.editing.insert(key.to_owned());
+            self.folded.remove(key);
             let start = self.start;
             self.show_or_fail(env, start, false, Some(index));
         }
@@ -1303,6 +1317,20 @@ impl Page {
                     .unwrap_or_default();
                 self.run(env, &[(key.to_owned(), source)], false, false);
             }
+            "runAbove" | "runBelow" => {
+                // 和 Jupyter 一致：运行下方包含本格，运行上方不含。
+                let side = if action == "runAbove" {
+                    &self.book().cells[..index]
+                } else {
+                    &self.book().cells[index..]
+                };
+                let cells: Vec<(String, String)> = side
+                    .iter()
+                    .filter(|c| c.kind == "code")
+                    .map(|c| (c.key.clone(), c.source.clone()))
+                    .collect();
+                self.run(env, &cells, false, true);
+            }
             "edit" | "preview" => {
                 if action == "edit" {
                     self.editing.insert(key.to_owned());
@@ -1311,6 +1339,13 @@ impl Page {
                 }
                 self.replace(env, key);
                 if action == "edit" {
+                    self.go(key.to_owned(), true);
+                }
+            }
+            "foldCode" | "unfoldCode" => {
+                let folded = action == "foldCode";
+                self.fold_code(env, key, folded);
+                if !folded {
                     self.go(key.to_owned(), true);
                 }
             }
@@ -1391,6 +1426,7 @@ impl Page {
                     self.removed.push(Removed::Cell(index, Box::new(kept)));
                 }
                 self.editing.remove(key);
+                self.folded.remove(key);
                 self.groups.remove(key);
                 let start = self.start;
                 let last = self.book().cells.len().saturating_sub(1);

@@ -13,9 +13,9 @@ pub const PAD: f64 = 16.0;
 pub const INSET: f64 = 20.0;
 /// 有语气的文字上下留白之和。
 const TONE: f64 = 16.0;
-const MONO_LINE: f64 = 16.0;
+/// 界面文字在默认界面字号（Winc 的 `UI_FONT`）下的字号。
+const BASE_FONT: f64 = 13.0;
 const MONO_CHAR: f64 = 7.0;
-const TEXT_LINE: f64 = 20.0;
 const TEXT_CHAR: f64 = 7.5;
 const TABLE_ROW: f64 = 28.5;
 const TABLE_CHAR: f64 = 6.0;
@@ -24,7 +24,7 @@ const TABLE_LINE: f64 = 16.5;
 const TABLE_PADDING: f64 = 20.0;
 const CONTROL: f64 = 28.0;
 /// 界面文字的字号。
-pub const FONT: f64 = 13.0;
+pub const FONT: f64 = BASE_FONT;
 /// 没有写明 `gap` 时，一列中相邻两个节点的间距。
 const COLUMN_GAP: f64 = 12.0;
 /// 同一排中相邻两个节点的间距。
@@ -33,6 +33,72 @@ const ROW_GAP: f64 = 8.0;
 const FILL: f64 = 160.0;
 const TAB: f64 = 30.0;
 const ACCORDION_GAP: f64 = 4.0;
+/// Winc 按界面字号算正文行高的比例（`plugin_page::text_line`）。
+const TEXT_LINE_RATIO: f64 = 1.55;
+
+/// 插件页面在当前界面字号下的排版度量。
+///
+/// Winc 通过 `winc/initialize` 与 `winc/appearanceChanged` 的 `appearance.uiFont.size` 和
+/// `appearance.page` 告知界面字号、行高与代码字号；旧版 Winc 不带 `page` 时退回默认界面字号 13
+/// 下的估算值。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    /// 界面字号。
+    pub font: f64,
+    /// 等宽文字一行的高度。
+    pub mono_line: f64,
+    /// 等宽文字一个半角字符的估算宽度。
+    pub mono_char: f64,
+    /// 普通文字一行的高度。
+    pub text_line: f64,
+    /// 普通文字一个半角字符的估算宽度。
+    pub text_char: f64,
+    /// 相对默认界面字号的比例。
+    pub scale: f64,
+}
+
+impl Default for Metrics {
+    fn default() -> Self {
+        Self {
+            font: BASE_FONT,
+            mono_line: 16.0,
+            mono_char: MONO_CHAR,
+            text_line: 20.0,
+            text_char: TEXT_CHAR,
+            scale: 1.0,
+        }
+    }
+}
+
+impl Metrics {
+    /// 由界面字号、正文行高和等宽行高得到估算度量。字符宽度按字号等比例放大。
+    pub fn new(font: f64, text_line: f64, code_line: f64) -> Self {
+        let scale = (font / BASE_FONT).max(0.1);
+        Self {
+            font,
+            mono_line: code_line,
+            mono_char: MONO_CHAR * scale,
+            text_line,
+            text_char: TEXT_CHAR * scale,
+            scale,
+        }
+    }
+
+    /// 从 `appearance` 中读取插件页面的度量；没有 `page` 字段（旧版 Winc）时返回 `None`。
+    ///
+    /// 界面字号在 `uiFont.size`；`page` 只有正文行高、代码字号和代码行高。Winc 先加入 `page`
+    /// 再加入 `uiFont` 时按正文行高反推字号。
+    pub fn from_appearance(appearance: &Value) -> Option<Self> {
+        let page = &appearance["page"];
+        let text_line = page["lineHeight"].as_f64().filter(|n| *n > 0.0)?;
+        let code_line = page["codeLine"].as_f64().filter(|n| *n > 0.0)?;
+        let font = appearance["uiFont"]["size"]
+            .as_f64()
+            .filter(|n| *n > 0.0)
+            .unwrap_or(text_line / TEXT_LINE_RATIO);
+        Some(Self::new(font, text_line, code_line))
+    }
+}
 
 /// `text` 占用的半角字符数，全角字符算两个。
 fn cells(text: &str) -> usize {
@@ -61,7 +127,7 @@ fn formula(source: &str) -> f64 {
     48.0 + 20.0 * source.matches(r"\\").count() as f64
 }
 
-fn markdown(source: &str, width: f64) -> f64 {
+fn markdown(source: &str, width: f64, m: &Metrics) -> f64 {
     // `$$` 之间的内容是独立公式，前后各有段落间距。
     source
         .split("$$")
@@ -73,9 +139,9 @@ fn markdown(source: &str, width: f64) -> f64 {
             part.lines()
                 .map(|line| match line.trim_start() {
                     "" => 8.0,
-                    l if l.starts_with('|') => TABLE_ROW,
-                    l if l.starts_with('#') => 36.0,
-                    l => lines(l, width / TEXT_CHAR) * 22.0,
+                    l if l.starts_with('|') => TABLE_ROW * m.scale,
+                    l if l.starts_with('#') => 36.0 * m.scale,
+                    l => lines(l, width / m.text_char) * m.text_line * 1.1,
                 })
                 .sum()
         })
@@ -83,7 +149,7 @@ fn markdown(source: &str, width: f64) -> f64 {
 }
 
 /// 表格各行的总高度。各列放不下时按比例收窄，单元格中的文字随之换行。
-fn table(node: &Value, width: f64) -> f64 {
+fn table(node: &Value, width: f64, m: &Metrics) -> f64 {
     let rows: Vec<Vec<&str>> = ["head", "body"]
         .iter()
         .flat_map(|name| node[name].as_array().into_iter().flatten())
@@ -99,10 +165,11 @@ fn table(node: &Value, width: f64) -> f64 {
                 .collect()
         })
         .collect();
+    let char_width = TABLE_CHAR * m.scale;
     let mut columns: Vec<f64> = Vec::new();
     for row in &rows {
         for (at, text) in row.iter().enumerate() {
-            let wide = cells(text) as f64 * TABLE_CHAR + TABLE_PADDING;
+            let wide = cells(text) as f64 * char_width + TABLE_PADDING;
             match columns.get_mut(at) {
                 Some(column) => *column = column.max(wide),
                 None => columns.push(wide),
@@ -118,11 +185,11 @@ fn table(node: &Value, width: f64) -> f64 {
                 .map(|(text, column)| {
                     lines(
                         text,
-                        (column * scale - TABLE_PADDING).max(TABLE_CHAR) / TABLE_CHAR,
+                        (column * scale - TABLE_PADDING).max(char_width) / char_width,
                     )
                 })
                 .fold(1.0, f64::max);
-            TABLE_ROW + TABLE_LINE * (most - 1.0)
+            (TABLE_ROW + TABLE_LINE * (most - 1.0)) * m.scale
         })
         .sum()
 }
@@ -179,47 +246,52 @@ pub fn svg_size(source: &str) -> Option<(i64, i64)> {
 
 /// `text` 按界面字号估算的宽度，略有富余。
 pub fn label(text: &str) -> f64 {
-    (text_width(text, FONT) * 1.08).ceil()
+    label_at(text, FONT)
 }
 
-fn button(node: &Value, width: f64) -> f64 {
+/// `text` 在字号 `font` 下估算的宽度，略有富余。
+fn label_at(text: &str, font: f64) -> f64 {
+    (text_width(text, font) * 1.08).ceil()
+}
+
+fn button(node: &Value, width: f64, m: &Metrics) -> f64 {
     if node["compact"] == true {
         return CONTROL;
     }
     let icon = if node["icon"].is_string() { 22.0 } else { 0.0 };
-    let text = label(node["text"].as_str().unwrap_or_default());
+    let text = label_at(node["text"].as_str().unwrap_or_default(), m.font);
     (text + icon + 28.0).max(72.0).min(width)
 }
 
 /// 宽 `width` 的控件左侧说明占的宽度，最多为整栏宽度 `row` 的 40%。
-fn caption(node: &Value, width: f64, row: f64) -> f64 {
+fn caption(node: &Value, width: f64, row: f64, m: &Metrics) -> f64 {
     match node["label"].as_str().unwrap_or_default() {
         "" => 0.0,
-        text => (label(text) + 8.0).min(row * 0.4).min(width),
+        text => (label_at(text, m.font) + 8.0).min(row * 0.4).min(width),
     }
 }
 
 /// 选项中最宽一项的宽度。
-fn widest(node: &Value) -> f64 {
+fn widest(node: &Value, m: &Metrics) -> f64 {
     let options = node["options"].as_array().into_iter().flatten();
     options
         .filter_map(Value::as_str)
-        .map(label)
+        .map(|text| label_at(text, m.font))
         .fold(0.0, f64::max)
 }
 
 /// 分段按钮每一项的宽度和一排放下的项数。
-fn segments(node: &Value, width: f64, row: f64) -> (f64, usize) {
-    let slot = (widest(node) + 24.0).max(48.0);
+fn segments(node: &Value, width: f64, row: f64, m: &Metrics) -> (f64, usize) {
+    let slot = (widest(node, m) + 24.0).max(48.0);
     let count = node["options"].as_array().map_or(1, Vec::len).max(1);
-    let room = width - caption(node, width, row);
+    let room = width - caption(node, width, row, m);
     (slot, ((room / slot) as usize).clamp(1, count))
 }
 
 /// 横排中 `node` 的自然宽度，与同排其他节点平分剩余宽度时为 `None`。
-fn natural(node: &Value, width: f64) -> Option<f64> {
+fn natural(node: &Value, width: f64, m: &Metrics) -> Option<f64> {
     let own = match node["type"].as_str().unwrap_or_default() {
-        "button" => return Some(button(node, width)),
+        "button" => return Some(button(node, width, m)),
         "image" | "svg" => number(&node["width"]).unwrap_or(width),
         "checkbox" if node["toggle"] == true => 40.0,
         "checkbox" => CONTROL,
@@ -228,25 +300,25 @@ fn natural(node: &Value, width: f64) -> Option<f64> {
         "slider" if node["vertical"] == true => 100.0,
         "slider" => 272.0,
         "select" => match node["kind"].as_str().unwrap_or("dropdown") {
-            "dropdown" => (widest(node) + 44.0).max(112.0),
+            "dropdown" => (widest(node, m) + 44.0).max(112.0),
             "buttons" => {
-                let (slot, columns) = segments(node, width, width);
+                let (slot, columns) = segments(node, width, width, m);
                 slot * columns as f64
             }
-            _ => (widest(node) + 36.0).max(80.0),
+            _ => (widest(node, m) + 36.0).max(80.0),
         },
         "input" => 200.0,
         _ => return None,
     };
-    Some((own + caption(node, width, width)).ceil().min(width))
+    Some((own + caption(node, width, width, m)).ceil().min(width))
 }
 
 /// 竖排的高度。相邻的按钮放得下时在同一排。
-fn stacked(nodes: &[Value], width: f64, gap: Option<f64>) -> f64 {
+fn stacked(nodes: &[Value], width: f64, gap: Option<f64>, m: &Metrics) -> f64 {
     let mut total = 0.0;
     let mut right: Option<f64> = None;
     for (at, node) in nodes.iter().enumerate() {
-        let wide = (node["type"] == "button").then(|| button(node, width));
+        let wide = (node["type"] == "button").then(|| button(node, width, m));
         if let (Some(used), Some(wide)) = (right, wide)
             && used + ROW_GAP + wide <= width
         {
@@ -257,16 +329,16 @@ fn stacked(nodes: &[Value], width: f64, gap: Option<f64>) -> f64 {
             let both = right.is_some() && wide.is_some();
             total += gap.unwrap_or(if both { ROW_GAP } else { COLUMN_GAP });
         }
-        total += height(node, width);
+        total += height(node, width, m);
         right = wide;
     }
     total
 }
 
 /// 横排的高度。放不下的节点换到下一排，每一排与其中最高的节点同高。
-fn side_by_side(nodes: &[Value], width: f64, gap: f64) -> f64 {
+fn side_by_side(nodes: &[Value], width: f64, gap: f64, m: &Metrics) -> f64 {
     let least = FILL.min(width);
-    let own: Vec<Option<f64>> = nodes.iter().map(|node| natural(node, width)).collect();
+    let own: Vec<Option<f64>> = nodes.iter().map(|node| natural(node, width, m)).collect();
     let mut lines: Vec<(f64, usize, usize)> = Vec::new();
     for (at, own) in own.iter().enumerate() {
         let need = own.unwrap_or(least);
@@ -284,8 +356,8 @@ fn side_by_side(nodes: &[Value], width: f64, gap: f64) -> f64 {
         let fill = least + (width - used) / fills.max(1) as f64;
         (start..end)
             .map(|at| match own[at] {
-                Some(own) => height_in(&nodes[at], own, width),
-                None => height(&nodes[at], fill),
+                Some(own) => height_in(&nodes[at], own, width, m),
+                None => height(&nodes[at], fill, m),
             })
             .fold(0.0, f64::max)
     });
@@ -293,12 +365,12 @@ fn side_by_side(nodes: &[Value], width: f64, gap: f64) -> f64 {
 }
 
 /// 输出区域中各节点的总高度。
-pub fn column(nodes: &[Value], width: f64) -> f64 {
-    stacked(nodes, width, Some(GAP))
+pub fn column(nodes: &[Value], width: f64, m: &Metrics) -> f64 {
+    stacked(nodes, width, Some(GAP), m)
 }
 
 /// 标签组的高度：标签条或分节的各标题，以及打开的子节点。
-fn tabs(node: &Value, children: &[Value], width: f64) -> f64 {
+fn tabs(node: &Value, children: &[Value], width: f64, m: &Metrics) -> f64 {
     if children.is_empty() {
         return 0.0;
     }
@@ -308,27 +380,27 @@ fn tabs(node: &Value, children: &[Value], width: f64) -> f64 {
         let open = selected.and_then(|at| children.get(at));
         return TAB * heads
             + ACCORDION_GAP * (heads - 1.0)
-            + open.map_or(0.0, |c| ACCORDION_GAP + height(c, width));
+            + open.map_or(0.0, |c| ACCORDION_GAP + height(c, width, m));
     }
     let open = &children[selected.unwrap_or(0).min(children.len() - 1)];
     let (mut left, mut strips) = (0.0, 1.0);
     for title in node["titles"].as_array().into_iter().flatten() {
-        let wide = (label(title.as_str().unwrap_or_default()) + 24.0).min(width);
+        let wide = (label_at(title.as_str().unwrap_or_default(), m.font) + 24.0).min(width);
         if left > 0.0 && left + wide > width {
             (left, strips) = (0.0, strips + 1.0);
         }
         left += wide;
     }
-    TAB * strips + COLUMN_GAP + height(open, width)
+    TAB * strips + COLUMN_GAP + height(open, width, m)
 }
 
 /// `node` 在宽度 `width` 中的高度（逻辑像素）。
-pub fn height(node: &Value, width: f64) -> f64 {
-    height_in(node, width, width)
+pub fn height(node: &Value, width: f64, m: &Metrics) -> f64 {
+    height_in(node, width, width, m)
 }
 
 /// 同 [`height`]，`node` 在宽 `row` 的横排中按内容定宽。
-fn height_in(node: &Value, width: f64, row: f64) -> f64 {
+fn height_in(node: &Value, width: f64, row: f64, m: &Metrics) -> f64 {
     let children = node["children"].as_array().map_or(&[][..], Vec::as_slice);
     match node["type"].as_str().unwrap_or_default() {
         "text" => {
@@ -343,25 +415,31 @@ fn height_in(node: &Value, width: f64, row: f64) -> f64 {
                 .collect();
             let pad = if node["tone"].is_string() { TONE } else { 0.0 };
             let text = if node["mono"] == true {
-                lines(&joined, width / MONO_CHAR) * MONO_LINE
+                lines(&joined, width / m.mono_char) * m.mono_line
             } else {
-                lines(&joined, width / TEXT_CHAR) * TEXT_LINE
+                lines(&joined, width / m.text_char) * m.text_line
             };
             text + pad
         }
-        "code" => lines(node["text"].as_str().unwrap_or_default(), width / MONO_CHAR) * 16.0 + 26.0,
-        "markdown" => markdown(node["source"].as_str().unwrap_or_default(), width),
+        "code" => {
+            lines(
+                node["text"].as_str().unwrap_or_default(),
+                width / m.mono_char,
+            ) * m.mono_line
+                + 26.0
+        }
+        "markdown" => markdown(node["source"].as_str().unwrap_or_default(), width, m),
         "math" => {
             let source = node["latex"].as_str().unwrap_or_default();
             formula(source)
         }
         "table" => {
             let caption = if node["caption"].is_string() {
-                TEXT_LINE + GAP
+                m.text_line + GAP
             } else {
                 0.0
             };
-            table(node, width) + 4.0 + caption
+            table(node, width, m) + 4.0 + caption
         }
         "image" | "svg" => picture(node, width).unwrap_or(240.0),
         "animation" => {
@@ -374,25 +452,25 @@ fn height_in(node: &Value, width: f64, row: f64) -> f64 {
         "box" => {
             let gap = node["gap"].as_f64();
             if node["direction"] == "row" {
-                side_by_side(children, width, gap.unwrap_or(ROW_GAP))
+                side_by_side(children, width, gap.unwrap_or(ROW_GAP), m)
             } else {
-                stacked(children, width, gap)
+                stacked(children, width, gap, m)
             }
         }
-        "tabs" => tabs(node, children, width),
+        "tabs" => tabs(node, children, width, m),
         "progress" => match node["text"].as_str().unwrap_or_default() {
             "" => 6.0,
-            text => lines(text, width / TEXT_CHAR) * TEXT_LINE + 12.0,
+            text => lines(text, width / m.text_char) * m.text_line + 12.0,
         },
         "input" if node["multiline"] == true => {
             let text = node["value"].as_str().unwrap_or_default();
-            let room = width - caption(node, width, row) - 16.0;
-            lines(text, room / TEXT_CHAR).clamp(3.0, 12.0) * TEXT_LINE + 4.0
+            let room = width - caption(node, width, row, m) - 16.0;
+            lines(text, room / m.text_char).clamp(3.0, 12.0) * m.text_line + 4.0
         }
         "slider" if node["vertical"] == true => 168.0 + CONTROL,
         "select" if node["kind"] == "buttons" => {
             let count = node["options"].as_array().map_or(1, Vec::len);
-            CONTROL * count.div_ceil(segments(node, width, row).1) as f64
+            CONTROL * count.div_ceil(segments(node, width, row, m).1) as f64
         }
         "select" if node["kind"] != "dropdown" => {
             CONTROL * node["options"].as_array().map_or(1, Vec::len) as f64

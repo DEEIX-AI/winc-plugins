@@ -10,6 +10,7 @@ use crate::cell::KINDS;
 use crate::env::Env;
 use crate::lang::{thousands, tr, trf};
 use crate::measure;
+use crate::measure::Metrics;
 use crate::native::{Limit, Native, NodeExt, Res, align, boxed, button, size, text};
 use crate::nodes::{Node, Span, Text};
 use crate::outputs::{LOADER_MIMES, RenderContext, render_markdown_cell, render_output};
@@ -769,6 +770,44 @@ impl Page {
         }
     }
 
+    /// 收起的代码单元格显示的一行：源码的首个非空行和总行数。
+    fn folded_label(&self, source: &str) -> String {
+        let count = thousands(source.lines().count().max(1));
+        let first = source
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or_default()
+            .trim();
+        let mut line = util::head(first, 60).to_owned();
+        if util::chars(first) > 60 {
+            line.push('…');
+        }
+        trf("foldedCode", &[("line", &line), ("count", &count)])
+    }
+
+    /// 收起或展开代码单元格的源码；收起时保留输出，不可编辑的源码本就没有编辑器。
+    pub fn fold_code(&mut self, env: &mut Env, key: &str, folded: bool) {
+        let editable_code = self
+            .book()
+            .cell(key)
+            .is_some_and(|c| c.kind == "code" && editable("code", &c.source));
+        if editable_code {
+            if folded {
+                self.editors = self.editors.saturating_sub(1);
+            } else {
+                self.editors += 1;
+            }
+        }
+        self.book_mut().set_source_hidden(key, folded);
+        if folded {
+            self.editing.remove(key);
+            self.folded.insert(key.to_owned());
+        } else {
+            self.folded.remove(key);
+        }
+        self.replace(env, key);
+    }
+
     pub fn replace(&mut self, env: &mut Env, key: &str) {
         let Some(cell) = self.book().cell(key) else {
             return;
@@ -818,6 +857,22 @@ impl Page {
         let Some(cell) = self.book().cell(key) else {
             return actions;
         };
+        if self.book().cells[..index].iter().any(|c| c.kind == "code") {
+            actions.push("runAbove");
+        }
+        if self.book().cells[index + 1..]
+            .iter()
+            .any(|c| c.kind == "code")
+        {
+            actions.push("runBelow");
+        }
+        if cell.kind == "code" && (self.folded.contains(key) || cell.source.lines().count() > 1) {
+            actions.push(if self.folded.contains(key) {
+                "unfoldCode"
+            } else {
+                "foldCode"
+            });
+        }
         if cell.kind == "code" {
             let has_outputs = self.live_has_outputs(key);
             if has_outputs {
@@ -949,8 +1004,18 @@ impl Page {
         }
         let mut card = boxed(Vec::new())
             .with("id", self.name(key, "cell"))
-            .with("gap", 6);
-        let body = if !editable(&kind, &source) {
+            .with("gap", 10);
+        let body = if kind == "code" && self.folded.contains(key) {
+            let id = self.control(key, "unfoldCode");
+            row(vec![
+                button(&id, tr("unfoldCode"))
+                    .with("compact", true)
+                    .with("subtle", true),
+                text(&self.folded_label(&source))
+                    .with("mono", true)
+                    .with("muted", true),
+            ])
+        } else if !editable(&kind, &source) {
             boxed(vec![
                 text(tr("sourceLimit")).with("tone", "warning"),
                 text(&clip(&source, 2000)).with("mono", true),
@@ -1216,7 +1281,8 @@ impl Page {
                 }
             }
         }
-        let need = measure::column(&children, self.column()) + hidden as f64 * 16.0;
+        let need = measure::column(&children, self.column(), &env.metrics)
+            + hidden as f64 * env.metrics.mono_line;
         let node = boxed(children)
             .with("id", self.name(key, "tail"))
             .with("gap", 0);
@@ -1234,12 +1300,13 @@ impl Page {
     }
 
     /// 采用页面内容一栏的新宽度，重绘因此放不下或重新放得下的输出。
-    pub fn set_width(&mut self, width: f64) {
+    pub fn set_width(&mut self, width: f64, metrics: &Metrics) {
         let before = self.column();
         self.width = width;
         let after = self.column();
         let clipped = |key: &str, nodes: &[Value], column: f64| {
-            (measure::column(nodes, column) + measure::PAD).ceil() as i64 > self.row_height(key)
+            (measure::column(nodes, column, metrics) + measure::PAD).ceil() as i64
+                > self.row_height(key)
         };
         let keys = self
             .native
@@ -1248,6 +1315,28 @@ impl Page {
             .map(|(key, _)| key.clone())
             .collect();
         self.changed(keys);
+    }
+
+    /// 界面字号或行高变化后，丢弃按旧度量算出的输出高度并重绘当前页面。
+    /// 正在运行的单元格保留当前高度，等它们结束后再按新度量计算。
+    pub fn retune_fonts(&mut self, env: &mut Env) {
+        let keys: Vec<String> = self
+            .book()
+            .cells
+            .iter()
+            .map(|cell| cell.key.clone())
+            .filter(|key| !self.session.running.contains(key))
+            .collect();
+        for key in keys {
+            self.heights.remove(&key);
+            self.asked.remove(&key);
+            self.growing.remove(&key);
+            self.opening.remove(&key);
+            self.grown.remove(&key);
+            self.tails.remove(&key);
+        }
+        let start = self.start;
+        self.show_or_fail(env, start, false, None);
     }
 
     /// 单元格输出一行的高度。
@@ -1320,10 +1409,11 @@ impl Page {
             return row(vec![self.marker(key, height)]).with("id", id);
         }
         let column = self.column();
+        let metrics = &env.metrics;
         let mut need = need.max(measure::PAD);
         if asking {
             let input = self.input_node();
-            let room = measure::height(&input, column);
+            let room = measure::height(&input, column, metrics);
             need += room + measure::GAP;
             children.push(input);
             // 输入框始终完整可见，回答之后区域保持这个高度。
@@ -1346,6 +1436,7 @@ impl Page {
         let mut region = boxed(children)
             .with("id", self.name(key, "history"))
             .with("style", "surface")
+            .with("scroll", "contain")
             .with("gap", measure::GAP)
             .with("maxHeight", height);
         if stream && self.session.running.contains(key) || asking {
@@ -1508,7 +1599,7 @@ impl Page {
         let (top, end) = self.output_controls(key, hidden, start, end < count);
         align(&mut nodes);
         let mut children: Vec<Value> = top.into_iter().chain(nodes).chain(end).collect();
-        let mut need = measure::column(&children, self.column()) + measure::PAD;
+        let mut need = measure::column(&children, self.column(), &env.metrics) + measure::PAD;
         if streaming && let Some(item) = &last_item {
             let (tail, room) = self.stream_tail(env, key, item);
             if let Some(id) = collector {

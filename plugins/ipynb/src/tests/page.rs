@@ -121,6 +121,33 @@ fn a_failed_dependency_stops_the_queue_and_run_all_repeats_finished_cells() {
 }
 
 #[test]
+fn folding_writes_jupyter_metadata_and_unfolding_leaves_the_file_unchanged() {
+    let raw = json!({
+        "cells": [{
+            "cell_type": "code", "execution_count": null, "id": "x",
+            "metadata": {"tags": ["t"]}, "outputs": [],
+            "source": ["a = 1\n", "b = 2"]
+        }],
+        "metadata": {}, "nbformat": 4, "nbformat_minor": 5
+    })
+    .to_string();
+    let mut page = page(&raw);
+    let (mut env, _) = env_with(json!({}));
+    page.show(&mut env, 0, true, false, None).unwrap();
+    choose(&mut page, &mut env, "x", "foldCode", 1);
+    let folded = saved_json(&mut page);
+    assert_eq!(
+        folded["cells"][0]["metadata"]["jupyter"]["source_hidden"],
+        true
+    );
+    assert_eq!(folded["cells"][0]["metadata"]["tags"], json!(["t"]));
+
+    let unfold = json!(page.name("x", "unfoldCode"));
+    page.event(&mut env, "winc/click", &json!({"id": unfold, "version": 2}));
+    assert_eq!(saved_bytes(&mut page), raw.as_bytes());
+}
+
+#[test]
 fn a_cancelled_queue_keeps_waiting_outputs_and_execution_counts() {
     for action in ["interrupt", "restart"] {
         let mut page = page(RAW);
@@ -658,4 +685,60 @@ fn a_variable_probe_cannot_finish_a_cell_or_split_run_all() {
     assert_eq!(tree["items"][0]["detail"], "int · 2");
     let page = &server.pages[&4];
     assert_eq!(page.prompt(page.book().cell("x").unwrap()), "1");
+}
+
+/// 一段带已保存的 4 行 stdout 的 notebook。
+fn four_line_notebook() -> String {
+    json!({
+        "nbformat": 4,
+        "nbformat_minor": 5,
+        "metadata": {},
+        "cells": [{
+            "id": "c",
+            "cell_type": "code",
+            "metadata": {},
+            "execution_count": 1,
+            "source": "print('line')",
+            "outputs": [{
+                "output_type": "stream",
+                "name": "stdout",
+                "text": "line 1\nline 2\nline 3\nline 4\n"
+            }]
+        }]
+    })
+    .to_string()
+}
+
+fn page_appearance(size: f64, line: f64, code_line: f64) -> Value {
+    json!({"dark": false, "colors": {}, "font": {"size": 12.0, "lineHeight": 18.0},
+        "uiFont": {"size": size},
+        "page": {"lineHeight": line, "codeSize": size * 0.85, "codeLine": code_line}})
+}
+
+/// 界面字号改变后，已完成的输出按新行高重新计算高度。
+#[test]
+fn appearance_change_recomputes_the_output_height() {
+    let raw = four_line_notebook();
+    let (mut env, rec) = env();
+    let mut page = page(&raw);
+    page.show(&mut env, 0, true, false, None).unwrap();
+    let id = page.name("c", "history");
+    let nodes = rec.last_render();
+    let before = find(&nodes, &id).expect("the output region is rendered");
+    assert_eq!(before["style"], "surface");
+    // 默认界面字号 13：4 × 16px，加上 surface 上下各 8px 的内边距。
+    assert_eq!(before["maxHeight"], 80);
+
+    let mut server = Server::new(env);
+    server.pages.insert(4, page);
+    server.handle(notification(
+        "winc/appearanceChanged",
+        page_appearance(18.0, 28.0, 22.0),
+    ));
+    let nodes = rec.last_render();
+    let after = find(&nodes, &id).expect("the output region is re-rendered");
+    assert_eq!(after["style"], "surface");
+    assert_eq!(after["scroll"], "contain");
+    assert_eq!(after["maxHeight"], 104);
+    assert!(after.get("anchor").is_none());
 }

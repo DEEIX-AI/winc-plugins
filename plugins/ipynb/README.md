@@ -36,9 +36,14 @@ notebook, or use **Open With** to switch between the notebook page and the text 
   cell failed, and an amber dot means the code changed after this output.
 - Shift+Enter or Cmd+Enter (Ctrl+Enter outside macOS) runs the cell and moves on to the next one.
   A code cell is added at the end if needed.
-- The menu to the right of a cell adds, moves, converts or deletes cells, and copies, collapses or
-  clears output. Deleted cells and cleared outputs can be restored from the menu or below the last
-  cell. Changing the type asks first if it would remove output or attachments.
+- The menu to the right of a cell adds, moves, converts or deletes cells, copies, collapses or
+  clears output, and runs all code cells above it or from it downward. Running downward includes
+  the cell itself, as in Jupyter; running upward does not. A code cell with more than one line can
+  also be collapsed to its first line; its output stays visible and the button next to the line
+  expands it again. The collapsed state is saved in the cell's `metadata.jupyter.source_hidden`,
+  so the notebook opens the same way in Winc and JupyterLab. Deleted cells and cleared outputs can
+  be restored from the menu or below the last cell. Changing the type asks first if it would remove
+  output or attachments.
 - Outputs have a fixed height. The first output of a cell sets it, later runs of the same code keep
   it, and longer results scroll inside. Click the icon beside the output to expand or shrink it.
 - **Run all** shows every Markdown cell as a preview and skips cells that are already waiting. The queue stops when a cell fails and the page

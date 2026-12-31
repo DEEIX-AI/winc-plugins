@@ -13,6 +13,7 @@ use crate::kernel::spec::Spec;
 use crate::kernel::{self, Launch, Transport};
 use crate::lang::{tr, trf};
 use crate::link::Link;
+use crate::measure::Metrics;
 use crate::native::Images;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
@@ -169,6 +170,8 @@ pub type KernelFactory = Box<dyn FnMut(u64, u64, Launch) -> Box<dyn Transport>>;
 pub struct Env {
     pub link: Rc<dyn Link>,
     pub caps: Caps,
+    /// 插件页面当前的界面字号与行高，来自 Winc 的 `appearance.uiFont` 与 `appearance.page`。
+    pub metrics: Metrics,
     pub images: Images,
     /// 编辑器中获得焦点的 notebook 的标签页。
     pub active: Option<u64>,
@@ -191,6 +194,7 @@ impl Env {
             images: Images::new(link.clone()),
             link,
             caps: Caps::default(),
+            metrics: Metrics::default(),
             active: None,
             pending: HashMap::new(),
             spawn_kernel,
