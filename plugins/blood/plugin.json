@@ -5,7 +5,7 @@
   "license": "MIT",
   "id": "winc.blood",
   "name": "%plugin.name%",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "categories": ["languages"],
@@ -332,6 +332,15 @@
           "lldb-vscode-14"
         ],
         "envFormat": "list",
+        "terminalArguments": {
+          "default": {
+            "initCommands": [
+              "settings set target.input-path ${terminal}",
+              "settings set target.output-path ${terminal}",
+              "settings set target.error-path ${terminal}"
+            ]
+          }
+        },
         "program": "~/.cache/winc-blood/debug/program",
         "arguments": {
           "program": "~/.cache/winc-blood/debug/program",

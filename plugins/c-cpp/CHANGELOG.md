@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+
+- Read input of a debugged program from a terminal tab. Needs Winc 0.4.408 or later, and LLDB 23 or newer on Windows.
+
 ## 1.2.1
 
 - List this plugin under `languages`, `debuggers`, `snippets` in the Winc plugin catalog.
