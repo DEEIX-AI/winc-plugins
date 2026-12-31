@@ -109,6 +109,22 @@ pub(crate) fn kill_child(child: &mut Child) {
     let _ = child.wait();
 }
 
+/// Starts a shell that kills the process group `agent` when its input ends without a line, as
+/// when this process is killed.
+#[cfg(unix)]
+fn guard(agent: u32) -> Option<Child> {
+    use std::os::unix::process::CommandExt;
+    Command::new("/bin/sh")
+        .args(["-c", "read -r _ || kill -9 \"-$1\"", "sh"])
+        .arg(agent.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .ok()
+}
+
 /// An error object of a JSON-RPC reply.
 #[derive(Debug, Clone)]
 pub struct AcpError {
@@ -174,6 +190,8 @@ pub struct Connection {
     pending: Mutex<HashMap<u64, Waiting>>,
     stopped: AtomicBool,
     errors: Mutex<String>,
+    #[cfg(unix)]
+    guard: Mutex<Option<Child>>,
 }
 
 impl Connection {
@@ -203,6 +221,8 @@ impl Connection {
             command.creation_flags(0x0800_0000);
         }
         let mut child = command.spawn()?;
+        #[cfg(unix)]
+        let guard = guard(child.id());
         let mut stdin = child.stdin.take();
         if let Some(pipe) = stdin.as_mut().filter(|_| !launch.input.is_empty()) {
             let _ = pipe.write_all(launch.input.as_bytes());
@@ -219,6 +239,8 @@ impl Connection {
             pending: Mutex::default(),
             stopped: AtomicBool::new(false),
             errors: Mutex::default(),
+            #[cfg(unix)]
+            guard: Mutex::new(guard),
         });
         let reader = conn.clone();
         thread::spawn(move || {
@@ -315,6 +337,21 @@ impl Connection {
         {
             kill_child(&mut child);
         }
+        self.dismiss_guard();
+    }
+
+    /// Ends the guard without killing the process group of the agent.
+    fn dismiss_guard(&self) {
+        #[cfg(unix)]
+        if let Some(mut guard) = (self.guard.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            if let Some(mut pipe) = guard.stdin.take() {
+                let _ = pipe.write_all(b"\n");
+            }
+            let _ = guard.wait();
+        }
     }
 
     fn write(&self, message: &Value) -> Result<(), AcpError> {
@@ -389,6 +426,7 @@ impl Connection {
             thread::sleep(Duration::from_millis(20));
         }
         self.clear_pending();
+        self.dismiss_guard();
     }
 
     /// [`Connection::end`] on a thread of its own.
