@@ -29,7 +29,7 @@ pub fn pick(ctx: &Ctx) {
             (&[], true),
         );
         match reply {
-            Ok(paths) if !paths.is_empty() => dropped(ctx, &paths),
+            Ok(paths) if !paths.is_empty() => dropped(ctx, &Workspace::local(""), &paths),
             Ok(_) => {}
             Err(error) => winc::notify(
                 &ctx.host,
@@ -51,17 +51,17 @@ pub fn pick(ctx: &Ctx) {
     if let Ok(Some(text)) = reply {
         let text = text.trim().trim_matches(['"', '\'']);
         if !text.is_empty() {
-            dropped(ctx, &[root.join(text)]);
+            dropped(ctx, &Workspace::local(""), &[root.join(text)]);
         }
     }
 }
 
 /// Attaches the images dropped on the panel or the input and adds dropped text files to the
 /// message. The text gets the names of the files, and the relative paths of other items.
-pub fn dropped(ctx: &Ctx, paths: &[String]) {
+pub fn dropped(ctx: &Ctx, place: &Workspace, paths: &[String]) {
     let root = ctx.lock().workspace.clone();
     let (files, images): (Vec<String>, Vec<String>) =
-        match root.as_ref().filter(|w| w.host.is_none()) {
+        match root.as_ref().filter(|w| w.host == place.host) {
             Some(_) => {
                 let (images, files): (Vec<_>, Vec<_>) =
                     paths.iter().cloned().partition(|path| is_image(path));
@@ -70,7 +70,7 @@ pub fn dropped(ctx: &Ctx, paths: &[String]) {
             None => (Vec::new(), paths.to_vec()),
         };
     if !images.is_empty() && accepts(ctx) {
-        attach_all(ctx, &Workspace::local(""), &images);
+        attach_all(ctx, place, &images);
     }
     let named = match root {
         Some(root) if !files.is_empty() => context::add_files(ctx, &root, &files),

@@ -148,9 +148,9 @@ more.
 
 When the agent says it accepts images, an attach button appears left of the dropdowns beside
 **Send**. There are four ways to attach an image. Paste an image from the clipboard into the
-input. Drag image files from the file manager or the file tree onto the input. When the folder is on this
-machine, text files that you drop there are added like code, and other items add their path to the
-text, relative to the folder.
+input. Drag image files from the file manager or the file tree onto the input. Text files of the machine
+that holds the folder are added like code when you drop them there, and other items add their path to
+the text, relative to the folder. Files of an SSH host need a Winc version after 0.4.0.
 Choose the attach
 button to open the file chooser for PNG, JPEG, GIF and WebP files, where several files can be
 chosen. Or right-click an image file in the file tree, or its tab, and choose **Attach to Agent
