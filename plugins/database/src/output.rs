@@ -9,7 +9,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
-use winc_plugin::Host;
+use winc_plugin::{Host, has};
 
 /// The page of a query result.
 pub const RESULT: &str = "result";
@@ -159,8 +159,17 @@ impl Link {
                 return alarm(&self.host, &text);
             }
         };
+        let path = path.to_string_lossy().into_owned();
+        if has(
+            &self.host.init().capabilities()["fields"]["winc/openFile"],
+            "beside",
+        ) {
+            let params = json!({"path":path,"beside":true});
+            self.host.notify("winc/openFile", params);
+            return self.leave_result();
+        }
         self.command("nextPane", move |link, split| {
-            let params = json!({"path":path.to_string_lossy()});
+            let params = json!({"path":path});
             link.host.notify("winc/openFile", params);
             if split {
                 link.leave_result();

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- Open the result page beside the query at once. Needs Winc 0.4.408 or later.
+
 ## 1.0.0
 
 - Open `*.db`, `*.db3`, `*.sqlite`, `*.sqlite3`, `*.s3db` and `*.sl3` files read-only in a Winc
