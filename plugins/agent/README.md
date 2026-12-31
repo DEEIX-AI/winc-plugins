@@ -57,9 +57,8 @@ the chat adds a notice that the agent starts a new chat and cannot see the messa
 
 ## Messages and commands
 
-While the agent has not sent anything yet, between its tool calls and whenever it goes quiet during
-a reply, the chat ends with a **Thinking** line with moving dots. It disappears as soon as text or
-a tool call arrives. Thoughts of the agent keep their own collapsible entry. While a thought is the
+While the agent works, the chat ends with a **Thinking** line. It stays while a reply arrives and
+goes away during a tool call and at the end of the turn. Thoughts of the agent keep their own collapsible entry. While a thought is the
 last entry and still streaming, its title is **Thinking** with moving dots in place of the line,
 and afterwards it reads **Thought**. The working line sits above any queued messages, so the
 queue stays last.

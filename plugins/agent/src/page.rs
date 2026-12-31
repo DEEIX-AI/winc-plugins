@@ -31,10 +31,9 @@ use crate::text::*;
 use crate::winc;
 
 use self::background::message_parts;
-pub use self::chat::{animating, tick_node, unused};
+pub use self::chat::{animating, tick_node, unused, working_line};
 use self::chat::{
     center_shown, chat_compact, chat_empty, chat_id, chat_node, text_node, thinking_node,
-    working_line,
 };
 pub use self::chat::{show_earlier, show_latest};
 pub use self::composer::{BYPASS, bypass_entry};

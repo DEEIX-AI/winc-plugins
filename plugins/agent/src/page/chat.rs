@@ -278,12 +278,9 @@ pub(super) fn chat_id(state: &State) -> String {
 }
 
 /// Whether the working line shows at the end of the chat.
-pub(super) fn working_line(state: &State) -> bool {
-    if state.concise() {
-        let writing = !state.quiet && matches!(state.items.last(), Some(Item::Agent { .. }));
-        return state.prompting && !writing && !state.waiting_approval();
-    }
-    state.viewing.is_none() && state.prompting && state.quiet && streaming_thought(state).is_none()
+pub fn working_line(state: &State) -> bool {
+    let row = state.tool_active() || streaming_thought(state).is_some();
+    state.prompting && !state.waiting_approval() && (state.concise() || !row)
 }
 
 /// The tool call that the concise view names while the agent works: the last one of the turn that

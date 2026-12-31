@@ -1,7 +1,6 @@
 //! The permission requests of the agent.
 
 use std::sync::mpsc::{Receiver, channel};
-use std::time::Instant;
 
 use serde_json::{Value, json};
 
@@ -73,6 +72,7 @@ pub fn ask(ctx: &Ctx, request: &Value, params: &Value) -> Result<Asked, AcpError
         let Some(owner) = state.owner_of(&params["sessionId"]) else {
             return Err(AcpError::new(acp::INVALID_PARAMS, "Unknown session."));
         };
+        let line = page::working_line(&state);
         let (at, created) = state.report_tool(owner, report);
         let approved = approval(&state.tools[at].kind, &options).filter(|_| state.bypass);
         if approved.is_some() {
@@ -86,8 +86,8 @@ pub fn ask(ctx: &Ctx, request: &Value, params: &Value) -> Result<Asked, AcpError
         }
         // The card shows at the end of the view of another session.
         let elsewhere = owner != state.viewing;
-        state.last_activity = Instant::now();
-        let dirty = if std::mem::take(&mut state.quiet) || created || elsewhere || state.concise() {
+        let moved = page::working_line(&state) != line;
+        let dirty = if moved || created || elsewhere || state.concise() {
             Dirty::Chat
         } else {
             Dirty::Tool(at)
