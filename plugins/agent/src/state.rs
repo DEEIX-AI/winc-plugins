@@ -14,11 +14,14 @@ use crate::acp::{
     ToolReport,
 };
 use crate::agents::{AgentInfo, DEFAULT_AGENT};
+use crate::ask::Question;
 use crate::chats::Chats;
 use crate::pictures::{Pic, Pictures};
 use crate::review::{Before, Change};
 use crate::store::{Custom, Memory};
-use crate::subagents::{Owner, Subagent};
+pub use crate::subagents::Owner;
+use crate::subagents::Subagent;
+use crate::text::{STATUS_ANSWER, STATUS_APPROVAL};
 use crate::winc::Position;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -459,6 +462,8 @@ pub struct State {
     pub turn: u64,
     /// The index in `tools` of the first tool call of the running turn.
     pub turn_tools: usize,
+    /// The questions of the agent that wait for the user.
+    pub questions: Vec<Question>,
     /// The message that the agent suggests to send next.
     pub suggestion: Option<String>,
     /// The messages typed during a turn, in the order they are sent.
@@ -554,6 +559,7 @@ impl State {
             prompting: false,
             turn: 0,
             turn_tools: 0,
+            questions: Vec::new(),
             suggestion: None,
             queue: Vec::new(),
             send_now: None,
@@ -806,9 +812,15 @@ impl State {
         self.settings.concise && self.viewing.is_none()
     }
 
-    /// Whether a permission request waits for the user.
-    pub fn waiting_approval(&self) -> bool {
-        self.tools.iter().any(|tool| tool.prompt.is_some())
+    /// The name of the text that says what the agent waits for, `None` when it does not wait for
+    /// the user.
+    pub fn waiting(&self) -> Option<&'static str> {
+        if self.tools.iter().any(|tool| tool.prompt.is_some()) {
+            Some(STATUS_APPROVAL)
+        } else {
+            let asks = self.questions.iter().any(|question| question.blocks);
+            asks.then_some(STATUS_ANSWER)
+        }
     }
 
     /// Whether the chat shows messages or tool calls of the agent or the user.
@@ -910,9 +922,12 @@ impl State {
         self.pictures.retain(|key| used.contains(key));
     }
 
-    /// Takes the requests of a session that wait for the user and marks them cancelled. Its tool
+    /// Takes the requests of a session that wait for the user and marks them cancelled. The
+    /// questions that its agent waits for are cancelled at once. Its tool
     /// calls that have not finished are marked cancelled too.
     pub fn take_waiting(&mut self, owner: Owner) -> Vec<Sender<Option<String>>> {
+        self.questions
+            .retain(|question| question.owner != owner || !question.blocks);
         let mut waiting = Vec::new();
         for tool in self.tools.iter_mut().filter(|tool| tool.owner == owner) {
             waiting.extend(tool.prompt.take().map(|prompt| prompt.answer));

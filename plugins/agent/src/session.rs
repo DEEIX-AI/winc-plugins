@@ -12,6 +12,7 @@ use winc_plugin::Cancel;
 use crate::acp::AuthKind;
 use crate::acp::{self, AUTH_REQUIRED, AcpError, Choice, Connection, Incoming, METHOD_NOT_FOUND};
 use crate::agents::{self, AgentInfo};
+use crate::ask;
 use crate::attach;
 use crate::chats;
 use crate::context;
@@ -235,6 +236,7 @@ fn establish(
                     "terminal": true,
                     "auth": {"terminal": true},
                     "subagents": {},
+                    "elicitation": {"form": {}},
                     "session": {"promptSuggestions": {}},
                 },
                 "clientInfo": {
@@ -1411,6 +1413,7 @@ fn incoming(ctx: &Ctx, generation: u64, conn: &Arc<Connection>, message: Incomin
                 update(ctx, generation, &params);
             } else if method == "$/cancel_request" {
                 permission::withdraw(ctx, generation, &params["requestId"]);
+                ask::withdraw(ctx, generation, &params["requestId"]);
             }
         }
         Incoming::Request { id, method, params } => {
@@ -1421,8 +1424,13 @@ fn incoming(ctx: &Ctx, generation: u64, conn: &Arc<Connection>, message: Incomin
             // The next message of the agent may withdraw the request.
             let asked = (method == "session/request_permission")
                 .then(|| permission::ask(ctx, &id, &params));
+            let question = (method == "elicitation/create").then(|| ask::ask(ctx, &id, &params));
             let (ctx, conn) = (ctx.clone(), conn.clone());
             thread::spawn(move || {
+                if let Some(question) = question {
+                    conn.respond(&id, question.map(|reply| ask::answer(&reply)));
+                    return;
+                }
                 if let Some(asked) = asked {
                     conn.respond(&id, asked.map(|asked| permission::answer(&ctx, &asked)));
                     return;

@@ -281,8 +281,9 @@ fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
                 ),
             );
         }
-        let key = if state.prompting && state.waiting_approval() {
-            STATUS_APPROVAL
+        let waiting = state.waiting().filter(|_| state.prompting);
+        let key = if let Some(waiting) = waiting {
+            waiting
         } else if state.prompting {
             UI_PLACEHOLDER_QUEUE
         } else if state.commands.is_empty() {

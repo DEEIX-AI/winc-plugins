@@ -14,7 +14,7 @@ use crate::review;
 use crate::session;
 use crate::state::{Ctx, Dirty, HistoryEntry, Phase, State, Workspace, answer_cancelled};
 use crate::store::{Memory, OpenTab, OpenTabs};
-use crate::text::STATUS_APPROVAL_ITEM;
+use crate::text::STATUS_WAITING_ITEM;
 use crate::winc;
 
 /// The most chats, which is the most tabs that Winc shows in one row of titles.
@@ -275,15 +275,19 @@ pub fn holder(ctx: &Ctx, id: &str) -> Option<usize> {
 pub fn publish(ctx: &Ctx) {
     let (id, label) = {
         let state = ctx.lock();
-        let waiting = state.waiting_approval();
+        let waiting = state.waiting();
         let stuck = matches!(state.phase, Phase::NeedAuth | Phase::Failed(_));
         let label = Label {
             title: page::shown_title(&state).map(str::to_owned),
             working: state.working() || matches!(state.phase, Phase::Working(_)),
-            look: waiting || stuck || (state.unseen && !state.prompting),
-            waiting: waiting.then(|| {
+            look: waiting.is_some() || stuck || (state.unseen && !state.prompting),
+            waiting: waiting.map(|waiting| {
                 let agent = crate::agents::find(&state.agents, &state.provider);
-                ctx.format(STATUS_APPROVAL_ITEM, &[("agent", &agent.name)])
+                let status = ctx.tr(waiting);
+                ctx.format(
+                    STATUS_WAITING_ITEM,
+                    &[("agent", &agent.name), ("status", &status)],
+                )
             }),
             session: held(&state).cloned(),
         };

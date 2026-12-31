@@ -1,5 +1,6 @@
 //! The nodes of the Agent page and the messages that draw and update them.
 
+mod ask;
 mod background;
 mod chat;
 mod composer;
@@ -30,6 +31,7 @@ use crate::store::Custom;
 use crate::text::*;
 use crate::winc;
 
+use self::ask::ask_node;
 use self::background::message_parts;
 pub use self::chat::{animating, tick_node, unused, working_line};
 use self::chat::{
@@ -230,10 +232,10 @@ pub fn focus_input(ctx: &Ctx) {
     touch(ctx, &[]);
 }
 
-/// Brings the newest part of the chat back when a new request waits for approval.
+/// Brings the newest part of the chat back when a new request waits for the user.
 fn show_waiting(ctx: &Ctx) {
     let mut state = ctx.lock();
-    let waiting = state.waiting_approval();
+    let waiting = state.waiting().is_some();
     let new = !std::mem::replace(&mut state.waiting_shown, waiting) && waiting;
     if new && state.shown_end.take().is_some() {
         state.dirty.push(Dirty::Chat);
