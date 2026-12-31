@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0
+
+- **Run all above** and **Run all below** in the menu of a cell run the code cells before it, or the
+  cell and the ones after it.
+- **Collapse code** in the menu shows only the first line of a code cell. The state is saved in the
+  notebook, and JupyterLab shows the cell the same way.
+- Output regions follow the interface font size, so long text is no longer cut off at larger sizes.
+  Scrolling an output to its end no longer moves the page. Both need a Winc version after 0.4.0.
+- There is more space between the code and the output of a cell.
+
 ## 1.2.0
 
 - The output of a cell has a background and padding.

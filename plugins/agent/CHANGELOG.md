@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.0
+
+- **Up** in the empty input brings back your last message, and again the ones before it. **Down** goes to the newer ones and back to the empty input.
+- Custom agents have an **Environment** box that takes one `KEY=VALUE` per line. The variables also reach agents in SSH, WSL and Docker workspaces.
+- Drag files from a folder on an SSH host onto the input to add them. This needs a Winc version after 0.4.0.
+- Agents end together with Winc on macOS and Linux, also when Winc ends the plugin at once.
+
 ## 1.7.0
 
 - Guide a running reply. **Add to the current reply** on a queued message gives it to the agent without stopping the work. Claude, Codex and OpenCode support this.
