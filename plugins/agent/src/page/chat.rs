@@ -171,10 +171,15 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
             calls = true;
             continue;
         }
-        if let Item::User(text) = item
-            && let Some(parts) = message_parts(ctx, index, text)
+        let parts = match item {
+            Item::User(text) => message_parts(ctx, index, text),
+            _ => None,
+        };
+        // A message with only reports of background tasks is not from the user.
+        if let Some(parts) = &parts
+            && !parts.iter().any(|part| part["type"] == "markdown")
         {
-            children.extend(parts);
+            children.extend_from_slice(parts);
             calls = false;
             continue;
         }
@@ -182,8 +187,10 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
             Item::User(_) | Item::Context(_) | Item::Image { user: true, .. } => {
                 let mut inside = Vec::new();
                 if let Item::User(text) = item {
-                    if !text.is_empty() {
-                        inside.push(json!({"type": "text", "text": clip(text, MAX_TEXT)}));
+                    match parts {
+                        Some(parts) => inside = parts,
+                        None if text.is_empty() => {}
+                        None => inside.push(json!({"type": "text", "text": clip(text, MAX_TEXT)})),
                     }
                 } else {
                     at -= 1;
@@ -203,7 +210,7 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
                     }
                     at += 1;
                 }
-                json!({"type": "box", "style": "surface", "gap": 6, "children": inside})
+                json!({"type": "box", "style": "card", "gap": 6, "children": inside})
             }
             Item::Agent { text, .. } if text.trim().is_empty() => continue,
             Item::Task { text, .. } if text.trim().is_empty() => continue,
