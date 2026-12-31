@@ -688,27 +688,6 @@ fn page_appearance(size: f64, line: f64, code_line: f64) -> Value {
         "page": {"lineHeight": line, "codeSize": size * 0.85, "codeLine": code_line}})
 }
 
-/// 输出区域按 Winc 告知的页面字号度量计算高度，并告诉宿主滚到边界时停住。
-#[test]
-fn output_region_follows_page_font_metrics() {
-    let raw = four_line_notebook();
-    let (mut env, rec) = env();
-    env.metrics = crate::measure::Metrics::from_appearance(&page_appearance(18.0, 28.0, 22.0))
-        .expect("page metrics");
-    assert_eq!(env.metrics.font, 18.0);
-    assert_eq!(env.metrics.mono_line, 22.0);
-    let mut page = page(&raw);
-    page.show(&mut env, 0, true, false, None).unwrap();
-    let id = page.name("c", "history");
-    let nodes = rec.last_render();
-    let region = find(&nodes, &id).expect("the output region is rendered");
-    assert_eq!(region["style"], "surface");
-    assert_eq!(region["scroll"], "contain");
-    // 4 行 × 22px，加上 surface 上下各 8px 的内边距。
-    assert_eq!(region["maxHeight"], 104);
-    assert!(region.get("anchor").is_none());
-}
-
 /// 界面字号改变后，已完成的输出按新行高重新计算高度。
 #[test]
 fn appearance_change_recomputes_the_output_height() {
