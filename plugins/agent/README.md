@@ -266,15 +266,18 @@ CLI and your custom agents.
 
 Choose **Add custom…** to run a command of your own. It must speak the Agent Client Protocol on
 standard input and output. The panel shows a setup view with a **Command** box, an **Arguments** box
-that takes one argument per line, and a **Name** box. Without a name, the agent is called like the
-file of its command. **Save** stays dimmed while the command is empty and starts a new agent.
-You can add as many as you like. They show in the picker and match the search like the others, and
-are kept in the data folder of the plugin.
+that takes one argument per line, an **Environment** box that takes one `KEY=VALUE` per line, and a
+**Name** box. Without a name, the agent is called like the file of its command. **Save** stays
+dimmed while the command is empty and starts a new agent. You can add as many as you like. They
+show in the picker and match the search like the others, and are kept in the data folder of the
+plugin. The environment variables go to the agent process on this machine and in SSH, WSL and
+Docker workspaces; blank and invalid lines are left out, and a later name overrides an earlier one.
 
 An empty chat shows the command as a muted line. The **Edit** button in the picker, and below the
 command while the agent does not run, brings the setup view back. A new name keeps the chats, the
-history and the chosen model. A new command starts the agent of the chat you are in again and ends
-that chat, as the note says. Other chats with the agent use it the next time they connect.
+history and the chosen model. A different command, arguments or environment starts the agent of the
+chat you are in again and ends that chat, as the note says. Other chats with the agent use it the
+next time they connect.
 **Remove** first asks, then forgets the agent and its history in the plugin and ends its chats.
 
 ### MCP servers

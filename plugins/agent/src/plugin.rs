@@ -269,6 +269,11 @@ impl Handler for Agent {
                     custom.args = params["value"].as_str().unwrap_or_default().to_owned();
                 }
             }
+            "winc/input" if params["id"] == page::CUSTOM_ENV => {
+                if let Some(custom) = &mut ctx.lock().custom_draft {
+                    custom.env = params["value"].as_str().unwrap_or_default().to_owned();
+                }
+            }
             "winc/input" if params["id"] == page::CUSTOM_NAME => {
                 if let Some(custom) = &mut ctx.lock().custom_draft {
                     custom.name = params["value"].as_str().unwrap_or_default().to_owned();

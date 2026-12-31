@@ -587,9 +587,41 @@ pub fn custom_launch(custom: &Custom) -> Launch {
             .filter(|line| !line.is_empty())
             .map(str::to_owned)
             .collect(),
-        env: Vec::new(),
+        env: custom_env(&custom.env),
         input: String::new(),
     }
+}
+
+/// The environment variables of a custom agent, one `NAME=VALUE` per line. Blank lines, lines
+/// without `=`, and invalid names are left out. A later line overrides an earlier one.
+pub fn custom_env(text: &str) -> Vec<(String, String)> {
+    let mut vars: Vec<(String, String)> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        let (name, value) = (name.trim(), value.trim());
+        if !valid_env_name(name) {
+            continue;
+        }
+        match vars.iter_mut().find(|(known, _)| known == name) {
+            Some(known) => known.1 = value.to_owned(),
+            None => vars.push((name.to_owned(), value.to_owned())),
+        }
+    }
+    vars
+}
+
+fn valid_env_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// The variable that hands the key in the key file of the user to an agent. Claude Code gets
@@ -1517,5 +1549,27 @@ mod tests {
             run_cancellable(&mut cmd, &|| true),
             Err(CancellableError::Cancelled)
         ));
+    }
+
+    #[test]
+    fn custom_agent_env_lines_become_launch_variables() {
+        let custom = Custom {
+            id: "custom:test".to_owned(),
+            name: String::new(),
+            command: "demo-agent".to_owned(),
+            args: "--serve\n\n--verbose".to_owned(),
+            env: "DEMO_API_KEY = secret=value\nDEMO_REGION=internal\n\n NOT A VAR=x\nmissing\n=skip\nEMPTY=\nDEMO_REGION=public\n".to_owned(),
+        };
+        let launch = custom_launch(&custom);
+        assert_eq!(launch.program, "demo-agent");
+        assert_eq!(launch.args, ["--serve", "--verbose"]);
+        assert_eq!(
+            launch.env,
+            [
+                ("DEMO_API_KEY".to_owned(), "secret=value".to_owned()),
+                ("DEMO_REGION".to_owned(), "public".to_owned()),
+                ("EMPTY".to_owned(), String::new()),
+            ]
+        );
     }
 }

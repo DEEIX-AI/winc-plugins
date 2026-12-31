@@ -2,7 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -19,6 +20,18 @@ pub(crate) fn temp_suffix() -> String {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     format!("{}.{}.{}", std::process::id(), nanos, seq)
+}
+
+/// Writes a file that only the user can read on Unix.
+fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)?.write_all(text.as_bytes())
 }
 
 /// The folder for downloaded agents, the registry cache and the remembered choices. It belongs
@@ -62,6 +75,8 @@ pub struct Custom {
     pub command: String,
     /// The arguments, one per line.
     pub args: String,
+    /// Environment variables, one `NAME=VALUE` per line.
+    pub env: String,
 }
 
 impl Custom {
@@ -149,6 +164,7 @@ impl Memory {
                 name: text("name"),
                 command: text("command"),
                 args: text("args"),
+                env: text("env"),
             }
         };
         // A file without a list holds at most one custom agent.
@@ -250,6 +266,7 @@ impl Memory {
                 "name": custom.name,
                 "command": custom.command,
                 "args": custom.args,
+                "env": custom.env,
             })).collect::<Vec<_>>(),
             "choices": self.choices,
             "names": self.names,
@@ -265,7 +282,7 @@ impl Memory {
         });
         let dir = data_dir();
         let part = dir.join(format!("state.json.{}.part", temp_suffix()));
-        if fs::create_dir_all(&dir).is_ok() && fs::write(&part, value.to_string()).is_ok() {
+        if fs::create_dir_all(&dir).is_ok() && write_private(&part, &value.to_string()).is_ok() {
             if fs::rename(&part, dir.join("state.json")).is_err() {
                 let _ = fs::remove_file(&part);
             }

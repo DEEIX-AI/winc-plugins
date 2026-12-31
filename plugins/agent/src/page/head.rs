@@ -290,6 +290,16 @@ fn custom_setup_nodes(ctx: &Ctx, state: &State, custom: &Custom) -> Vec<Value> {
             }),
         ),
         field(
+            UI_CUSTOM_ENV,
+            json!({
+                "type": "input",
+                "id": CUSTOM_ENV,
+                "multiline": true,
+                "placeholder": ctx.tr(UI_CUSTOM_ENV_HINT),
+                "value": custom.env,
+            }),
+        ),
+        field(
             UI_CUSTOM_NAME,
             json!({
                 "type": "input",
