@@ -48,6 +48,7 @@ fn main() {
         }
         return;
     }
+    #[cfg(unix)]
     if args.get(1).map(String::as_str) == Some(acp::GUARD) {
         acp::guard(&args[2..]);
         return;

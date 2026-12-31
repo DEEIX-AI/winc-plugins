@@ -31,6 +31,7 @@ const MAX_STDERR_LINE: usize = 64 << 10;
 /// plugin when it closes.
 const EXIT_GRACE: Duration = Duration::from_millis(1500);
 /// The argument that makes the program watch an agent process group.
+#[cfg(unix)]
 pub(crate) const GUARD: &str = "--guard";
 #[cfg(unix)]
 const GUARD_TICK: Duration = Duration::from_millis(100);
@@ -142,23 +143,19 @@ pub(crate) fn watch(agent: u32) {
 /// Watches the agent process group `agent` for the plugin process `parent`, given as
 /// arguments `[agent, parent]`. Kills the group when the plugin ends and leaves when the
 /// agent ends first.
+#[cfg(unix)]
 pub(crate) fn guard(args: &[String]) {
-    #[cfg(unix)]
-    {
-        let parse = |arg: Option<&String>| arg.and_then(|text| text.parse::<u32>().ok());
-        let (Some(agent), Some(parent)) = (parse(args.first()), parse(args.get(1))) else {
+    let parse = |arg: Option<&String>| arg.and_then(|text| text.parse::<u32>().ok());
+    let (Some(agent), Some(parent)) = (parse(args.first()), parse(args.get(1))) else {
+        return;
+    };
+    while parent_is(parent) {
+        if !process_exists(agent) {
             return;
-        };
-        while parent_is(parent) {
-            if !process_exists(agent) {
-                return;
-            }
-            thread::sleep(GUARD_TICK);
         }
-        kill_group(agent);
+        thread::sleep(GUARD_TICK);
     }
-    #[cfg(not(unix))]
-    let _ = args;
+    kill_group(agent);
 }
 
 #[cfg(unix)]
@@ -181,6 +178,156 @@ fn process_exists(pid: u32) -> bool {
         return false;
     };
     pid > 0 && unsafe { kill(pid, 0) } == 0
+}
+
+/// The Windows job that ends the agent process group when its last handle closes.
+#[cfg(windows)]
+mod win {
+    use std::ffi::c_void;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::os::windows::process::CommandExt;
+    use std::process::{Child, Command};
+    use std::sync::OnceLock;
+
+    use super::kill_child;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const CREATE_SUSPENDED: u32 = 0x0000_0004;
+    const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x2000;
+    const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION: i32 = 9;
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct BasicLimitInformation {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct IoCounters {
+        read_operation_count: u64,
+        write_operation_count: u64,
+        other_operation_count: u64,
+        read_transfer_count: u64,
+        write_transfer_count: u64,
+        other_transfer_count: u64,
+    }
+
+    #[repr(C)]
+    #[allow(dead_code)]
+    struct ExtendedLimitInformation {
+        basic: BasicLimitInformation,
+        io: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    type ResumeProcess = unsafe extern "system" fn(*mut c_void) -> i32;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateJobObjectW(attributes: *mut c_void, name: *const u16) -> *mut c_void;
+        fn SetInformationJobObject(
+            job: *mut c_void,
+            class: i32,
+            info: *const c_void,
+            size: u32,
+        ) -> i32;
+        fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
+        fn GetModuleHandleA(name: *const c_void) -> *mut c_void;
+        fn GetProcAddress(module: *mut c_void, name: *const c_void) -> *const c_void;
+    }
+
+    pub(crate) type Job = OwnedHandle;
+
+    fn resume_process() -> Option<ResumeProcess> {
+        static RESUME: OnceLock<Option<ResumeProcess>> = OnceLock::new();
+        *RESUME.get_or_init(|| {
+            // SAFETY: ntdll is loaded in every process and the symbol keeps its address while
+            // the process runs.
+            unsafe {
+                let module = GetModuleHandleA(c"ntdll.dll".as_ptr().cast());
+                if module.is_null() {
+                    return None;
+                }
+                let address = GetProcAddress(module, c"NtResumeProcess".as_ptr().cast());
+                if address.is_null() {
+                    return None;
+                }
+                Some(std::mem::transmute::<*const c_void, ResumeProcess>(address))
+            }
+        })
+    }
+
+    fn attach(child: &Child) -> Option<Job> {
+        // SAFETY: both arguments are null to leave the default attributes and no name.
+        let raw = unsafe { CreateJobObjectW(std::ptr::null_mut(), std::ptr::null()) };
+        if raw.is_null() {
+            return None;
+        }
+        // SAFETY: `raw` is a fresh handle that `OwnedHandle` now owns.
+        let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+        // SAFETY: zeroed is a valid extended limit information.
+        let mut limits: ExtendedLimitInformation = unsafe { std::mem::zeroed() };
+        limits.basic.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let size = u32::try_from(std::mem::size_of_val(&limits)).ok()?;
+        // SAFETY: the pointer refers to a valid structure of `size` bytes during the call.
+        let set = unsafe {
+            SetInformationJobObject(
+                job.as_raw_handle(),
+                JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+                std::ptr::from_ref(&limits).cast(),
+                size,
+            )
+        };
+        if set == 0 {
+            return None;
+        }
+        // SAFETY: both handles are valid during the call. A system that refuses nested jobs
+        // leaves the agent in the job Winc put the plugin in.
+        let assigned =
+            unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) };
+        (assigned != 0).then_some(job)
+    }
+
+    /// Starts the agent in a job of its own so that it ends when this plugin ends, even when
+    /// Winc kills the plugin without stopping the connection.
+    pub(crate) fn spawn(command: &mut Command) -> std::io::Result<(Child, Option<Job>)> {
+        let resume = resume_process();
+        let flags = CREATE_NO_WINDOW
+            | if resume.is_some() {
+                CREATE_SUSPENDED
+            } else {
+                0
+            };
+        command.creation_flags(flags);
+        let spawned = command.spawn();
+        command.creation_flags(CREATE_NO_WINDOW);
+        let child = spawned?;
+        let job = attach(&child);
+        if let Some(resume) = resume {
+            // SAFETY: the handle belongs to the child, which is suspended until resumed.
+            let status = unsafe { resume(child.as_raw_handle()) };
+            if status < 0 {
+                let mut child = child;
+                kill_child(&mut child);
+                return Err(std::io::Error::other(format!(
+                    "the agent process could not resume: {status}"
+                )));
+            }
+        }
+        Ok((child, job))
+    }
 }
 
 /// An error object of a JSON-RPC reply.
@@ -248,6 +395,8 @@ pub struct Connection {
     pending: Mutex<HashMap<u64, Waiting>>,
     stopped: AtomicBool,
     errors: Mutex<String>,
+    #[cfg(windows)]
+    job: Mutex<Option<win::Job>>,
 }
 
 impl Connection {
@@ -272,10 +421,8 @@ impl Connection {
             command.process_group(0);
         }
         #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            command.creation_flags(0x0800_0000);
-        }
+        let (mut child, job) = win::spawn(&mut command)?;
+        #[cfg(not(windows))]
         let mut child = command.spawn()?;
         #[cfg(unix)]
         watch(child.id());
@@ -295,6 +442,8 @@ impl Connection {
             pending: Mutex::default(),
             stopped: AtomicBool::new(false),
             errors: Mutex::default(),
+            #[cfg(windows)]
+            job: Mutex::new(job),
         });
         let reader = conn.clone();
         thread::spawn(move || {
@@ -391,6 +540,18 @@ impl Connection {
         {
             kill_child(&mut child);
         }
+        #[cfg(windows)]
+        self.release_job();
+    }
+
+    #[cfg(windows)]
+    fn release_job(&self) {
+        drop(
+            self.job
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take(),
+        );
     }
 
     fn write(&self, message: &Value) -> Result<(), AcpError> {
@@ -465,6 +626,8 @@ impl Connection {
             thread::sleep(Duration::from_millis(20));
         }
         self.clear_pending();
+        #[cfg(windows)]
+        self.release_job();
     }
 
     /// [`Connection::end`] on a thread of its own.
