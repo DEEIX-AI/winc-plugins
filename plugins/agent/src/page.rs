@@ -38,7 +38,7 @@ use self::chat::{
 pub use self::chat::{show_earlier, show_latest};
 pub use self::composer::{BYPASS, bypass_entry};
 use self::composer::{actions_node, composer_node, input_look, input_node};
-pub use self::composer::{composer_open, composer_writable};
+pub use self::composer::{can_steer, composer_open, composer_writable};
 use self::context::context_nodes;
 use self::dock::{confirm_overlay, dock_node, question};
 pub use self::head::custom_setup_shown;
@@ -83,6 +83,7 @@ const SPEED_ICONS: [&str; 3] = [
     "icons/speed-on.svg",
     "icons/speed-max.svg",
 ];
+const STEER_ICON: &str = "icons/steer.svg";
 const CLOSE_ICON: &str = "icons/close.svg";
 const RENAME_ICON: &str = "icons/rename.svg";
 const BACK_ICON: &str = "icons/back.svg";

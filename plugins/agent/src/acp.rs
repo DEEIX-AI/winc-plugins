@@ -446,6 +446,8 @@ pub struct Capabilities {
     pub close: bool,
     /// `session/delete` is available and removes a past session.
     pub delete: bool,
+    /// `_session/steering` is available and adds a message to the running turn.
+    pub steering: bool,
     /// Prompts may contain images.
     pub image: bool,
     /// Prompts may contain resources with their text.
@@ -466,6 +468,7 @@ pub fn capabilities(init: &Value) -> Capabilities {
         resume: session["resume"].is_object() || session["resume"] == true,
         close: session["close"].is_object() || session["close"] == true,
         delete: session["delete"].is_object() || session["delete"] == true,
+        steering: init["_meta"]["steering"]["supported"] == true,
         image: caps["promptCapabilities"]["image"] == true,
         embedded_context: caps["promptCapabilities"]["embeddedContext"] == true,
         mcp_http: caps["mcpCapabilities"]["http"] == true,

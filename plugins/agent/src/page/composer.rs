@@ -401,7 +401,17 @@ pub(super) fn composer_node(ctx: &Ctx, state: &State) -> Value {
     node
 }
 
-/// A message waiting in the queue: text/attachments on the left, Send-now and Remove on the right.
+/// Whether the message can join the running turn. A command needs a turn of its own.
+pub fn can_steer(state: &State, queued: &Queued) -> bool {
+    state.caps.steering
+        && state.phase == Phase::Ready
+        && state.prompting
+        && state.stop_sent.is_none()
+        && state.send_now.is_none()
+        && !queued.text.starts_with('/')
+}
+
+/// A message waiting in the queue: text/attachments on the left, the buttons on the right.
 fn queued_node(ctx: &Ctx, state: &State, queued: &Queued) -> Value {
     let paused = match state.phase {
         _ if queued.id <= state.paused => true,
@@ -426,14 +436,21 @@ fn queued_node(ctx: &Ctx, state: &State, queued: &Queued) -> Value {
     children.extend(queued_images(ctx, state, queued));
     let text = json!({"type": "box", "gap": 4, "children": children});
     let mut row = vec![text];
+    if queued.steering {
+        return file_row(row);
+    }
+    if can_steer(state, queued) {
+        let id = format!("qg:{}", queued.id);
+        row.push(icon_button(&id, ctx.tr(UI_STEER), STEER_ICON, false));
+    }
     if state.phase == Phase::Ready {
-        let send = if state.prompting {
-            UI_STOP_AND_SEND
+        let (send, icon) = if state.prompting {
+            (UI_STOP_AND_SEND, "winc:stop")
         } else {
-            UI_SEND_NOW
+            (UI_SEND_NOW, "winc:send")
         };
         let id = format!("qs:{}", queued.id);
-        row.push(icon_button(&id, ctx.tr(send), "winc:send", false));
+        row.push(icon_button(&id, ctx.tr(send), icon, false));
     }
     let id = format!("qr:{}", queued.id);
     row.push(icon_button(&id, ctx.tr(UI_REMOVE), CLOSE_ICON, false));

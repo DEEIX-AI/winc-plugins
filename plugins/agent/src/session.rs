@@ -902,13 +902,61 @@ struct Turn {
 /// A message that is not sent yet: its text, images and code.
 type Draft = (String, Vec<Attachment>, Vec<ContextItem>);
 
+/// Adds a message of the user to the chat.
+fn show_message(state: &mut State, (text, images, context): &Draft) {
+    if !text.is_empty() || !images.is_empty() || !context.is_empty() {
+        state.items.push(Item::User(text.clone()));
+    }
+    let unnamed = context::unnamed(context, text);
+    if !unnamed.is_empty() {
+        state.items.push(Item::Context(unnamed));
+    }
+    for image in images {
+        let pic = image.pic.clone();
+        state.items.push(Item::Image { pic, user: true });
+    }
+}
+
+/// The folder of the chat as the agent is told.
+fn workspace_name(state: &State) -> String {
+    (state.workspace.as_ref())
+        .map(|workspace| match &workspace.host {
+            Some(host) => format!("{} on {host}", workspace.path),
+            None => workspace.path.clone(),
+        })
+        .unwrap_or_default()
+}
+
+/// The content of the message `draft` for the agent.
+fn prompt_of(
+    ctx: &Ctx,
+    (text, images, items): &Draft,
+    embedded: bool,
+    workspace: &str,
+) -> Vec<Value> {
+    let mut prompt = Vec::new();
+    if !text.is_empty() {
+        prompt.push(json!({"type": "text", "text": text}));
+    }
+    for image in images {
+        prompt.push(json!({"type": "image", "data": image.data, "mimeType": image.mime}));
+    }
+    prompt.extend(context::blocks(items, embedded));
+    // A command of the agent takes the text after its name as arguments.
+    if !text.starts_with('/') {
+        let context = context_block(ctx, &Cancel::default(), workspace);
+        prompt.push(json!({"type": "text", "text": context}));
+    }
+    prompt
+}
+
 /// Records the start of a turn with the message `draft`. A finished plan leaves the chat. The
 /// message is handed back when no session is open.
 fn begin(state: &mut State, draft: Draft) -> Result<Turn, Draft> {
     let (Some(conn), Some(session)) = (state.connection.clone(), state.session.clone()) else {
         return Err(draft);
     };
-    let (text, images, context) = &draft;
+    let text = &draft.0;
     state.items.retain(|item| {
         !matches!(item, Item::Plan(entries) if entries.iter().all(|e| e.status == "completed"))
     });
@@ -922,29 +970,12 @@ fn begin(state: &mut State, draft: Draft) -> Result<Turn, Draft> {
     if state.session_title.is_none() && !title.is_empty() {
         state.session_title = Some(title);
     }
-    if !text.is_empty() || !images.is_empty() || !context.is_empty() {
-        state.items.push(Item::User(text.clone()));
-    }
-    let unnamed = context::unnamed(context, text);
-    if !unnamed.is_empty() {
-        state.items.push(Item::Context(unnamed));
-    }
-    for image in images {
-        let pic = image.pic.clone();
-        state.items.push(Item::Image { pic, user: true });
-    }
+    show_message(state, &draft);
     Ok(Turn {
         conn,
         session,
         generation: state.generation,
-        workspace: state
-            .workspace
-            .as_ref()
-            .map(|workspace| match &workspace.host {
-                Some(host) => format!("{} on {host}", workspace.path),
-                None => workspace.path.clone(),
-            })
-            .unwrap_or_default(),
+        workspace: workspace_name(state),
         draft,
         before,
         embedded: state.caps.embedded_context,
@@ -977,21 +1008,7 @@ fn run_turn(ctx: &Ctx, turn: Turn) {
     } = turn;
     let ctx = ctx.clone();
     thread::spawn(move || {
-        let (text, images, items) = &draft;
-        let mut prompt = Vec::new();
-        if !text.is_empty() {
-            prompt.push(json!({"type": "text", "text": text}));
-        }
-        for image in images {
-            let block = json!({"type": "image", "data": image.data, "mimeType": image.mime});
-            prompt.push(block);
-        }
-        prompt.extend(context::blocks(items, embedded));
-        // A command of the agent takes the text after its name as arguments.
-        if !text.starts_with('/') {
-            let context = context_block(&ctx, &Cancel::default(), &workspace);
-            prompt.push(json!({"type": "text", "text": context}));
-        }
+        let prompt = prompt_of(&ctx, &draft, embedded, &workspace);
         let result = conn.request(
             "session/prompt",
             json!({"sessionId": session, "prompt": prompt}),
@@ -1142,6 +1159,74 @@ pub fn send_now(ctx: &Ctx, id: u64) {
     } else {
         send_next(ctx);
     }
+}
+
+/// Adds the queued message `id` to the running turn. It stays in the queue when the turn cannot
+/// take it.
+pub fn steer(ctx: &Ctx, id: u64) {
+    let (conn, session, draft, embedded, workspace) = {
+        let mut state = ctx.lock();
+        let at = state.queue.iter().position(|queued| queued.id == id);
+        let Some(at) = at.filter(|at| {
+            let queued = &state.queue[*at];
+            !queued.steering && page::can_steer(&state, queued)
+        }) else {
+            return;
+        };
+        let (Some(conn), Some(session)) = (state.connection.clone(), state.session.clone()) else {
+            return;
+        };
+        let queued = &mut state.queue[at];
+        queued.steering = true;
+        let draft: Draft = (
+            queued.text.clone(),
+            queued.images.clone(),
+            queued.context.clone(),
+        );
+        let embedded = state.caps.embedded_context;
+        let workspace = workspace_name(&state);
+        (conn, session, draft, embedded, workspace)
+    };
+    page::touch(ctx, &[Dirty::Chat]);
+    let result = conn.request(
+        "_session/steering",
+        json!({
+            "sessionId": session,
+            "prompt": prompt_of(ctx, &draft, embedded, &workspace),
+            "_meta": {"steering": {"idleBehavior": "promptRequired"}},
+        }),
+    );
+    let taken = result.as_ref().is_ok_and(|reply| {
+        matches!(
+            reply["outcome"].as_str(),
+            Some("injected" | "startedNewTurn")
+        )
+    });
+    {
+        let mut state = ctx.lock();
+        let Some(at) = state.queue.iter().position(|queued| queued.id == id) else {
+            return;
+        };
+        if taken {
+            state.queue.remove(at);
+            show_message(&mut state, &draft);
+        } else {
+            state.queue[at].steering = false;
+            match result {
+                Err(error) if error.code == acp::CLOSED => {}
+                Err(error) => {
+                    let text = ctx.format(ERROR_REQUEST, &[("message", &error.message)]);
+                    notice(&mut state, text, "error");
+                }
+                Ok(_) if state.prompting => {
+                    notice(&mut state, ctx.tr(NOTICE_NOT_STEERED), "muted");
+                }
+                Ok(_) => {}
+            }
+        }
+    }
+    page::touch(ctx, &[Dirty::Chat]);
+    send_next(ctx);
 }
 
 /// Removes the queued message `id`.

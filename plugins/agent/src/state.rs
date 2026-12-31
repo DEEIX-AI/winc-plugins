@@ -231,6 +231,7 @@ pub enum Confirm {
 }
 
 /// An image that the user attached to the message being written.
+#[derive(Clone)]
 pub struct Attachment {
     pub id: u64,
     /// The number that the text of the message names the image by.
@@ -245,6 +246,7 @@ pub struct Attachment {
 }
 
 /// Code that the user added from an editor to the message being written.
+#[derive(Clone)]
 pub struct ContextItem {
     pub id: u64,
     /// The identifier of the document in Winc.
@@ -267,6 +269,8 @@ pub struct ContextItem {
 /// A message typed during a turn that is not sent yet.
 pub struct Queued {
     pub id: u64,
+    /// Whether the message is on its way into the running turn.
+    pub steering: bool,
     pub text: String,
     pub images: Vec<Attachment>,
     pub context: Vec<ContextItem>,
@@ -592,8 +596,23 @@ impl State {
         text: &str,
         thought: bool,
     ) -> (u64, bool) {
-        if let Some(last) = self.items_of(owner).last_mut() {
-            match last {
+        // A message of the user or a notice may arrive while the agent writes.
+        let between = |item: &Item| {
+            matches!(
+                item,
+                Item::User(_)
+                    | Item::Context(_)
+                    | Item::Image { user: true, .. }
+                    | Item::Notice { .. }
+            )
+        };
+        let items = self.items_of(owner);
+        let last = match message {
+            Some(_) => items.iter().rposition(|item| !between(item)),
+            None => items.len().checked_sub(1),
+        };
+        if let Some(last) = last {
+            match &mut items[last] {
                 Item::Agent {
                     id,
                     message: at,
@@ -829,6 +848,7 @@ impl State {
         self.next_id += 1;
         self.queue.push(Queued {
             id: self.next_id,
+            steering: false,
             text,
             images,
             context,
@@ -844,7 +864,9 @@ impl State {
             .take()
             .and_then(|id| self.queue.iter().position(|queued| queued.id == id));
         let paused = self.paused;
-        let at = chosen.or_else(|| self.queue.iter().position(|queued| queued.id > paused))?;
+        let mut queue = self.queue.iter();
+        let at =
+            chosen.or_else(|| queue.position(|queued| queued.id > paused && !queued.steering))?;
         Some(self.queue.remove(at))
     }
 

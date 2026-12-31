@@ -68,7 +68,9 @@ or **Waiting for approval** while a permission request is open. While the agent 
 to sign in, and after it failed, you can already write a message. It stays in the input, and
 **Send** works once the agent is ready.
 A message sent with **Enter** during a reply joins the queue and appears in the chat with the word
-**Queued** and two icon buttons at the right end, **Stop and send** and **Remove**. **Stop and send**
+**Queued** and icon buttons at the right end. **Add to the current reply** gives the message to the
+agent without stopping it, and the agent reads it after its current step. The button shows for agents
+that support this, such as Claude, Codex and OpenCode, and not for commands. **Stop and send**
 stops the current reply, waits for it to end and sends that message. When a reply ends normally,
 the queued messages are sent one at a time in order. **Stop** ends the reply with the notice
 **Stopped** and sends nothing, and the messages that are left say **Not sent**, each with a
