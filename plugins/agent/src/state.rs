@@ -451,14 +451,10 @@ pub struct State {
     /// The images of the chat that Winc holds.
     pub pictures: Pictures,
     pub prompting: bool,
-    /// Counts the turns started, so that the watcher of an old turn ends.
+    /// Counts the turns started.
     pub turn: u64,
     /// The index in `tools` of the first tool call of the running turn.
     pub turn_tools: usize,
-    /// When the agent last sent text or a tool call in the running turn.
-    pub last_activity: Instant,
-    /// Whether nothing is arriving from the agent in the running turn.
-    pub quiet: bool,
     /// The messages typed during a turn, in the order they are sent.
     pub queue: Vec<Queued>,
     /// The queued message to send as soon as the agent is ready and idle, even when the others
@@ -552,8 +548,6 @@ impl State {
             prompting: false,
             turn: 0,
             turn_tools: 0,
-            last_activity: Instant::now(),
-            quiet: false,
             queue: Vec::new(),
             send_now: None,
             paused: 0,
@@ -750,7 +744,6 @@ impl State {
             self.paused = self.next_id;
         }
         self.prompting = false;
-        self.quiet = false;
         self.stop_sent = None;
         self.take_waiting(None)
     }

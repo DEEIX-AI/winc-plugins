@@ -33,10 +33,6 @@ use crate::text::*;
 use crate::winc;
 
 const CLIENT_NAME: &str = "winc-agent";
-/// How long the agent has to send nothing before the working line shows, and how often that is
-/// checked.
-const QUIET_AFTER: Duration = Duration::from_millis(800);
-const QUIET_POLL: Duration = Duration::from_millis(200);
 /// How long after Stop a stuck agent is restarted automatically if it ignores `session/cancel`.
 const STOP_WAIT: Duration = Duration::from_secs(4);
 /// Minimum gap before a second Stop click forces an immediate restart.
@@ -895,7 +891,6 @@ struct Turn {
     conn: Arc<Connection>,
     session: String,
     generation: u64,
-    number: u64,
     workspace: String,
     draft: Draft,
     /// The number of chat entries before the message.
@@ -920,9 +915,7 @@ fn begin(state: &mut State, draft: Draft) -> Result<Turn, Draft> {
     state.prompting = true;
     state.turn += 1;
     state.turn_tools = state.tools.len();
-    state.quiet = true;
     state.dots = 0;
-    state.last_activity = Instant::now();
     state.shown_end = None;
     let before = state.items.len();
     let title = history::title_of(text);
@@ -944,7 +937,6 @@ fn begin(state: &mut State, draft: Draft) -> Result<Turn, Draft> {
         conn,
         session,
         generation: state.generation,
-        number: state.turn,
         workspace: state
             .workspace
             .as_ref()
@@ -978,16 +970,11 @@ fn run_turn(ctx: &Ctx, turn: Turn) {
         conn,
         session,
         generation,
-        number,
         workspace,
         draft,
         before,
         embedded,
     } = turn;
-    thread::spawn({
-        let ctx = ctx.clone();
-        move || watch_quiet(&ctx, generation, number)
-    });
     let ctx = ctx.clone();
     thread::spawn(move || {
         let (text, images, items) = &draft;
@@ -1011,32 +998,6 @@ fn run_turn(ctx: &Ctx, turn: Turn) {
         );
         finish_turn(&ctx, generation, &session, &conn, (draft, before), result);
     });
-}
-
-/// Marks the running turn as quiet once the agent has sent nothing for a while and no tool call
-/// is running or waiting for the user. It ends with the turn.
-fn watch_quiet(ctx: &Ctx, generation: u64, turn: u64) {
-    loop {
-        thread::sleep(QUIET_POLL);
-        let changed = {
-            let mut state = ctx.lock();
-            if state.generation != generation || state.turn != turn || !state.prompting {
-                return;
-            }
-            let quiet = !state.quiet
-                && state.last_activity.elapsed() >= QUIET_AFTER
-                && !state.tool_active();
-            if quiet {
-                state.quiet = true;
-                state.dots = 0;
-            }
-            quiet
-        };
-        if changed {
-            page::touch(ctx, &[Dirty::Chat]);
-            start_ticker(ctx);
-        }
-    }
 }
 
 /// Starts the timer that redraws the line with moving dots every [`TICK`], unless it already
@@ -1434,21 +1395,7 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
             return;
         }
         let owner = owner.flatten();
-        if owner.is_none()
-            && matches!(
-                update,
-                acp::Update::Message { .. }
-                    | acp::Update::Image(_)
-                    | acp::Update::Thought { .. }
-                    | acp::Update::Tool(_)
-                    | acp::Update::Subagent(_)
-            )
-        {
-            state.last_activity = Instant::now();
-            if std::mem::take(&mut state.quiet) {
-                dirty.push(Dirty::Chat);
-            }
-        }
+        let line = page::working_line(&state);
         match update {
             acp::Update::Message { id, text } => {
                 // No reply to a prompt ends what the agent writes after a turn.
@@ -1610,6 +1557,9 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
                 }
             }
             acp::Update::Ignored => {}
+        }
+        if page::working_line(&state) != line {
+            dirty.push(Dirty::Chat);
         }
         thinking = page::animating(ctx, &state);
     }

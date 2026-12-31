@@ -171,10 +171,15 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
             calls = true;
             continue;
         }
-        if let Item::User(text) = item
-            && let Some(parts) = message_parts(ctx, index, text)
+        let parts = match item {
+            Item::User(text) => message_parts(ctx, index, text),
+            _ => None,
+        };
+        // A message with only reports of background tasks is not from the user.
+        if let Some(parts) = &parts
+            && !parts.iter().any(|part| part["type"] == "markdown")
         {
-            children.extend(parts);
+            children.extend_from_slice(parts);
             calls = false;
             continue;
         }
@@ -182,8 +187,10 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
             Item::User(_) | Item::Context(_) | Item::Image { user: true, .. } => {
                 let mut inside = Vec::new();
                 if let Item::User(text) = item {
-                    if !text.is_empty() {
-                        inside.push(json!({"type": "text", "text": clip(text, MAX_TEXT)}));
+                    match parts {
+                        Some(parts) => inside = parts,
+                        None if text.is_empty() => {}
+                        None => inside.push(json!({"type": "text", "text": clip(text, MAX_TEXT)})),
                     }
                 } else {
                     at -= 1;
@@ -203,7 +210,7 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
                     }
                     at += 1;
                 }
-                json!({"type": "box", "style": "surface", "gap": 6, "children": inside})
+                json!({"type": "box", "style": "card", "gap": 6, "children": inside})
             }
             Item::Agent { text, .. } if text.trim().is_empty() => continue,
             Item::Task { text, .. } if text.trim().is_empty() => continue,
@@ -271,12 +278,9 @@ pub(super) fn chat_id(state: &State) -> String {
 }
 
 /// Whether the working line shows at the end of the chat.
-pub(super) fn working_line(state: &State) -> bool {
-    if state.concise() {
-        let writing = !state.quiet && matches!(state.items.last(), Some(Item::Agent { .. }));
-        return state.prompting && !writing && !state.waiting_approval();
-    }
-    state.viewing.is_none() && state.prompting && state.quiet && streaming_thought(state).is_none()
+pub fn working_line(state: &State) -> bool {
+    let row = state.tool_active() || streaming_thought(state).is_some();
+    state.prompting && !state.waiting_approval() && (state.concise() || !row)
 }
 
 /// The tool call that the concise view names while the agent works: the last one of the turn that
