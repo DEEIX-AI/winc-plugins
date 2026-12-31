@@ -139,7 +139,7 @@ const FLUSH_DELAY: Duration = Duration::from_millis(50);
 /// The longest time between two updates of a reply that is being written.
 const MAX_TEXT_DELAY: u64 = 1000;
 /// The categories of session options that get a control.
-const SHOWN_CATEGORIES: [&str; 3] = ["model", "thought_level", "mode"];
+const SHOWN_CATEGORIES: [&str; 4] = ["model", "context_window", "thought_level", "mode"];
 
 /// Held while nodes are made and sent, so that none of a chat that is no longer shown follow the
 /// page of another.

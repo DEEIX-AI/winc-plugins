@@ -354,8 +354,8 @@ network access, and a newer version replaces the older one.
 
 ## Model and mode
 
-Compact dropdowns below the input set the model, thinking level and mode the agent offers, in that
-order. The lightning button near **Send** turns the fast mode of Claude Code and Codex on and off for models that
+Compact dropdowns below the input set the model, context window, thinking level and mode the
+agent offers, in that order. The lightning button near **Send** turns the fast mode of Claude Code and Codex on and off for models that
 have one, which may cost more. Its icon is filled while fast mode is on. When the model has more speeds, each click chooses the next one, and the icon shows two bolts for the fastest. The dropdowns form one group on the left of the line with **Send**, or **Stop** during a reply, at
 the right. Each shows only its current value, with the names of the agent in full, and hovering
 over it shows its name and value, such as Mode: Manual, with the description of the agent. A short
@@ -363,8 +363,8 @@ description, such as the price of a model, also stands behind the name in the me
 left out when the agent offers no choice for it. In a narrow panel the values are cut
 so that the dropdowns stay in one line with **Send**. When the
 agent refuses a change, the chat says which setting failed. The
-plugin remembers the model, the thinking level and the speed for each agent and applies them in the next
-session and again when you load a past chat. The mode holds for one chat only, so a mode without
+plugin remembers the model, the context window, the thinking level and the speed for each agent and
+applies them in the next session and again when you load a past chat. The mode holds for one chat only, so a mode without
 permission questions never carries over.
 
 For an agent without such a mode of its own, the mode dropdown ends with **Bypass**. The plugin then
