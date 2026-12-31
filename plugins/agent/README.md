@@ -86,6 +86,9 @@ After a reply, the empty input can show a message in gray that the agent suggest
 **Tab** puts it into the input, where you can change and send it. Claude suggests messages from the
 second reply on, which takes one more request per reply. The setting for prompt suggestions in Claude Code turns this off.
 
+**Up** in the empty input brings back your last message, and again the ones before it. **Down** goes
+to the newer ones and back to the empty input. Images and code of the message are not added again.
+
 A link to a file of the folder in a message opens the file, at its line when the link names one.
 
 **Alt+Cmd+I** on macOS and **Ctrl+Alt+I** on Linux and Windows add the text you selected in the editor to

@@ -143,6 +143,13 @@ pub fn name_of(number: usize) -> String {
     format!("[Image {number}]")
 }
 
+/// `text` without the names of images.
+pub fn without_names(text: &str) -> String {
+    (1..=MAX_ATTACHED).fold(text.to_owned(), |text, number| {
+        without(&text, &name_of(number))
+    })
+}
+
 /// Lets the images follow the text of the input: one that the text no longer names leaves the
 /// message, and one that it names again comes back. The value tells whether an image did either.
 pub fn follow(state: &mut State) -> bool {

@@ -305,6 +305,13 @@ fn input_state(ctx: &Ctx, state: &State) -> (bool, String) {
     }
 }
 
+/// Whether the input declares Up and Down for the sent messages.
+fn recall_keys(ctx: &Ctx, state: &State) -> bool {
+    composer_writable(state)
+        && winc::supports(&ctx.host, winc::REV_KEYS)
+        && crate::session::recalls(state)
+}
+
 /// Whether the input receives pasted images and dropped files.
 fn takes_drops(ctx: &Ctx, state: &State) -> bool {
     composer_writable(state) && winc::supports(&ctx.host, winc::REV_IMAGES)
@@ -316,7 +323,8 @@ pub(super) fn input_look(ctx: &Ctx, state: &State) -> String {
     let drops = takes_drops(ctx, state);
     let open = composer_open(state);
     let suggests = suggestion(ctx, state).is_some();
-    format!("{disabled}|{open}|{keys}|{suggests}|{drops}|{placeholder}")
+    let recalls = recall_keys(ctx, state);
+    format!("{disabled}|{open}|{keys}|{recalls}|{suggests}|{drops}|{placeholder}")
 }
 
 pub(super) fn input_node(ctx: &Ctx, state: &State) -> Value {
@@ -336,9 +344,18 @@ pub(super) fn input_node(ctx: &Ctx, state: &State) -> Value {
     }
     if !disabled && slash::keys_active(ctx, state) {
         node["keys"] = json!(slash::KEYS);
-    } else if suggestion(ctx, state).is_some() {
-        node["keys"] = json!(["tab"]);
-        node["tooltip"] = json!(ctx.tr(UI_TAKE_SUGGESTION));
+    } else {
+        let mut keys = Vec::new();
+        if recall_keys(ctx, state) {
+            keys.extend(["up", "down"]);
+        }
+        if suggestion(ctx, state).is_some() {
+            keys.push("tab");
+            node["tooltip"] = json!(ctx.tr(UI_TAKE_SUGGESTION));
+        }
+        if !keys.is_empty() {
+            node["keys"] = json!(keys);
+        }
     }
     if !disabled && takes_drops(ctx, state) {
         node["images"] = json!(true);

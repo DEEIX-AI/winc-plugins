@@ -1233,6 +1233,68 @@ pub fn steer(ctx: &Ctx, id: u64) {
     send_next(ctx);
 }
 
+/// The most characters that Winc puts into an input.
+const MAX_INPUT: usize = 10_000;
+
+/// The messages of the user in the chat without the names of their images, the newest first and
+/// each text once.
+fn sent(state: &State) -> Vec<String> {
+    let mut texts: Vec<String> = Vec::new();
+    for item in state.items.iter().rev() {
+        if let Item::User(text) = item {
+            let text = attach::without_names(text);
+            if !text.is_empty() && !texts.contains(&text) && text.chars().count() <= MAX_INPUT {
+                texts.push(text);
+            }
+        }
+    }
+    texts
+}
+
+/// Whether Up and Down go through the sent messages: the input is empty or shows one of them.
+pub fn recalls(state: &State) -> bool {
+    let mut users = state.items.iter().filter_map(|item| match item {
+        Item::User(text) => Some(text),
+        _ => None,
+    });
+    if state.input.is_empty() {
+        return users.next().is_some();
+    }
+    users.any(|text| {
+        text.len() >= state.input.len()
+            && text.starts_with(['[', state.input.chars().next().unwrap_or_default()])
+            && attach::without_names(text) == state.input
+    })
+}
+
+/// Puts the sent message before the one in the input into it, or the one after it when `down` is
+/// set. The input is empty after the newest one.
+pub fn recall(ctx: &Ctx, down: bool) {
+    let text = {
+        let mut state = ctx.lock();
+        let mut texts = sent(&state);
+        let at = texts.iter().position(|text| *text == state.input);
+        let next = match (at, down) {
+            (None, false) if state.input.is_empty() => 0,
+            (Some(at), false) if at + 1 < texts.len() => at + 1,
+            (Some(at), true) if at > 0 => at - 1,
+            (Some(_), true) => {
+                texts = vec![String::new()];
+                0
+            }
+            _ => return,
+        };
+        if next >= texts.len() {
+            return;
+        }
+        state.input = texts.swap_remove(next);
+        state.slash_closed = true;
+        state.input.clone()
+    };
+    winc::set_input(&ctx.host, page::INPUT, &text);
+    page::touch(ctx, &[Dirty::Commands]);
+}
+
 /// Puts the suggested message into the input. `false` when none is shown.
 pub fn take_suggestion(ctx: &Ctx) -> bool {
     let text = {
