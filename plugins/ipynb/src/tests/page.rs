@@ -121,6 +121,33 @@ fn a_failed_dependency_stops_the_queue_and_run_all_repeats_finished_cells() {
 }
 
 #[test]
+fn folding_writes_jupyter_metadata_and_unfolding_leaves_the_file_unchanged() {
+    let raw = json!({
+        "cells": [{
+            "cell_type": "code", "execution_count": null, "id": "x",
+            "metadata": {"tags": ["t"]}, "outputs": [],
+            "source": ["a = 1\n", "b = 2"]
+        }],
+        "metadata": {}, "nbformat": 4, "nbformat_minor": 5
+    })
+    .to_string();
+    let mut page = page(&raw);
+    let (mut env, _) = env_with(json!({}));
+    page.show(&mut env, 0, true, false, None).unwrap();
+    choose(&mut page, &mut env, "x", "foldCode", 1);
+    let folded = saved_json(&mut page);
+    assert_eq!(
+        folded["cells"][0]["metadata"]["jupyter"]["source_hidden"],
+        true
+    );
+    assert_eq!(folded["cells"][0]["metadata"]["tags"], json!(["t"]));
+
+    let unfold = json!(page.name("x", "unfoldCode"));
+    page.event(&mut env, "winc/click", &json!({"id": unfold, "version": 2}));
+    assert_eq!(saved_bytes(&mut page), raw.as_bytes());
+}
+
+#[test]
 fn a_cancelled_queue_keeps_waiting_outputs_and_execution_counts() {
     for action in ["interrupt", "restart"] {
         let mut page = page(RAW);

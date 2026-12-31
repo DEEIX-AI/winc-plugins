@@ -61,6 +61,15 @@ pub struct Cell {
 }
 
 impl Cell {
+    /// 源码在 JupyterLab 中是否收起（`metadata.jupyter.source_hidden`）。
+    pub fn source_hidden(&self) -> bool {
+        self.metadata
+            .get("jupyter")
+            .and_then(|jupyter| jupyter.get("source_hidden"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+    }
+
     /// 换成 `other` 的输出和执行计数。
     pub fn copy_outputs(&mut self, other: &Self) {
         self.outputs.clone_from(&other.outputs);
