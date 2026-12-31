@@ -322,6 +322,11 @@ impl Handler for Agent {
                     _ => {}
                 }
             }
+            "winc/selectionMenu" if params["id"] == page::QUOTE => {
+                if let Some(text) = params["text"].as_str() {
+                    actions::quote(&ctx, text);
+                }
+            }
             "winc/paste" if params["id"] == page::INPUT => {
                 if let Some(data) = params["data"].as_str() {
                     attach::pasted(&ctx, data.to_owned());
@@ -503,12 +508,12 @@ impl Agent {
             "customremove" => run(ctx, confirm::remove_custom),
             "earlier" => page::show_earlier(ctx),
             "latest" => page::show_latest(ctx),
+            "question" => page::show_question(ctx),
             "keepall" => run(ctx, |ctx| review::keep(ctx, None)),
             "rejectall" => run(ctx, confirm::reject_all),
             _ => self.card_click(ctx, id),
         }
     }
-            "question" => page::show_question(ctx),
 
     fn card_click(&self, ctx: &Ctx, id: &str) {
         let change = |prefix: &str, task: fn(&Ctx, u64)| {

@@ -2,7 +2,10 @@
 
 ## 1.9.0
 
+- Quote selected text of the chat in the message from its menu.
+- Go back through your questions with a button in the top bar.
 - Say whether Node.js or only npm is missing, and find `npm.exe` on Windows.
+- The menu entry and the button need protocol revision 48 of Winc.
 
 ## 1.8.0
 
@@ -33,12 +36,6 @@
 - The MCP server `winc` tells agents which folder its tools cover and how to find the other folders of the window. The view of the servers says when the folder is not on this machine.
 
 ## 1.4.0
-
-## 1.9.0
-
-- Go back through your questions with a button in the top bar.
-- Say whether Node.js or only npm is missing, and find `npm.exe` on Windows.
-- The button needs protocol revision 48 of Winc.
 
 - The tabs with chats that were open come back when you open the folder again.
 - Name added code in the text as `[main.rs:12-30]`, which you can move and write about. The code leaves the message when you delete its name and comes back with it.

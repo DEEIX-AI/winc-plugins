@@ -444,6 +444,15 @@ pub fn render(host: &Host, nodes: Value) {
     host.notify("winc/render", json!({"page": PAGE, "nodes": nodes}));
 }
 
+/// The same with the entry `id` in the menu of selected text.
+pub fn render_with_menu(host: &Host, nodes: Value, (id, text): (&str, &str)) {
+    let menu = json!([{"id": id, "text": text}]);
+    host.notify(
+        "winc/render",
+        json!({"page": PAGE, "nodes": nodes, "selectionMenu": menu}),
+    );
+}
+
 /// `winc/update` of the node `id`.
 pub fn update(host: &Host, id: &str, node: Value) {
     host.notify("winc/update", json!({"page": PAGE, "id": id, "node": node}));
@@ -461,6 +470,7 @@ pub fn set_input(host: &Host, id: &str, value: &str) {
 pub const REV_CLICK: u64 = 35;
 pub const REV_KEYS: u64 = 36;
 pub const REV_IMAGES: u64 = 37;
+pub const REV_SELECTION: u64 = 48;
 
 /// Whether the capabilities that Winc reported at `winc/initialize` have at least `revision`.
 pub fn supports(host: &Host, revision: u64) -> bool {
@@ -470,9 +480,14 @@ pub fn supports(host: &Host, revision: u64) -> bool {
 }
 
 /// `winc/reveal`: scrolls the node `id` into view without waiting for the answer.
-pub const REV_SELECTION: u64 = 48;
 pub fn reveal(host: &Host, id: &str) {
     host.request_then("winc/reveal", json!({"page": PAGE, "id": id}), |_, _| {});
+}
+
+/// The same with the node at the top of the page.
+pub fn reveal_top(host: &Host, id: &str) {
+    let params = json!({"page": PAGE, "id": id, "place": "top"});
+    host.request_then("winc/reveal", params, |_, _| {});
 }
 
 /// `winc/focus` of the input box, with the caret at the end.
@@ -484,12 +499,6 @@ pub fn focus_input(host: &Host, cancel: &Cancel, id: &str) -> Result<(), Failure
 /// `winc/showInput`: a dialog with one text field that holds `value`. `None` when the user cancels.
 pub fn show_input(
     host: &Host,
-/// The same with the node at the top of the page.
-pub fn reveal_top(host: &Host, id: &str) {
-    let params = json!({"page": PAGE, "id": id, "place": "top"});
-    host.request_then("winc/reveal", params, |_, _| {});
-}
-
     cancel: &Cancel,
     (title, placeholder): (&str, &str),
     value: &str,

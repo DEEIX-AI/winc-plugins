@@ -1236,7 +1236,7 @@ pub fn steer(ctx: &Ctx, id: u64) {
 }
 
 /// The most characters that Winc puts into an input.
-const MAX_INPUT: usize = 10_000;
+pub const MAX_INPUT: usize = 10_000;
 
 /// The messages of the user in the chat without the names of their images, the newest first and
 /// each text once.

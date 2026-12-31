@@ -93,6 +93,8 @@ const BACK_ICON: &str = "icons/back.svg";
 const PREVIOUS_ICON: &str = "icons/previous.svg";
 /// The link at the end of an earlier part of the chat.
 const LATEST: &str = "latest";
+/// The entry in the menu of selected text.
+pub const QUOTE: &str = "quote";
 /// The gap between the parts of the chat view. The dock and the list of commands bring it
 /// themselves, so an empty one takes no room.
 pub const VIEW_GAP: u32 = 8;
@@ -154,12 +156,13 @@ pub fn drawing() -> MutexGuard<'static, ()> {
 pub fn render(ctx: &Ctx) {
     images::upload(ctx);
     let guard = drawing();
-    let nodes = {
+    let (nodes, quotes) = {
         let mut state = ctx.lock();
         if !ctx.shows(&state) {
             return;
         }
-        if state.picking {
+        let quotes = !covered(&state) && winc::supports(&ctx.host, winc::REV_SELECTION);
+        let nodes = if state.picking {
             picker_nodes(ctx, &state)
         } else if state.history_open {
             history_nodes(ctx, &state)
@@ -188,9 +191,14 @@ pub fn render(ctx: &Ctx) {
                     ]},
                 ],
             }])
-        }
+        };
+        (nodes, quotes)
     };
-    winc::render(&ctx.host, nodes);
+    if quotes {
+        winc::render_with_menu(&ctx.host, nodes, (QUOTE, &ctx.tr(UI_QUOTE)));
+    } else {
+        winc::render(&ctx.host, nodes);
+    }
     drop(guard);
     images::release(ctx);
     crate::session::resume_ticker(ctx);

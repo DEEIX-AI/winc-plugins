@@ -20,6 +20,7 @@ pub const UI_INSTALLED: &str = "ui.installed";
 pub const UI_NEEDS: &str = "ui.needs";
 pub const UI_NOT_INSTALLED: &str = "ui.notInstalled";
 pub const UI_INSTALL_NEEDS: &str = "ui.installNeeds";
+pub const UI_QUOTE: &str = "ui.quote";
 pub const UI_QUESTION: &str = "ui.question";
 pub const UI_INSTALL_DOWNLOAD_NOTE: &str = "ui.installDownloadNote";
 pub const UI_INSTALL_NPM_NOTE: &str = "ui.installNpmNote";
@@ -181,6 +182,7 @@ pub const CONTEXT_LIMIT: &str = "context.limit";
 pub const CONTEXT_TOO_LARGE: &str = "context.tooLarge";
 pub const CONTEXT_TOTAL: &str = "context.total";
 pub const CONTEXT_FAILED: &str = "context.failed";
+pub const QUOTE_TOO_LONG: &str = "quote.tooLong";
 pub const CONTEXT_ADDED: &str = "context.added";
 
 pub const ERROR_NO_WORKSPACE: &str = "error.noWorkspace";
