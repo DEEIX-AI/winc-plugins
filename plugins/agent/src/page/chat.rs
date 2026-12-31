@@ -171,47 +171,50 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
             calls = true;
             continue;
         }
-        let parts = match item {
-            Item::User(text) => message_parts(ctx, index, text),
-            _ => None,
-        };
-        // A message with only reports of background tasks is not from the user.
-        if let Some(parts) = &parts
-            && !parts.iter().any(|part| part["type"] == "markdown")
-        {
-            children.extend_from_slice(parts);
+        if matches!(
+            item,
+            Item::User(_) | Item::Context(_) | Item::Image { user: true, .. }
+        ) {
+            let mut inside = Vec::new();
+            let mut tasks = Vec::new();
+            if let Item::User(text) = item {
+                match message_parts(ctx, index, text) {
+                    Some(parts) => {
+                        (inside, tasks) = parts
+                            .into_iter()
+                            .partition(|part| part["type"] == "markdown");
+                    }
+                    None if text.is_empty() => {}
+                    None => inside.push(json!({"type": "text", "text": clip(text, MAX_TEXT)})),
+                }
+            } else {
+                at -= 1;
+            }
+            while let Some(part) = items.get(at) {
+                match part {
+                    Item::Context(labels) => inside.push(json!({
+                        "type": "text",
+                        "mono": true,
+                        "muted": true,
+                        "text": cut(&labels.join("  ·  "), MAX_TEXT),
+                    })),
+                    Item::Image {
+                        pic, user: true, ..
+                    } => inside.push(message_image(ctx, state, pic, true)),
+                    _ => break,
+                }
+                at += 1;
+            }
+            if !inside.is_empty() {
+                children
+                    .push(json!({"type": "box", "style": "card", "gap": 6, "children": inside}));
+            }
+            // The reports of background tasks are not from the user.
+            children.extend(tasks);
             calls = false;
             continue;
         }
         children.push(match item {
-            Item::User(_) | Item::Context(_) | Item::Image { user: true, .. } => {
-                let mut inside = Vec::new();
-                if let Item::User(text) = item {
-                    match parts {
-                        Some(parts) => inside = parts,
-                        None if text.is_empty() => {}
-                        None => inside.push(json!({"type": "text", "text": clip(text, MAX_TEXT)})),
-                    }
-                } else {
-                    at -= 1;
-                }
-                while let Some(part) = items.get(at) {
-                    match part {
-                        Item::Context(labels) => inside.push(json!({
-                            "type": "text",
-                            "mono": true,
-                            "muted": true,
-                            "text": cut(&labels.join("  ·  "), MAX_TEXT),
-                        })),
-                        Item::Image {
-                            pic, user: true, ..
-                        } => inside.push(message_image(ctx, state, pic, true)),
-                        _ => break,
-                    }
-                    at += 1;
-                }
-                json!({"type": "box", "style": "card", "gap": 6, "children": inside})
-            }
             Item::Agent { text, .. } if text.trim().is_empty() => continue,
             Item::Task { text, .. } if text.trim().is_empty() => continue,
             Item::Agent { id, .. } | Item::Task { id, .. } => match text_node(ctx, state, *id) {
@@ -219,7 +222,12 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
                 None => continue,
             },
             Item::Image { pic, .. } => message_image(ctx, state, pic, false),
-            Item::Tool(_) | Item::Subagent(_) | Item::Thought { .. } | Item::Plan(_) => continue,
+            Item::User(_)
+            | Item::Context(_)
+            | Item::Tool(_)
+            | Item::Subagent(_)
+            | Item::Thought { .. }
+            | Item::Plan(_) => continue,
             Item::Notice {
                 text,
                 tone: "muted",

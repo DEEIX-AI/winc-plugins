@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.6.0
+
+- Agents in a folder on an SSH host, in WSL or in a container can use the MCP server `winc` too: the open document, files with their unsaved text, the pending changes and the folders of the window.
+- Your messages have a frame, so they stand out from the replies.
+- The **Thinking** line stays while a reply arrives, so the chat no longer moves up and down.
+
 ## 1.5.0
 
 - Close the last chat too. The agent ends and the picker shows, and the next agent starts a new chat.
