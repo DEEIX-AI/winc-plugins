@@ -7,25 +7,32 @@ use super::*;
 use crate::review::Change;
 
 fn plan_node(ctx: &Ctx, state: &State) -> Option<Value> {
-    let entries: &[PlanEntry] = state.items.iter().find_map(|item| match item {
-        Item::Plan(entries) if !entries.is_empty() => Some(entries.as_slice()),
+    let plan = state.items.iter().rev().find_map(|item| match item {
+        Item::Plan(plan) if !plan.entries.is_empty() || plan.content.is_some() => Some(plan),
         _ => None,
     })?;
-    let total = entries.len();
-    let done = entries
-        .iter()
-        .filter(|entry| entry.status == "completed")
-        .count();
-    let pct = (done * 100) / total.max(1);
-    let base = ctx.format(
-        UI_PLAN,
-        &[("done", &done.to_string()), ("total", &total.to_string())],
-    );
-    let title = format!("{base} · {pct}%");
-    let mut children = Vec::new();
-    if state.plan_open && slash::shown(state).is_empty() {
+    let (title, rows): (String, Vec<Value>) = if let Some(content) = &plan.content {
+        let rows = content
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .take(100)
+            .map(|line| json!({"type": "text", "text": clip(line, 300)}))
+            .collect();
+        (ctx.tr(UI_PLAN_DOCUMENT), rows)
+    } else {
+        let entries = &plan.entries;
+        let total = entries.len();
+        let done = entries
+            .iter()
+            .filter(|entry| entry.status == "completed")
+            .count();
+        let pct = (done * 100) / total.max(1);
+        let base = ctx.format(
+            UI_PLAN,
+            &[("done", &done.to_string()), ("total", &total.to_string())],
+        );
         let active = state.working();
-        let rows: Vec<Value> = entries
+        let rows = entries
             .iter()
             .take(100)
             .map(|entry| {
@@ -39,6 +46,10 @@ fn plan_node(ctx: &Ctx, state: &State) -> Option<Value> {
                 ]})
             })
             .collect();
+        (format!("{base} · {pct}%"), rows)
+    };
+    let mut children = Vec::new();
+    if state.plan_open && slash::shown(state).is_empty() {
         children.push(json!({
             "type": "box",
             "id": "planlist",

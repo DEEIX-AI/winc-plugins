@@ -20,10 +20,12 @@ fn dock_busy(state: &State) -> bool {
     state.confirm.is_some()
         || !state.changes.is_empty()
         || !state.queue.is_empty()
-        || state
-            .items
-            .iter()
-            .any(|item| matches!(item, Item::Plan(entries) if !entries.is_empty()))
+        || state.items.iter().any(|item| {
+            matches!(
+                item,
+                Item::Plan(plan) if !plan.entries.is_empty() || plan.content.is_some()
+            )
+        })
         || !slash::shown(state).is_empty()
 }
 
@@ -96,6 +98,9 @@ fn first_visible(state: &State, end: usize) -> usize {
             Item::Context(labels) => (labels.iter().map(String::len).sum(), 1),
             Item::Image { .. } => (0, IMAGE_LINES),
             Item::Plan(_) => (0, 0),
+            Item::Compaction { summary, .. } => {
+                (summary.len().min(MAX_BYTES), summary.lines().count() + 1)
+            }
         };
         let last = entries == 1;
         let over = bytes + size > MAX_BYTES || lines + count > MAX_LINES || entries > MAX_ITEMS;
@@ -294,6 +299,12 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
             Item::Notice { text, tone } => {
                 json!({"type": "text", "tone": tone, "text": clip(text, MAX_TEXT)})
             }
+            Item::Compaction {
+                status,
+                error,
+                summary,
+                ..
+            } => compaction_node(ctx, status.as_str(), error.as_deref(), summary),
         });
         calls = false;
     }
@@ -457,4 +468,34 @@ pub(super) fn text_node(ctx: &Ctx, state: &State, id: u64) -> Option<Value> {
         })),
         _ => None,
     })
+}
+
+/// The line that a compaction shows while it runs and once it ends.
+fn compaction_line(ctx: &Ctx, status: &str, error: Option<&str>) -> String {
+    match status {
+        "completed" => ctx.tr(COMPACTION_DONE),
+        "failed" => {
+            let base = ctx.tr(COMPACTION_FAILED);
+            match error {
+                Some(error) => format!("{base}: {error}"),
+                None => base,
+            }
+        }
+        "cancelled" => ctx.tr(COMPACTION_CANCELLED),
+        _ => ctx.tr(COMPACTION_RUNNING),
+    }
+}
+
+/// A compaction of the context: its state, and the summary that the agent keeps as the text
+/// below it.
+fn compaction_node(ctx: &Ctx, status: &str, error: Option<&str>, summary: &str) -> Value {
+    let mut children = vec![muted(compaction_line(ctx, status, error))];
+    let summary = summary.trim();
+    if !summary.is_empty() {
+        children.push(json!({
+            "type": "text",
+            "text": clip(summary, MAX_TEXT),
+        }));
+    }
+    json!({"type": "box", "gap": 4, "children": children})
 }

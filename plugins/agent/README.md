@@ -143,6 +143,13 @@ a space, as choosing the row does, and **Enter** does not send. **Escape** close
 you change the input. While the list is hidden, **Enter** sends the message. When more commands
 match than are listed, the list ends with **Type to see more**.
 
+When the agent reports a plan, a **Plan 1 of 2 · 50%** disclosure (or **Plan** for a Markdown
+plan) shows above the input. Open it to see the entries and their status: pending, in progress or
+completed. Completed entries are struck through and dimmed. Plans come from ACP `plan` /
+`plan_update` updates, including identified plans replaced or removed by `planId`, and from
+todo-style tools such as `TodoWrite`. A completed checklist leaves the chat when you send the next
+message.
+
 ## Images
 
 Images that the agent sends, in a message or on a tool call, appear in the chat in the order they
@@ -199,7 +206,12 @@ file changes are shown on their tool calls but are not added to the list of chan
 chat. **New chat** always opens a fresh session.
 
 The pencil of a row gives the chat a name of your own, which its tab shows too. The name stays in the
-plugin. Leave it empty to return to the title of the agent.
+plugin. Leave it empty to return to the title of the agent. An agent that stores titles also receives
+the name of the open chat as its title, so that `session/list` shows it later.
+
+While the agent works it may send a notice, which appears as a muted or colored line in the chat
+without becoming part of the history. When it compacts the context, the chat shows the state of the
+compaction and the summary that the agent keeps of the earlier messages.
 
 The delete button of a row asks first, then removes the chat from the agent and from the list. A
 chat that is open in a tab has no such button, and neither do the chats of an agent that lists its

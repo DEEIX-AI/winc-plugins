@@ -396,7 +396,7 @@ pub fn delete(ctx: &Ctx, id: &str) {
 /// Asks for a name of the past session at `index` of the history view. The title of the agent
 /// comes back when the name is empty.
 pub fn rename(ctx: &Ctx, index: usize) {
-    let (agent, id, title, name) = {
+    let (agent, id, title, name, session) = {
         let state = ctx.lock();
         let Some(entry) = state.history.get(index) else {
             return;
@@ -404,7 +404,21 @@ pub fn rename(ctx: &Ctx, index: usize) {
         let title = title_of(&entry.title);
         let name = state.memory.name(&state.provider, &entry.id);
         let name = name.unwrap_or(&title).to_owned();
-        (state.provider.clone(), entry.id.clone(), title, name)
+        let session = (state.session.as_deref() == Some(entry.id.as_str()))
+            .then(|| {
+                state
+                    .connection
+                    .clone()
+                    .map(|conn| (conn, state.caps.title))
+            })
+            .flatten();
+        (
+            state.provider.clone(),
+            entry.id.clone(),
+            title,
+            name,
+            session,
+        )
     };
     let hint: String = title.chars().take(TITLE_CHARS).collect();
     let texts = (&*ctx.tr(UI_RENAME_CHAT), &*hint);
@@ -414,15 +428,45 @@ pub fn rename(ctx: &Ctx, index: usize) {
         Err(error) => return winc::notify(&ctx.host, &error.message, true),
     };
     let text: String = text.trim().chars().take(TITLE_CHARS).collect();
-    let name = Some(text).filter(|text| !text.is_empty() && *text != title);
+    let name = Some(text.clone()).filter(|text| !text.is_empty() && *text != title);
     let memory = {
         let mut state = ctx.lock();
-        (state.memory).update(|memory| memory.set_name(&agent, &id, name));
+        (state.memory).update(|memory| memory.set_name(&agent, &id, name.clone()));
         state.memory.clone()
     };
     for chat in chats::all(ctx) {
         chat.lock().memory = memory.clone();
         chats::publish(&chat);
+    }
+    // The agent stores the title of its own session, so that session/list shows it too. The
+    // title it stores comes back normalized and replaces what the user typed when they differ.
+    if let (Some(text), Some((conn, true))) = (name, session) {
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let Ok(result) = conn.request(
+                "session/set_title",
+                json!({"sessionId": id.as_str(), "title": text.as_str()}),
+            ) else {
+                return;
+            };
+            let Some(stored) = result["title"].as_str().map(str::trim) else {
+                return;
+            };
+            if stored.is_empty() || stored == text {
+                return;
+            }
+            let memory = {
+                let mut state = ctx.lock();
+                (state.memory)
+                    .update(|memory| memory.set_name(&agent, &id, Some(stored.to_owned())));
+                state.memory.clone()
+            };
+            for chat in chats::all(&ctx) {
+                chat.lock().memory = memory.clone();
+                chats::publish(&chat);
+            }
+            page::render(&ctx);
+        });
     }
     page::render(ctx);
 }

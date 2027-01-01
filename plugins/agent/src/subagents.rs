@@ -4,7 +4,7 @@ use std::sync::mpsc::Sender;
 
 use serde_json::{Value, json};
 
-use crate::acp::SubagentReport;
+use crate::acp::{Compaction, SubagentReport};
 use crate::page;
 use crate::state::{Ctx, Dirty, Item, State, answer_cancelled};
 
@@ -242,6 +242,71 @@ impl State {
         }
         waiting
     }
+
+    /// Applies a compaction that the agent reported, in the session of `owner`. Chunks append to
+    /// the summary that the compaction holds, a `summary` field replaces it. Whether the entries
+    /// of the timeline changed is returned.
+    pub fn report_compaction(&mut self, owner: Owner, compaction: Compaction) -> bool {
+        let Compaction {
+            id,
+            status,
+            error,
+            summary,
+            replace,
+        } = compaction;
+        let items = self.items_of(owner);
+        let at = items.iter().position(|item| match item {
+            Item::Compaction { id: known, .. } => known == &id,
+            _ => false,
+        });
+        let (at, created) = match at {
+            Some(at) => (at, false),
+            None => {
+                items.push(Item::Compaction {
+                    id: id.clone(),
+                    status: "in_progress".to_owned(),
+                    error: None,
+                    summary: String::new(),
+                });
+                (items.len() - 1, true)
+            }
+        };
+        let Item::Compaction {
+            status: shown_status,
+            error: shown_error,
+            summary: shown_summary,
+            ..
+        } = &mut items[at]
+        else {
+            return false;
+        };
+        let mut changed = false;
+        if !status.is_empty() && *shown_status != status {
+            *shown_status = status;
+            changed = true;
+        }
+        if let Some(error) = error
+            && *shown_error != error
+        {
+            *shown_error = error;
+            changed = true;
+        }
+        match summary {
+            Some(summary) if replace => {
+                if *shown_summary != summary {
+                    *shown_summary = summary;
+                    changed = true;
+                }
+            }
+            Some(summary) if !summary.is_empty() => {
+                shown_summary.push_str(&summary);
+                changed = true;
+            }
+            Some(_) => {}
+            None => {}
+        }
+        changed || created
+    }
 }
 
 /// Shows what the subagent `at` does in place of the chat.
@@ -291,5 +356,76 @@ pub fn stop(ctx: &Ctx) {
     page::touch(ctx, &[Dirty::Chat, Dirty::Status]);
     if let Some(conn) = conn {
         conn.notify("session/cancel", json!({"sessionId": session}));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::acp::Compaction;
+
+    fn compaction(status: &str, summary: Option<&str>, replace: bool) -> Compaction {
+        Compaction {
+            id: "c1".to_owned(),
+            status: status.to_owned(),
+            error: None,
+            summary: summary.map(str::to_owned),
+            replace,
+        }
+    }
+
+    #[test]
+    fn report_compaction_tracks_status_and_summary() {
+        let mut state = State::new();
+        assert!(state.report_compaction(None, compaction("in_progress", None, true)));
+        assert!(!state.report_compaction(None, compaction("in_progress", None, true)));
+        assert!(state.report_compaction(None, compaction("", Some("part 1"), false)));
+        assert!(state.report_compaction(None, compaction("", Some(" part 2"), false)));
+        assert!(!state.report_compaction(None, compaction("", Some(""), false)));
+        assert!(state.report_compaction(None, compaction("completed", Some("whole"), true)));
+
+        let Item::Compaction {
+            status,
+            error,
+            summary,
+            ..
+        } = &state.items[0]
+        else {
+            panic!("expected compaction item");
+        };
+        assert_eq!(status, "completed");
+        assert!(error.is_none());
+        assert_eq!(summary, "whole");
+
+        assert!(state.report_compaction(
+            None,
+            Compaction {
+                id: "c1".into(),
+                status: "failed".into(),
+                error: Some(Some("boom".into())),
+                summary: None,
+                replace: true,
+            }
+        ));
+        let Item::Compaction { status, error, .. } = &state.items[0] else {
+            panic!("expected compaction item");
+        };
+        assert_eq!(status, "failed");
+        assert_eq!(error.as_deref(), Some("boom"));
+
+        assert!(state.report_compaction(
+            None,
+            Compaction {
+                id: "c1".into(),
+                status: "failed".into(),
+                error: Some(None),
+                summary: None,
+                replace: true,
+            }
+        ));
+        let Item::Compaction { error, .. } = &state.items[0] else {
+            panic!("expected compaction item");
+        };
+        assert!(error.is_none());
     }
 }

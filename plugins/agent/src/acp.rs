@@ -484,6 +484,8 @@ pub struct Capabilities {
     pub close: bool,
     /// `session/delete` is available and removes a past session.
     pub delete: bool,
+    /// `session/set_title` is available and stores the title the user gives.
+    pub title: bool,
     /// `_session/steering` is available and adds a message to the running turn.
     pub steering: bool,
     /// Prompts may contain images.
@@ -506,6 +508,7 @@ pub fn capabilities(init: &Value) -> Capabilities {
         resume: session["resume"].is_object() || session["resume"] == true,
         close: session["close"].is_object() || session["close"] == true,
         delete: session["delete"].is_object() || session["delete"] == true,
+        title: session["title"].is_object() || session["title"] == true,
         steering: init["_meta"]["steering"]["supported"] == true,
         image: caps["promptCapabilities"]["image"] == true,
         embedded_context: caps["promptCapabilities"]["embeddedContext"] == true,
@@ -528,6 +531,86 @@ pub struct ListedSession {
 fn session_title(info: &Value) -> Option<String> {
     let title = info["title"].as_str()?.trim();
     (!title.is_empty()).then(|| title.to_owned())
+}
+
+/// The text of the text blocks of a compaction summary, `None` when there is no field. The field
+/// holds an array of blocks, or the single block of a chunk.
+fn summary_text(blocks: &Value) -> Option<String> {
+    if blocks["type"].as_str() == Some("text")
+        && let Some(part) = blocks["text"].as_str()
+    {
+        return Some(part.to_owned());
+    }
+    let blocks = blocks.as_array()?;
+    let mut text = String::new();
+    for block in blocks {
+        if block["type"].as_str() == Some("text")
+            && let Some(part) = block["text"].as_str()
+        {
+            text.push_str(part);
+        }
+    }
+    Some(text)
+}
+
+/// A `notice` update. One without a title is left out.
+fn notice_update(update: &Value) -> Update {
+    let title = update["title"].as_str().unwrap_or_default().trim();
+    if title.is_empty() {
+        return Update::Ignored;
+    }
+    Update::Notice {
+        severity: update["severity"].as_str().unwrap_or("info").to_owned(),
+        title: title.to_owned(),
+        description: update["description"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+    }
+}
+
+/// A `compaction_update`. One without an id is left out. The patch fields tell an omitted field
+/// from one that clears the stored value: an omitted `summary` or `error` stays `None`, a `null`
+/// becomes a cleared value.
+fn compaction_update(update: &Value) -> Option<Update> {
+    let id = update["compactionId"].as_str()?;
+    let error = match update.get("error") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(value) => Some(
+            value
+                .as_str()
+                .filter(|error| !error.is_empty())
+                .map(str::to_owned),
+        ),
+    };
+    let summary = match update.get("summary") {
+        None => None,
+        Some(Value::Null) => Some(String::new()),
+        Some(value) => summary_text(value),
+    };
+    (!id.is_empty()).then_some(Update::Compaction(Compaction {
+        id: id.to_owned(),
+        status: update["status"]
+            .as_str()
+            .unwrap_or("in_progress")
+            .to_owned(),
+        error,
+        summary,
+        replace: true,
+    }))
+}
+
+/// A `compaction_summary_chunk` that appends to the summary of a compaction.
+fn compaction_chunk(update: &Value) -> Option<Update> {
+    let id = update["compactionId"].as_str()?;
+    (!id.is_empty()).then_some(Update::Compaction(Compaction {
+        id: id.to_owned(),
+        status: String::new(),
+        error: None,
+        summary: summary_text(&update["content"]),
+        replace: false,
+    }))
 }
 
 /// The sessions of a `session/list` result and the cursor of the next page.
@@ -815,6 +898,29 @@ pub struct PlanEntry {
     pub status: String,
 }
 
+/// An identified plan from `plan_update`, either a checklist or a Markdown document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanUpdate {
+    pub id: String,
+    pub entries: Vec<PlanEntry>,
+    pub content: Option<String>,
+}
+
+/// A context compaction that the agent reported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compaction {
+    /// The id that the agent gave the compaction.
+    pub id: String,
+    /// The status of the update, empty on a summary chunk.
+    pub status: String,
+    /// Why the compaction failed. `Some(None)` clears a known error, `None` leaves it unchanged.
+    pub error: Option<Option<String>>,
+    /// The summary of this update, if it carries one. `Some("")` clears the stored summary.
+    pub summary: Option<String>,
+    /// Whether `summary` replaces the summary built so far, or a chunk appends to it.
+    pub replace: bool,
+}
+
 /// A command the agent offers in a session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentCommand {
@@ -845,6 +951,10 @@ pub enum Update {
     UserImage(Image),
     Tool(ToolReport),
     Plan(Vec<PlanEntry>),
+    /// An identified plan that replaces the plan with the same `id`.
+    PlanUpdate(PlanUpdate),
+    /// Removal of the identified plan with this `id`.
+    PlanRemoved(String),
     Options(Vec<Choice>),
     Mode(String),
     Commands(Vec<AgentCommand>),
@@ -855,6 +965,16 @@ pub enum Update {
     },
     /// The title that the agent gives the session.
     Title(String),
+    /// A live user-facing notice that is not part of the session history.
+    Notice {
+        /// `info`, `warning`, `error`, or another value that the agent chose.
+        severity: String,
+        title: String,
+        description: String,
+    },
+    /// A context compaction that the agent reports. The summary replaces the stored one when
+    /// `replace` is set, and chunks append to what is stored otherwise.
+    Compaction(Compaction),
     /// The message that the user is likely to send next.
     Suggestion(Option<String>),
     /// What a session reports about a child session in which a subagent works.
@@ -1074,6 +1194,38 @@ fn directed(update: &Value, more: bool) -> Option<Update> {
     })
 }
 
+fn plan_entries(entries: &Value) -> Vec<PlanEntry> {
+    entries
+        .as_array()
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| {
+                    Some(PlanEntry {
+                        text: entry["content"].as_str()?.to_owned(),
+                        status: entry["status"].as_str().unwrap_or("pending").to_owned(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn plan_update(update: &Value) -> Option<Update> {
+    let plan = &update["plan"];
+    let id = plan["planId"].as_str()?.to_owned();
+    let (entries, content) = match plan["type"].as_str()? {
+        "items" => (plan_entries(&plan["entries"]), None),
+        "markdown" => (Vec::new(), Some(plan["content"].as_str()?.to_owned())),
+        _ => return None,
+    };
+    Some(Update::PlanUpdate(PlanUpdate {
+        id,
+        entries,
+        content,
+    }))
+}
+
 pub fn update(update: &Value) -> Update {
     let chunk = || {
         let text = update["content"]["text"].as_str()?;
@@ -1097,22 +1249,11 @@ pub fn update(update: &Value) -> Update {
         Some("tool_call" | "tool_call_update") => {
             tool_report(update).map_or(Update::Ignored, Update::Tool)
         }
-        Some("plan") => Update::Plan(
-            update["entries"]
-                .as_array()
-                .map(|entries| {
-                    entries
-                        .iter()
-                        .filter_map(|entry| {
-                            Some(PlanEntry {
-                                text: entry["content"].as_str()?.to_owned(),
-                                status: entry["status"].as_str().unwrap_or("pending").to_owned(),
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-        ),
+        Some("plan") => Update::Plan(plan_entries(&update["entries"])),
+        Some("plan_update") => plan_update(update).unwrap_or(Update::Ignored),
+        Some("plan_removed") => update["planId"]
+            .as_str()
+            .map_or(Update::Ignored, |id| Update::PlanRemoved(id.to_owned())),
         Some("subagent_update") => {
             subagent_report(update).map_or(Update::Ignored, Update::Subagent)
         }
@@ -1127,6 +1268,9 @@ pub fn update(update: &Value) -> Update {
             _ => Update::Ignored,
         },
         Some("session_info_update") => session_title(update).map_or(Update::Ignored, Update::Title),
+        Some("notice") => notice_update(update),
+        Some("compaction_update") => compaction_update(update).unwrap_or(Update::Ignored),
+        Some("compaction_summary_chunk") => compaction_chunk(update).unwrap_or(Update::Ignored),
         Some("prompt_suggestions_update") => Update::Suggestion(suggestion(update)),
         Some("current_mode_update") => update["currentModeId"]
             .as_str()
@@ -1207,6 +1351,89 @@ mod tests {
                 text: "Hi".into()
             }
         );
+        assert_eq!(
+            update(&json!({
+                "sessionUpdate": "notice", "severity": "warning",
+                "title": "MCP server unavailable", "description": "Continuing without it."
+            })),
+            Update::Notice {
+                severity: "warning".into(),
+                title: "MCP server unavailable".into(),
+                description: "Continuing without it.".into()
+            }
+        );
+        assert_eq!(
+            update(&json!({"sessionUpdate": "notice", "severity": "info", "title": "  "})),
+            Update::Ignored
+        );
+        assert_eq!(
+            update(&json!({
+                "sessionUpdate": "compaction_update", "compactionId": "cmp_1", "status": "completed",
+                "summary": [{"type": "text", "text": "Kept "}, {"type": "text", "text": "context"}]
+            })),
+            Update::Compaction(Compaction {
+                id: "cmp_1".into(),
+                status: "completed".into(),
+                error: None,
+                summary: Some("Kept context".into()),
+                replace: true,
+            })
+        );
+        assert_eq!(
+            update(&json!({
+                "sessionUpdate": "compaction_summary_chunk", "compactionId": "cmp_1",
+                "content": {"type": "text", "text": "more"}
+            })),
+            Update::Compaction(Compaction {
+                id: "cmp_1".into(),
+                status: String::new(),
+                error: None,
+                summary: Some("more".into()),
+                replace: false,
+            })
+        );
+        assert_eq!(
+            update(&json!({
+                "sessionUpdate": "compaction_update", "compactionId": "cmp_1",
+                "status": "failed", "error": "context too large", "summary": null
+            })),
+            Update::Compaction(Compaction {
+                id: "cmp_1".into(),
+                status: "failed".into(),
+                error: Some(Some("context too large".into())),
+                summary: Some(String::new()),
+                replace: true,
+            })
+        );
+        assert_eq!(
+            update(&json!({
+                "sessionUpdate": "compaction_update", "compactionId": "cmp_1", "error": null
+            })),
+            Update::Compaction(Compaction {
+                id: "cmp_1".into(),
+                status: "in_progress".into(),
+                error: Some(None),
+                summary: None,
+                replace: true,
+            })
+        );
+        assert_eq!(
+            update(&json!({
+                "sessionUpdate": "compaction_summary_chunk", "compactionId": "cmp_1",
+                "content": {"type": "image", "text": "not text"}
+            })),
+            Update::Compaction(Compaction {
+                id: "cmp_1".into(),
+                status: String::new(),
+                error: None,
+                summary: None,
+                replace: false,
+            })
+        );
+        assert_eq!(
+            update(&json!({"sessionUpdate": "compaction_update", "status": "completed"})),
+            Update::Ignored
+        );
         let Update::Tool(report) = update(&json!({
             "sessionUpdate": "tool_call_update", "toolCallId": "c1", "status": "completed",
             "content": [
@@ -1248,5 +1475,59 @@ mod tests {
             panic!("expected rawInput tool report");
         };
         assert_eq!(read_raw.target.as_deref(), Some("/w/NOTICE:1-40"));
+    }
+
+    #[test]
+    fn identified_plan_updates() {
+        let items = update(&json!({
+            "sessionUpdate": "plan_update",
+            "plan": {"type": "items", "planId": "codex-structured-plan",
+                     "entries": [{"content": "Read code", "priority": "medium", "status": "completed"}]}
+        }));
+        assert_eq!(
+            items,
+            Update::PlanUpdate(PlanUpdate {
+                id: "codex-structured-plan".into(),
+                entries: vec![PlanEntry {
+                    text: "Read code".into(),
+                    status: "completed".into(),
+                }],
+                content: None,
+            })
+        );
+
+        let markdown = update(&json!({
+            "sessionUpdate": "plan_update",
+            "plan": {"type": "markdown", "planId": "item-1", "content": "# Plan\n\n1. Read."}
+        }));
+        assert_eq!(
+            markdown,
+            Update::PlanUpdate(PlanUpdate {
+                id: "item-1".into(),
+                entries: Vec::new(),
+                content: Some("# Plan\n\n1. Read.".into()),
+            })
+        );
+
+        assert_eq!(
+            update(&json!({"sessionUpdate": "plan_removed", "planId": "item-1"})),
+            Update::PlanRemoved("item-1".into())
+        );
+        assert_eq!(
+            update(&json!({"sessionUpdate": "plan_removed"})),
+            Update::Ignored
+        );
+        assert_eq!(
+            update(
+                &json!({"sessionUpdate": "plan_update", "plan": {"type": "items", "entries": []}})
+            ),
+            Update::Ignored
+        );
+        assert_eq!(
+            update(
+                &json!({"sessionUpdate": "plan_update", "plan": {"type": "markdown", "planId": "x"}})
+            ),
+            Update::Ignored
+        );
     }
 }

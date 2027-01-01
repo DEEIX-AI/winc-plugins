@@ -25,8 +25,8 @@ use crate::picker;
 use crate::remote;
 use crate::review;
 use crate::state::{
-    Attachment, AuthRun, ContextItem, Ctx, Dirty, HistoryEntry, Item, Phase, State, Workspace,
-    answer_cancelled,
+    Attachment, AuthRun, ContextItem, Ctx, Dirty, HistoryEntry, Item, Phase, Plan, State,
+    Workspace, answer_cancelled,
 };
 use crate::store::{Custom, Memory, temp_suffix};
 use crate::terminals;
@@ -43,6 +43,16 @@ const TICK: Duration = Duration::from_millis(400);
 
 fn notice(state: &mut State, text: String, tone: &'static str) {
     state.items.push(Item::Notice { text, tone });
+}
+
+/// The tone of a notice of the agent, from the severity that it chose. Unknown severities and
+/// the `info` of the protocol show as muted, like the notices of the plugin itself.
+fn notice_tone(severity: &str) -> &'static str {
+    match severity {
+        "warning" => "warning",
+        "error" => "error",
+        _ => "muted",
+    }
 }
 
 fn current(ctx: &Ctx, generation: u64) -> bool {
@@ -237,7 +247,8 @@ fn establish(
                     "auth": {"terminal": true},
                     "subagents": {},
                     "elicitation": {"form": {}},
-                    "session": {"promptSuggestions": {}},
+                    "plan": {},
+                    "session": {"promptSuggestions": {}, "notices": {}, "compaction": {}},
                 },
                 "clientInfo": {
                     "name": CLIENT_NAME,
@@ -964,7 +975,12 @@ fn begin(state: &mut State, draft: Draft) -> Result<Turn, Draft> {
     };
     let text = &draft.0;
     state.items.retain(|item| {
-        !matches!(item, Item::Plan(entries) if entries.iter().all(|e| e.status == "completed"))
+        !matches!(
+            item,
+            Item::Plan(plan)
+                if plan.content.is_some()
+                    || plan.entries.iter().all(|e| e.status == "completed")
+        )
     });
     state.prompting = true;
     state.suggestion = None;
@@ -1620,10 +1636,13 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
             acp::Update::UserImage(_)
             | acp::Update::UserMessage { .. }
             | acp::Update::Plan(_)
+            | acp::Update::PlanUpdate(_)
+            | acp::Update::PlanRemoved(_)
             | acp::Update::Options(_)
             | acp::Update::Commands(_)
             | acp::Update::Usage { .. }
             | acp::Update::Title(_)
+            | acp::Update::Notice { .. }
             | acp::Update::Suggestion(_)
             | acp::Update::Mode(_)
                 if owner.is_some() => {}
@@ -1700,14 +1719,22 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
                 dirty.extend(state.shown_part(owner, part));
             }
             acp::Update::Plan(entries) => {
-                match state.items.iter_mut().find_map(|item| match item {
-                    Item::Plan(shown) => Some(shown),
-                    _ => None,
-                }) {
-                    Some(shown) => *shown = entries,
-                    None => state.items.push(Item::Plan(entries)),
-                }
+                set_plan(&mut state, None, entries, None);
                 dirty.push(Dirty::Plan);
+            }
+            acp::Update::PlanUpdate(plan) => {
+                let acp::PlanUpdate {
+                    id,
+                    entries,
+                    content,
+                } = plan;
+                set_plan(&mut state, Some(&id), entries, content);
+                dirty.push(Dirty::Plan);
+            }
+            acp::Update::PlanRemoved(id) => {
+                if remove_plan(&mut state, &id) {
+                    dirty.push(Dirty::Plan);
+                }
             }
             acp::Update::Options(choices) => {
                 if !choices.is_empty() {
@@ -1727,6 +1754,28 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
                 state.session_title = Some(history::title_of(&title));
                 titled = state.turn > 0;
                 dirty.push(Dirty::Status);
+            }
+            acp::Update::Notice {
+                severity,
+                title,
+                description,
+            } => {
+                // Notices are live events. A replayed session leaves them out.
+                if !state.replaying {
+                    let text = if description.is_empty() {
+                        title
+                    } else {
+                        format!("{title}: {description}")
+                    };
+                    let tone = notice_tone(&severity);
+                    notice(&mut state, text, tone);
+                    dirty.push(Dirty::Chat);
+                }
+            }
+            acp::Update::Compaction(compaction) => {
+                if state.report_compaction(owner, compaction) {
+                    dirty.extend(state.shown_part(owner, Dirty::Chat));
+                }
             }
             acp::Update::Suggestion(text) => {
                 state.suggestion = text;
@@ -1802,6 +1851,53 @@ fn parse_plan_array(items: &[Value]) -> Vec<acp::PlanEntry> {
         .collect()
 }
 
+/// Replaces the plan with `id`, where `None` is the legacy single checklist. An empty update,
+/// including an empty Markdown document, clears the plan with that id. The updated plan moves to
+/// the end of the timeline so that the dock shows the most recent one.
+fn set_plan(
+    state: &mut State,
+    id: Option<&str>,
+    entries: Vec<acp::PlanEntry>,
+    content: Option<String>,
+) {
+    let content = content.filter(|text| !text.trim().is_empty());
+    if entries.is_empty() && content.is_none() {
+        match id {
+            Some(id) => {
+                remove_plan(state, id);
+            }
+            None => state
+                .items
+                .retain(|item| !matches!(item, Item::Plan(plan) if plan.id.is_none())),
+        }
+        return;
+    }
+    let plan = Plan {
+        id: id.map(str::to_owned),
+        entries,
+        content,
+    };
+    match state
+        .items
+        .iter()
+        .position(|item| matches!(item, Item::Plan(shown) if shown.id.as_deref() == id))
+    {
+        Some(pos) => {
+            state.items.remove(pos);
+            state.items.push(Item::Plan(plan));
+        }
+        None => state.items.push(Item::Plan(plan)),
+    }
+}
+
+fn remove_plan(state: &mut State, id: &str) -> bool {
+    let before = state.items.len();
+    state
+        .items
+        .retain(|item| !matches!(item, Item::Plan(plan) if plan.id.as_deref() == Some(id)));
+    state.items.len() != before
+}
+
 /// Updates `Item::Plan` when a completed `todo` / `TodoWrite` / `update_plan` tool reports tasks,
 /// so agents that track plans via tools instead of ACP `sessionUpdate: "plan"` still populate
 /// the plan dock above the composer.
@@ -1825,21 +1921,11 @@ fn sync_todo_plan(state: &mut State, at: usize) -> bool {
     else {
         return false;
     };
-    let set_plan = |state: &mut State, entries: Vec<acp::PlanEntry>| {
-        if let Some(shown) = state.items.iter_mut().find_map(|item| match item {
-            Item::Plan(shown) => Some(shown),
-            _ => None,
-        }) {
-            *shown = entries;
-        } else if !entries.is_empty() {
-            state.items.push(Item::Plan(entries));
-        }
-    };
     for key in ["todos", "items", "entries", "tasks", "plan"] {
         if let Some(arr) = raw[key].as_array() {
             let entries = parse_plan_array(arr);
             if !entries.is_empty() || arr.is_empty() {
-                set_plan(state, entries);
+                set_plan(state, None, entries, None);
                 return true;
             }
         }
@@ -1856,7 +1942,7 @@ fn sync_todo_plan(state: &mut State, at: usize) -> bool {
         .items
         .iter()
         .find_map(|item| match item {
-            Item::Plan(entries) => Some(entries.clone()),
+            Item::Plan(plan) if plan.id.is_none() => Some(plan.entries.clone()),
             _ => None,
         })
         .unwrap_or_default();
@@ -1930,7 +2016,7 @@ fn sync_todo_plan(state: &mut State, at: usize) -> bool {
         _ => false,
     };
     if changed {
-        set_plan(state, entries);
+        set_plan(state, None, entries, None);
     }
     changed
 }
@@ -1999,7 +2085,7 @@ mod tests {
             .items
             .iter()
             .find_map(|item| match item {
-                Item::Plan(entries) => Some(entries),
+                Item::Plan(plan) => Some(plan.entries.as_slice()),
                 _ => None,
             })
             .expect("plan created");
@@ -2018,12 +2104,133 @@ mod tests {
             .items
             .iter()
             .find_map(|item| match item {
-                Item::Plan(entries) => Some(entries),
+                Item::Plan(plan) => Some(plan.entries.as_slice()),
                 _ => None,
             })
             .expect("plan updated");
         assert_eq!(plan.len(), 1);
         assert_eq!(plan[0].text, "Bulk step");
         assert_eq!(plan[0].status, "completed");
+    }
+
+    #[test]
+    fn identified_plans_replace_and_remove_by_id() {
+        let mut state = State::new();
+        set_plan(
+            &mut state,
+            Some("p1"),
+            vec![acp::PlanEntry {
+                text: "A".into(),
+                status: "pending".into(),
+            }],
+            None,
+        );
+        set_plan(
+            &mut state,
+            None,
+            vec![acp::PlanEntry {
+                text: "todo".into(),
+                status: "pending".into(),
+            }],
+            None,
+        );
+        let count = |state: &State| {
+            state
+                .items
+                .iter()
+                .filter(|i| matches!(i, Item::Plan(_)))
+                .count()
+        };
+        assert_eq!(count(&state), 2);
+
+        set_plan(
+            &mut state,
+            Some("p1"),
+            vec![acp::PlanEntry {
+                text: "A".into(),
+                status: "completed".into(),
+            }],
+            None,
+        );
+        assert_eq!(count(&state), 2);
+        let plan = state
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Plan(plan) if plan.id.as_deref() == Some("p1") => Some(plan),
+                _ => None,
+            })
+            .expect("identified plan");
+        assert_eq!(plan.entries[0].status, "completed");
+
+        set_plan(&mut state, Some("p1"), Vec::new(), Some("# Plan".into()));
+        let plan = state
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::Plan(plan) if plan.id.as_deref() == Some("p1") => Some(plan),
+                _ => None,
+            })
+            .expect("markdown plan");
+        assert!(plan.entries.is_empty());
+        assert_eq!(plan.content.as_deref(), Some("# Plan"));
+
+        remove_plan(&mut state, "unknown");
+        assert_eq!(count(&state), 2);
+        remove_plan(&mut state, "p1");
+        assert_eq!(count(&state), 1);
+
+        set_plan(&mut state, Some("p1"), Vec::new(), None);
+        assert_eq!(count(&state), 1);
+    }
+
+    #[test]
+    fn identified_plan_order_and_empty_markdown() {
+        let mut state = State::new();
+        set_plan(
+            &mut state,
+            Some("p1"),
+            vec![acp::PlanEntry {
+                text: "A".into(),
+                status: "pending".into(),
+            }],
+            None,
+        );
+        set_plan(
+            &mut state,
+            Some("p2"),
+            vec![acp::PlanEntry {
+                text: "B".into(),
+                status: "pending".into(),
+            }],
+            None,
+        );
+        assert!(matches!(&state.items[1], Item::Plan(plan) if plan.id.as_deref() == Some("p2")));
+
+        // Updating an older plan moves it to the end, where the dock shows the recent one.
+        set_plan(
+            &mut state,
+            Some("p1"),
+            vec![acp::PlanEntry {
+                text: "A".into(),
+                status: "completed".into(),
+            }],
+            None,
+        );
+        assert!(matches!(&state.items[0], Item::Plan(plan) if plan.id.as_deref() == Some("p2")));
+        assert!(matches!(&state.items[1], Item::Plan(plan) if plan.id.as_deref() == Some("p1")));
+
+        // An empty Markdown document clears the plan.
+        set_plan(&mut state, Some("p1"), Vec::new(), Some("   ".into()));
+        assert_eq!(
+            state
+                .items
+                .iter()
+                .filter(|item| matches!(item, Item::Plan(_)))
+                .count(),
+            1
+        );
+        assert!(!remove_plan(&mut state, "p1"));
+        assert!(remove_plan(&mut state, "p2"));
     }
 }

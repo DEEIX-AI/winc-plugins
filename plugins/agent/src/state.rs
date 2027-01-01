@@ -184,6 +184,15 @@ pub struct Prompt {
     pub answer: Sender<Option<String>>,
 }
 
+/// A plan shown in the dock above the composer. Identified plans carry the `id` from
+/// `plan_update` / `plan_removed`; `content` holds a Markdown plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub id: Option<String>,
+    pub entries: Vec<PlanEntry>,
+    pub content: Option<String>,
+}
+
 /// An entry of the conversation as the page shows it.
 pub enum Item {
     User(String),
@@ -215,10 +224,22 @@ pub enum Item {
         pic: Pic,
         user: bool,
     },
-    Plan(Vec<PlanEntry>),
+    Plan(Plan),
     Notice {
         text: String,
         tone: &'static str,
+    },
+    /// A context compaction that the agent reported on the timeline.
+    Compaction {
+        /// The id that the agent gave the compaction.
+        id: String,
+        /// The status that was reported last: `in_progress`, `completed`, `failed`,
+        /// `cancelled`, or another value that the agent chose.
+        status: String,
+        /// Why the compaction failed.
+        error: Option<String>,
+        /// The summary that the agent retains, as chunks and `summary` patches build it.
+        summary: String,
     },
 }
 
