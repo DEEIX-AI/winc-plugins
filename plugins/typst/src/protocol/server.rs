@@ -193,6 +193,11 @@ struct Server {
     warned: HashMap<u64, Vec<Value>>,
     /// Whether the previews show one page without breaks.
     continuous: bool,
+    settings: Value,
+    /// The theme of Winc.
+    appearance: Value,
+    /// The background and the text color of dark pages.
+    night: Option<[Value; 2]>,
     exporting: Arc<AtomicBool>,
 }
 
@@ -216,6 +221,9 @@ impl Server {
             folders: vec![Value::Null],
             warned: HashMap::new(),
             continuous: false,
+            settings: Value::Null,
+            appearance: Value::Null,
+            night: None,
             exporting: Arc::default(),
         }
     }
@@ -353,10 +361,28 @@ impl Server {
     fn flow(&mut self, continuous: bool) {
         if self.continuous != continuous {
             self.continuous = continuous;
-            let now = Instant::now();
-            for tab in self.tabs.values_mut() {
-                tab.refresh = Some((now, now));
-            }
+            self.redraw();
+        }
+    }
+
+    /// Chooses dark pages for the setting and the theme.
+    fn shade(&mut self) {
+        let dark = self.config.background
+            && self.settings["dark"] == true
+            && self.appearance["dark"] == true;
+        let colors = &self.appearance["colors"];
+        let night = dark.then(|| ["background", "text"].map(|name| colors[name].clone()));
+        if self.night != night {
+            self.night = night;
+            self.redraw();
+        }
+    }
+
+    /// Asks for a new layout of all previews at once.
+    fn redraw(&mut self) {
+        let now = Instant::now();
+        for tab in self.tabs.values_mut() {
+            tab.refresh = Some((now, now));
         }
     }
 
@@ -412,9 +438,22 @@ impl Server {
                 self.config = Config::init(&self.host.init());
                 self.folders = vec![p["workspace"].clone()];
                 self.add_folders(&p);
-                self.continuous = p["settings"]["continuous"] == true;
+                self.settings = p["settings"].clone();
+                self.appearance = p["appearance"].clone();
+                self.continuous = self.settings["continuous"] == true;
+                self.shade();
             }
-            "winc/settingsChanged" => self.flow(p["settings"]["continuous"] == true),
+            "winc/settingsChanged" => {
+                let old = std::mem::replace(&mut self.settings, p["settings"].clone());
+                if self.settings["continuous"] != old["continuous"] {
+                    self.flow(self.settings["continuous"] == true);
+                }
+                self.shade();
+            }
+            "winc/appearanceChanged" => {
+                self.appearance = p;
+                self.shade();
+            }
             "winc/action" if p["action"] == "continuous" => self.flow(!self.continuous),
             "winc/action" if p["action"] == "export" => self.export(&p["context"]),
             "winc/pageResized" if p["page"] == PAGE => {
@@ -596,6 +635,7 @@ impl Server {
             m["spec"]["document"] = json!(doc);
             m["spec"]["revision"] = json!(b.revision);
             m["spec"]["width"] = json!(width.map(|tab| flow_width(tab.width)));
+            m["spec"]["night"] = json!(self.night);
             if let std::collections::hash_map::Entry::Vacant(entry) = self.workers.entry(j.key.0) {
                 self.serial += 1;
                 let worker = match self.idle.take() {

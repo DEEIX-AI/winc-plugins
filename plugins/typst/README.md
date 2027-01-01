@@ -34,6 +34,13 @@ The continuous page leaves out headers, footers, page numbers and the columns of
 with a fixed width that is wider than the preview is cut off at the edge. The page numbers in an
 outline are not those of the document. A very long document is shown in several parts.
 
+### Dark pages
+
+With the setting **Dark pages**, the preview shows the document in the background and text color of
+Winc while Winc uses a dark theme. Light and dark are swapped and the hues stay. Photos and other
+pixel images keep their colors, and so does a page that the document itself gives a dark fill.
+Exported files do not change. This needs Winc 0.4.408 or later.
+
 ## Export
 
 **Export Typst…** in the toolbar and in the menus of a `.typ` file writes the document as PDF, PNG,

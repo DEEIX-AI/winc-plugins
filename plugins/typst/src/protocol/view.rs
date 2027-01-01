@@ -2,6 +2,7 @@ use super::*;
 use crate::engine::{self, Diagnostic, Snapshot};
 use crate::layer::{Layer, Target};
 use crate::map::Place;
+use crate::night::Night;
 use crate::parts;
 use crate::world::{FILE_LIMIT, Project, ReadFile, Version, version};
 use std::path::PathBuf;
@@ -154,6 +155,7 @@ fn open(mut spec: Value, shown: bool) -> Result<(View, Value), RpcError> {
     if doc.pages().len() > caps.limit("pages", 4096) as usize {
         return Err(RpcError::new(Fault::Failed.code(), "pages"));
     }
+    doc.night = Night::read(&spec["night"]);
     let side = caps.limit("pageSide", 1_000_000) as f64;
     let mut pages = vec![];
     for page in doc.pages() {
@@ -161,7 +163,11 @@ fn open(mut spec: Value, shown: bool) -> Result<(View, Value), RpcError> {
         if !(width <= side && height <= side) {
             return Err(RpcError::new(Fault::Failed.code(), "size"));
         }
-        pages.push(json!({"width":width,"height":height,"stamp":doc.stamp(page)}));
+        let mut entry = json!({"width":width,"height":height,"stamp":doc.stamp(page)});
+        if let Some(night) = doc.night {
+            entry["background"] = json!(night.background(page));
+        }
+        pages.push(entry);
     }
     let warnings: Vec<_> = std::mem::take(&mut doc.warnings)
         .into_iter()

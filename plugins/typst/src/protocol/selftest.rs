@@ -90,7 +90,7 @@ pub fn measure() -> Test<()> {
     let layer = Layer::extract(&doc, 0).ok_or(tr("limit"))?;
     let extract = start.elapsed();
     let whole = [0, 0, w, h];
-    let reference = Strip::draw(page, 0, scale, whole).ok_or(tr("failed"))?;
+    let reference = Strip::draw(page, 0, scale, whole, None).ok_or(tr("failed"))?;
     let reference = reference.cut(page, whole);
     check(reference.len() == (w * h * 4) as usize)?;
     let mut diff = 0;
