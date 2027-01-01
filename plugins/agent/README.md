@@ -143,13 +143,6 @@ a space, as choosing the row does, and **Enter** does not send. **Escape** close
 you change the input. While the list is hidden, **Enter** sends the message. When more commands
 match than are listed, the list ends with **Type to see more**.
 
-When the agent reports a plan, a **Plan 1 of 2 · 50%** disclosure (or **Plan** for a Markdown
-plan) shows above the input. Open it to see the entries and their status: pending, in progress or
-completed. Completed entries are struck through and dimmed. Plans come from ACP `plan` /
-`plan_update` updates, including identified plans replaced or removed by `planId`, and from
-todo-style tools such as `TodoWrite`. A completed checklist leaves the chat when you send the next
-message.
-
 ## Images
 
 Images that the agent sends, in a message or on a tool call, appear in the chat in the order they

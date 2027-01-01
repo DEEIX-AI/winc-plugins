@@ -31,7 +31,6 @@
   "ui.earlierMessages": "Earlier messages",
   "ui.thinking": "Thinking",
   "ui.plan": "Plan {done} of {total}",
-  "ui.planDocument": "Plan",
   "ui.diff": "Diff",
   "ui.pasteCommand": "Paste into terminal",
   "ui.chooseTerminal": "Choose a terminal",

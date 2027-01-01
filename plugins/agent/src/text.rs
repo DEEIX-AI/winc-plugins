@@ -70,7 +70,6 @@ pub const UI_THINKING: &str = "ui.thinking";
 pub const UI_THOUGHT_ACTIVE: &str = "ui.thoughtActive";
 pub const UI_THOUGHT: &str = "ui.thought";
 pub const UI_PLAN: &str = "ui.plan";
-pub const UI_PLAN_DOCUMENT: &str = "ui.planDocument";
 pub const UI_DIFF: &str = "ui.diff";
 pub const UI_PASTE_COMMAND: &str = "ui.pasteCommand";
 pub const UI_CHOOSE_TERMINAL: &str = "ui.chooseTerminal";

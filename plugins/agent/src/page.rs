@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use winc_plugin::Cancel;
 
-use crate::acp::{AuthKind, Choice, Content};
+use crate::acp::{AuthKind, Choice, Content, PlanEntry};
 use crate::agents::{self, AgentInfo, Readiness, command_line};
 use crate::chats;
 use crate::icons;

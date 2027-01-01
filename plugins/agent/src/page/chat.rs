@@ -20,12 +20,10 @@ fn dock_busy(state: &State) -> bool {
     state.confirm.is_some()
         || !state.changes.is_empty()
         || !state.queue.is_empty()
-        || state.items.iter().any(|item| {
-            matches!(
-                item,
-                Item::Plan(plan) if !plan.entries.is_empty() || plan.content.is_some()
-            )
-        })
+        || state
+            .items
+            .iter()
+            .any(|item| matches!(item, Item::Plan(entries) if !entries.is_empty()))
         || !slash::shown(state).is_empty()
 }
 

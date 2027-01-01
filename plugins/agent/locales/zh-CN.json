@@ -31,7 +31,6 @@
   "ui.earlierMessages": "较早的消息",
   "ui.thinking": "思考中",
   "ui.plan": "计划 {done}/{total}",
-  "ui.planDocument": "计划",
   "ui.diff": "查看差异",
   "ui.pasteCommand": "粘贴到终端",
   "ui.chooseTerminal": "选择终端",

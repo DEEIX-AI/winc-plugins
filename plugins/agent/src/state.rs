@@ -184,15 +184,6 @@ pub struct Prompt {
     pub answer: Sender<Option<String>>,
 }
 
-/// A plan shown in the dock above the composer. Identified plans carry the `id` from
-/// `plan_update` / `plan_removed`; `content` holds a Markdown plan.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Plan {
-    pub id: Option<String>,
-    pub entries: Vec<PlanEntry>,
-    pub content: Option<String>,
-}
-
 /// An entry of the conversation as the page shows it.
 pub enum Item {
     User(String),
@@ -224,7 +215,7 @@ pub enum Item {
         pic: Pic,
         user: bool,
     },
-    Plan(Plan),
+    Plan(Vec<PlanEntry>),
     Notice {
         text: String,
         tone: &'static str,
