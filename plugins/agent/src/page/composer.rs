@@ -197,44 +197,32 @@ fn select_node(ctx: &Ctx, at: usize, choice: &Choice, bypass: bool) -> Value {
     if entry.is_some() && bypass {
         tooltip = ctx.tr(UI_BYPASS_TIP);
     }
-    let grouped = parsed.iter().any(|(_, group)| group.is_some());
+    let noted = winc::lists(&ctx.host, "nodeProperties", "select", "options.note");
     let mut options: Vec<Value> = parsed
         .into_iter()
         .enumerate()
         .map(|(index, (label, group))| {
-            let shown = if current == Some(index) {
-                short_label(&label, choice.category.as_deref())
-            } else {
-                // A short note, such as the price of a model, helps to choose. A sentence would
-                // widen the list.
-                let note = &choice.notes[index];
-                let short = !note.is_empty() && note.chars().count() <= SHORT_NOTE;
-                let note = if short {
-                    format!("  {note}")
-                } else {
-                    String::new()
-                };
-                cut_chars(&format!("{label}{note}"), MAX_NODE_TEXT)
+            // A short note, such as the price of a model, helps to choose. A sentence would
+            // widen the list.
+            let note = Some(&choice.notes[index])
+                .filter(|note| !note.is_empty() && note.chars().count() <= SHORT_NOTE);
+            let shown = match note {
+                _ if current == Some(index) => short_label(&label, choice.category.as_deref()),
+                Some(note) if !noted => cut_chars(&format!("{label}  {note}"), MAX_NODE_TEXT),
+                _ => cut_chars(&label, MAX_NODE_TEXT),
             };
-            if grouped {
-                match group {
-                    Some(group) => {
-                        json!({"label": shown, "group": cut_chars(&group, MAX_NODE_TEXT)})
-                    }
-                    None => json!({"label": shown}),
-                }
-            } else {
-                json!(shown)
+            let mut option = json!({"label": shown});
+            if let Some(group) = group {
+                option["group"] = json!(cut_chars(&group, MAX_NODE_TEXT));
             }
+            if let Some(note) = note.filter(|_| noted) {
+                option["note"] = json!(note);
+            }
+            option
         })
         .collect();
     if entry.is_some() {
-        let label = ctx.tr(UI_BYPASS);
-        options.push(if grouped {
-            json!({"label": label})
-        } else {
-            json!(label)
-        });
+        options.push(json!({"label": ctx.tr(UI_BYPASS)}));
     }
     json!({
         "type": "select",
