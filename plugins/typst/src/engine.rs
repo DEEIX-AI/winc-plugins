@@ -1,6 +1,7 @@
 use crate::flow::{self, Flow};
 use crate::fonts::CJK;
 use crate::map::{self, Anchor, Place, SourceMap};
+use crate::night::Night;
 use crate::raster::{Rect, Strips};
 use crate::world::Project;
 use std::cell::OnceCell;
@@ -35,6 +36,8 @@ pub struct Diagnostic {
 pub struct Snapshot {
     pub missing_cjk: bool,
     pub warnings: Vec<Diagnostic>,
+    /// Set to show the pages on a dark background.
+    pub night: Option<Night>,
     world: Project,
     doc: PagedDocument,
     map: OnceCell<SourceMap>,
@@ -124,6 +127,7 @@ pub fn compile(world: Project, width: Option<f64>) -> Result<Snapshot, Vec<Diagn
     Ok(Snapshot {
         missing_cjk: doc.pages().iter().any(|page| missing_cjk(&page.frame)),
         warnings: list(warnings),
+        night: None,
         world,
         doc,
         map: OnceCell::new(),
@@ -195,14 +199,14 @@ impl Snapshot {
         }
         let mut links = vec![];
         targets(self, &page.frame, &mut links);
-        let key = (&page.frame, page.fill_or_white(), links);
+        let key = (&page.frame, page.fill_or_white(), links, self.night);
         format!("{:032x}", typst::utils::hash128(&key))
     }
 
     /// Straight RGBA pixels. Returns nothing when the images of the page are too large.
     pub fn tile(&self, index: usize, scale: f64, size: [u32; 2], rect: Rect) -> Option<Vec<u8>> {
         let page = self.pages().get(index)?;
-        self.strips.tile(page, index, scale, size, rect)
+        self.strips.tile(page, index, scale, size, rect, self.night)
     }
 
     fn map(&self) -> &SourceMap {

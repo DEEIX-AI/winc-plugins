@@ -57,6 +57,13 @@ undo or redo return `invalidate`. A failed confirmation sets `saved` to false.
 ]
 ```
 
+When `capabilities.documentView.tools` names `highlight`, `underline` and `strikeout`, the node offers
+these tools and the layer holds their marks. They have no `width`.
+
+```json
+{"kind":"highlight","rects":[[50,40,72,20],[50,64,30,20]],"color":"#facc15","opacity":0.4}
+```
+
 Highlighter shares pen geometry. Ellipse and rectangle use `"rect":[20,20,100,40]`
 with `width`, `color` and `opacity`. Arrows and plain lines have distinct kinds.
 

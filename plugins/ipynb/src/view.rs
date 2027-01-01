@@ -39,6 +39,26 @@ const REGION: i64 = 400;
 const TALL: i64 = 2400;
 /// 有一项内容的输出行的节点数。没有内容的输出行只有两个节点。
 const OUTPUT: usize = 5;
+/// 不是 Python 代码的行的开头：魔法命令、外壳命令和帮助。
+const SKIP: [&str; 3] = ["%", "!", "?"];
+/// 魔法命令之后仍是内核中 Python 代码的单元格魔法。
+const PYTHON_MAGICS: [&str; 4] = ["capture", "prun", "time", "timeit"];
+/// 在 notebook 中不算问题的诊断：单元格之间的空行和导入位置、屏蔽行留下的空格、末尾的分号、
+/// 直接写出的表达式和顶层的 `await`。
+const NOTEBOOK_CODES: [&str; 10] = [
+    "B018",
+    "E302",
+    "E305",
+    "E402",
+    "E703",
+    "F704",
+    "PLE1142",
+    "W292",
+    "W293",
+    "reportUnusedExpression",
+];
+/// 名字未定义的诊断。
+const UNDEFINED_CODES: [&str; 3] = ["F821", "reportUndefinedVariable", "unresolved-reference"];
 /// 文字流的输出区域可取的高度（逻辑像素）。
 const STEPS: [i64; 7] = [32, 64, 96, 144, 208, 288, REGION];
 
@@ -195,6 +215,14 @@ pub fn editable(kind: &str, source: &str) -> bool {
     KINDS.contains(&kind)
         && util::chars(&editor_source(source)) <= 100_000
         && !source.chars().any(is_bad_source)
+}
+
+/// 整个单元格是否交给魔法命令处理，而不是由内核当作 Python 代码运行。
+fn is_magic(source: &str) -> bool {
+    source.trim_start().strip_prefix("%%").is_some_and(|rest| {
+        let name = rest.split_whitespace().next().unwrap_or_default();
+        !PYTHON_MAGICS.contains(&name)
+    })
 }
 
 impl Page {
@@ -429,6 +457,7 @@ impl Page {
             self.view_close(env);
             self.actions.clear();
             self.menus.clear();
+            self.documents.clear();
             self.visible.clear();
             self.sizes.clear();
             if full {
@@ -763,6 +792,7 @@ impl Page {
     pub fn discard(&mut self, env: &mut Env, key: &str) {
         self.actions.retain(|_, v| v.1 != key);
         self.menus.remove(key);
+        self.documents.remove(key);
         self.tails.remove(key);
         self.sizes.remove(key);
         if let Some(mut native) = self.native.remove(key) {
@@ -984,6 +1014,73 @@ impl Page {
         )
     }
 
+    /// 代码单元格所属的 Python 文档，不是 Python 代码时为 `None`。同一 notebook 的单元格路径相同，
+    /// 由 Winc 按页面中的顺序拼接。
+    fn code_document(&self, env: &Env, key: &str) -> Option<Value> {
+        let book = self.book();
+        let (cell, index) = (book.cell(key)?, book.index(key)?);
+        if !env.caps.code_documents
+            || cell.kind != "code"
+            || !self.is_python()
+            || is_magic(&cell.source)
+        {
+            return None;
+        }
+        let file = self.location.file_name()?;
+        // 名字可能来自页面中没有编辑器的单元格，或由 IPython 提供。
+        let unknown = (book.cells.iter().take(self.start)).any(|c| c.kind == "code")
+            || (self.folded.iter()).any(|k| book.index(k).is_some_and(|at| at < index))
+            || ["display(", "get_ipython("]
+                .iter()
+                .any(|name| cell.source.contains(name));
+        let mut ignore = NOTEBOOK_CODES.to_vec();
+        if unknown {
+            ignore.extend(UNDEFINED_CODES);
+        }
+        let mut document = json!({"path": format!("{file}.py"), "skipLines": SKIP,
+            "ignoreCodes": ignore});
+        if let Some(python) = &self.python {
+            document["python"] = json!(python);
+        }
+        Some(document)
+    }
+
+    /// 单元格的编辑器。
+    fn editor(&mut self, env: &Env, key: &str, kind: &str, source: &str) -> Value {
+        let language = if kind == "code" { &self.language } else { kind };
+        let mut node = json!({"type": "code", "editable": true, "text": editor_source(source),
+            "language": clip(language, 32)});
+        node.set("id", self.control(key, "src"));
+        let document = self.code_document(env, key);
+        if let Some(document) = &document {
+            node.set("document", document.clone());
+        }
+        self.documents.insert(key.to_owned(), document);
+        node
+    }
+
+    /// 更新所属文档有变化的编辑器，指定 `only` 时只核对这个单元格。编辑器中的文字和光标不受影响。
+    pub fn sync_documents(&mut self, env: &Env, only: Option<&str>) {
+        let keys: Vec<String> = match only {
+            Some(key) => vec![key.to_owned()],
+            None => self.visible.iter().cloned().collect(),
+        };
+        for key in keys {
+            let Some(old) = self.documents.get(&key) else {
+                continue;
+            };
+            if *old == self.code_document(env, &key) {
+                continue;
+            }
+            let Some(cell) = self.book().cell(&key) else {
+                continue;
+            };
+            let (kind, source) = (cell.kind.clone(), cell.source.clone());
+            let node = self.editor(env, &key, &kind, &source);
+            self.update(env, &self.name(&key, "src"), node);
+        }
+    }
+
     /// 一个单元格：图标、正文和菜单一行，代码单元格的输出在下一行。
     pub fn cell(&mut self, env: &mut Env, key: &str, index: usize) -> Value {
         let Some(cell) = self.book().cell(key) else {
@@ -1021,14 +1118,7 @@ impl Page {
                 text(&clip(&source, 2000)).with("mono", true),
             ])
         } else if kind != "markdown" || self.editing.contains(key) {
-            let language = if kind == "code" {
-                self.language.clone()
-            } else {
-                kind.clone()
-            };
-            let id = self.control(key, "src");
-            json!({"type": "code", "editable": true, "id": id,
-                "text": editor_source(&source), "language": clip(&language, 32)})
+            self.editor(env, key, &kind, &source)
         } else {
             card.set("activate", true);
             self.actions.insert(

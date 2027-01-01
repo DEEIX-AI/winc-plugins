@@ -383,7 +383,7 @@ impl Server {
                     if has_page {
                         let target = location(p)?;
                         if let Some(page) = self.pages.get_mut(&tab) {
-                            page.move_to(target);
+                            page.move_to(&self.env, target);
                         }
                     } else if self.opening.contains_key(&tab) {
                         let target = location(p)?;
@@ -829,7 +829,7 @@ impl Server {
                 page.book_mut().mark_saved(save.snapshot.revision);
             }
             if current {
-                page.move_to(save.target.clone());
+                page.move_to(&self.env, save.target.clone());
             }
             Ok(())
         });

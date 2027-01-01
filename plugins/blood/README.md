@@ -61,6 +61,9 @@ debugging. No configuration is needed. Winc builds the package of the file with
 `blood build --dev --symbols` into `~/.cache/winc-blood` and starts its program under LLDB. When the
 build fails, the errors are in the output of the debug panel.
 
+Winc 0.4.408 or later opens a terminal tab for the program, which shows its output and takes its
+input.
+
 To pass arguments, add a configuration to `.winc/run.json`.
 
 ```json

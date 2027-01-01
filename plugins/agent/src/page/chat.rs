@@ -124,8 +124,63 @@ pub fn show_earlier(ctx: &Ctx) {
 
 /// Shows the newest part of the chat again.
 pub fn show_latest(ctx: &Ctx) {
-    ctx.lock().shown_end = None;
+    {
+        let mut state = ctx.lock();
+        state.shown_end = None;
+        state.question = None;
+    }
     render(ctx);
+}
+
+/// Whether the entry is a question of the user and not a notice of the agent.
+fn question(item: &Item) -> bool {
+    match item {
+        Item::User(text) => !text.is_empty() && crate::background::nth(text, 0).is_none(),
+        _ => false,
+    }
+}
+
+/// Whether the chat has a question.
+pub(super) fn asked(state: &State) -> bool {
+    state.items.iter().any(question)
+}
+
+/// The end of the last part of the chat that holds the entry `at`.
+fn end_with(state: &State, at: usize) -> usize {
+    let (mut low, mut high) = (at + 1, state.items.len());
+    while low < high {
+        let end = (low + high).div_ceil(2);
+        if first_visible(state, end) <= at {
+            low = end;
+        } else {
+            high = end - 1;
+        }
+    }
+    low
+}
+
+/// Shows the question before the one shown last, first the newest one and after the oldest one
+/// the newest again.
+pub fn show_question(ctx: &Ctx) {
+    let at = {
+        let mut state = ctx.lock();
+        let before = |end: usize| state.items[..end].iter().rposition(question);
+        let len = state.items.len();
+        let last = state.question.filter(|at| *at < len);
+        let Some(at) = last.and_then(before).or_else(|| before(len)) else {
+            return;
+        };
+        state.question = Some(at);
+        let end = end_with(&state, at);
+        state.shown_end = (end < len).then_some(end);
+        at
+    };
+    render(ctx);
+    winc::reveal_top(&ctx.host, &question_id(at));
+}
+
+fn question_id(at: usize) -> String {
+    format!("q{at}")
 }
 
 /// The conversation and connection status.
@@ -206,8 +261,12 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
                 at += 1;
             }
             if !inside.is_empty() {
-                children
-                    .push(json!({"type": "box", "style": "card", "gap": 6, "children": inside}));
+                let mut node =
+                    json!({"type": "box", "style": "card", "gap": 6, "children": inside});
+                if question(item) {
+                    node["id"] = json!(question_id(index));
+                }
+                children.push(node);
             }
             // The reports of background tasks are not from the user.
             children.extend(tasks);

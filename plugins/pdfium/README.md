@@ -27,6 +27,10 @@ Winc requests tiles at display resolution. Page sizes come from the PDF, includi
 A4 and Letter. Select, copy and find text using the PDF's text layer. Click a link
 to jump to a page or open a web or email address. Winc handles the link.
 
+Use the highlight, underline and strikeout tools to mark the text of the page. Drag over the
+text, and the mark follows its lines. Other PDF programs show these marks as well.
+These tools need Winc 0.4.408 or later.
+
 Use the pen, highlighter, line, arrow, rectangle, ellipse or text tool. The eraser
 removes a whole annotation. Undo and Redo follow the annotation history.
 
@@ -35,7 +39,7 @@ embeddable font that covers the whole box. It keeps both scripts on one baseline
 and wraps opening and closing punctuation with the adjacent text. A box grows to
 the height of its text. ASCII boxes use Helvetica.
 
-**Save** and **Save As** write ink and stamp annotations to a temporary PDF.
+**Save** and **Save As** write ink, stamp and text markup annotations to a temporary PDF.
 The plugin embeds a subset of the selected font, so the saved stamp can be
 read on a computer without that font. Editing the text again requires a suitable
 local font. Winc replaces the destination and confirms the save. **Revert**

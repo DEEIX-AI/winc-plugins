@@ -56,6 +56,8 @@
 `blood build --dev --symbols` 将该文件所属的包构建到 `~/.cache/winc-blood`，并在 LLDB 中启动程序。构建失败时，
 错误显示在调试面板的输出中。
 
+Winc 0.4.408 或更高版本会为程序打开一个终端标签页，显示它的输出并接收输入。
+
 需要传入参数时，在 `.winc/run.json` 中添加配置。
 
 ```json

@@ -88,7 +88,9 @@ even while the plugin itself is off, and installs the plugin when it is needed.
 instead.
 
 **Debugger.** Winc starts `lldb-dap` and debugs a built program with the configurations of type
-`lldb` in `.winc/run.json`. Winc can generate one from the current file.
+`lldb` in `.winc/run.json`. Winc can generate one from the current file. Winc
+0.4.408 or later opens a terminal tab for the output and the input of the program. Windows needs
+LLDB 23 or newer for this.
 
 Winc shows the install command when a program is missing. A command of your own in the Winc settings
 comes first.

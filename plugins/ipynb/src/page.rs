@@ -18,6 +18,7 @@ use crate::kernel::{self, Died, Kernel, Launch, remote, setup};
 use crate::lang::{tr, trf};
 use crate::msg::Msg;
 use crate::native::{Native, NodeExt, Target, boxed, button, text};
+use crate::variables;
 use crate::view::{Visible, editor_source, row};
 
 static EPOCHS: AtomicU64 = AtomicU64::new(0);
@@ -49,6 +50,13 @@ pub struct Location {
 impl Location {
     pub fn host(&self) -> Option<&str> {
         self.remote.as_ref()?["host"].as_str()
+    }
+
+    /// notebook 的文件名。
+    pub fn file_name(&self) -> Option<&str> {
+        let remote = || self.remote.as_ref()?["path"].as_str();
+        let path = self.path.as_deref().or_else(remote)?;
+        path.rsplit(['/', '\\']).next()
     }
 
     /// 主机上的 notebook 所在的文件夹。
@@ -308,6 +316,8 @@ pub struct Page {
     pub last_event: u64,
     pub kernel: String,
     pub language: String,
+    /// 内核的 Python 解释器在 notebook 所在主机上的路径。
+    pub python: Option<String>,
     pub session: crate::session::Session,
     pub pending: BTreeSet<String>,
     pub flush_due: Option<Instant>,
@@ -342,6 +352,8 @@ pub struct Page {
     pub native: HashMap<String, Native>,
     pub actions: IndexMap<String, (String, String)>,
     pub menus: HashMap<String, (Value, Vec<&'static str>)>,
+    /// 页面中各编辑器所属的文档。
+    pub documents: HashMap<String, Option<Value>>,
     pub tails: HashMap<String, (Signature, f64)>,
     /// 输出区域的高度（逻辑像素）。
     pub heights: HashMap<String, i64>,
@@ -395,6 +407,7 @@ impl Page {
             last_event: version,
             kernel,
             language,
+            python: None,
             session,
             pending: BTreeSet::new(),
             flush_due: None,
@@ -427,6 +440,7 @@ impl Page {
             native: HashMap::new(),
             actions: IndexMap::new(),
             menus: HashMap::new(),
+            documents: HashMap::new(),
             tails: HashMap::new(),
             heights: HashMap::new(),
             growing: HashSet::new(),
@@ -677,8 +691,7 @@ impl Page {
             self.go(key.to_owned(), false);
             return;
         }
-        let path = self.location.path.as_deref().unwrap_or_default();
-        let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
+        let file = self.location.file_name().unwrap_or_default();
         let message = trf("detail", &[("label", file), ("value", error)]);
         env.send("winc/notify", json!({"level": "error", "message": message}));
     }
@@ -769,13 +782,15 @@ impl Page {
         self.dirty(env, false);
     }
 
-    pub fn move_to(&mut self, location: Location) {
+    pub fn move_to(&mut self, env: &Env, location: Location) {
         let was_remote = self.location.host().is_some();
         if self.location.host() != location.host() {
             self.found.clear();
+            self.python = None;
         }
         self.session.path = location.path.as_deref().map(folder_of);
         self.location = location;
+        self.sync_documents(env, None);
         // 运行中的本机内核在 notebook 移到主机后仍是本机的内核。
         let name = match (was_remote, self.location.host().is_some()) {
             (false, true) if self.session.kernel.is_some() => format!("{LOCAL}{}", self.kernel),
@@ -1256,6 +1271,7 @@ impl Page {
                 let submitted = self.submitted.get(key).cloned();
                 let changed = Some(&cell_source) != submitted.as_ref();
                 self.book_mut().set_source(key, &value);
+                self.sync_documents(env, Some(key));
                 if let Some(submitted) = submitted
                     && changed != (value != submitted)
                 {
@@ -1345,6 +1361,7 @@ impl Page {
             "foldCode" | "unfoldCode" => {
                 let folded = action == "foldCode";
                 self.fold_code(env, key, folded);
+                self.sync_documents(env, None);
                 if !folded {
                     self.go(key.to_owned(), true);
                 }
@@ -1760,7 +1777,7 @@ impl Page {
         self.ensure_done(env, job, false);
     }
 
-    fn is_python(&self) -> bool {
+    pub fn is_python(&self) -> bool {
         (self.specs.get(&self.kernel))
             .map_or(&self.language, |info| &info.language)
             .eq_ignore_ascii_case("python")
@@ -1809,10 +1826,10 @@ impl Page {
             .get(&self.kernel)
             .is_some_and(|s| s.language == "python");
         let message = if is_python {
-            self.session
-                .kernel
-                .as_mut()
-                .map(|k| k.execute(&setup::code(), true, false, false))
+            self.session.kernel.as_mut().map(|k| {
+                let expressions = json!({"python": setup::INTERPRETER});
+                k.execute(&setup::code(), true, false, false, expressions)
+            })
         } else {
             None
         };
@@ -1836,6 +1853,7 @@ impl Page {
     fn ensure_finished(&mut self, env: &mut Env, job: u64) {
         self.preparing = false;
         self.status(env, "idle");
+        self.sync_documents(env, None);
         self.ensure_done(env, job, true);
     }
 
@@ -2011,6 +2029,12 @@ impl Page {
                     if reply["status"] != "ok" {
                         eprintln!("setup: {}", reply["evalue"]);
                     }
+                    // 本机内核的解释器不在 notebook 所在的主机上。
+                    let elsewhere =
+                        self.location.host().is_some() && self.kernel.starts_with(LOCAL);
+                    self.python = variables::decode(&reply, "python")
+                        .filter(|_| !elsewhere)
+                        .and_then(|path| path.as_str().map(str::to_owned));
                     self.ensure_finished(env, job);
                 }
                 Err(Died) => {
@@ -2290,7 +2314,7 @@ impl Page {
             .session
             .kernel
             .as_mut()
-            .map(|k| k.execute(&source, false, true, true));
+            .map(|k| k.execute(&source, false, true, true, json!({})));
         match sent {
             Some(Ok(msg_id)) => {
                 let edited = self.submitted.get(&key).is_some_and(|s| *s != source);
@@ -2436,6 +2460,7 @@ impl Page {
                             .map(|s| s.language.clone())
                             .unwrap_or_default();
                         self.kernel = name;
+                        self.python = None;
                         self.state = "off";
                         let start = self.start;
                         self.show_or_fail(env, start, false, None);

@@ -16,6 +16,9 @@ const TONE: f64 = 16.0;
 /// 界面文字在默认界面字号（Winc 的 `UI_FONT`）下的字号。
 const BASE_FONT: f64 = 13.0;
 const MONO_CHAR: f64 = 7.0;
+/// 等宽文字在默认界面字号下的字号，以及它与界面字号之比。
+const BASE_CODE: f64 = 11.05;
+const CODE_RATIO: f64 = 0.85;
 const TEXT_CHAR: f64 = 7.5;
 const TABLE_ROW: f64 = 28.5;
 const TABLE_CHAR: f64 = 6.0;
@@ -71,13 +74,13 @@ impl Default for Metrics {
 }
 
 impl Metrics {
-    /// 由界面字号、正文行高和等宽行高得到估算度量。字符宽度按字号等比例放大。
-    pub fn new(font: f64, text_line: f64, code_line: f64) -> Self {
+    /// 由界面字号、正文行高、等宽字号和等宽行高得到估算度量。字符宽度按字号等比例放大。
+    fn new(font: f64, text_line: f64, code_size: f64, code_line: f64) -> Self {
         let scale = (font / BASE_FONT).max(0.1);
         Self {
             font,
             mono_line: code_line,
-            mono_char: MONO_CHAR * scale,
+            mono_char: MONO_CHAR * code_size / BASE_CODE,
             text_line,
             text_char: TEXT_CHAR * scale,
             scale,
@@ -96,7 +99,8 @@ impl Metrics {
             .as_f64()
             .filter(|n| *n > 0.0)
             .unwrap_or(text_line / TEXT_LINE_RATIO);
-        Some(Self::new(font, text_line, code_line))
+        let code_size = number(&page["codeSize"]).unwrap_or(font * CODE_RATIO);
+        Some(Self::new(font, text_line, code_size, code_line))
     }
 }
 
@@ -123,8 +127,8 @@ fn picture(node: &Value, width: f64) -> Option<f64> {
 }
 
 /// 独立公式的高度，矩阵等环境每多一行增高一些。
-fn formula(source: &str) -> f64 {
-    48.0 + 20.0 * source.matches(r"\\").count() as f64
+fn formula(source: &str, m: &Metrics) -> f64 {
+    (48.0 + 20.0 * source.matches(r"\\").count() as f64) * m.scale
 }
 
 fn markdown(source: &str, width: f64, m: &Metrics) -> f64 {
@@ -134,11 +138,11 @@ fn markdown(source: &str, width: f64, m: &Metrics) -> f64 {
         .enumerate()
         .map(|(at, part)| {
             if at % 2 == 1 {
-                return formula(part) + 16.0;
+                return formula(part, m) + 16.0 * m.scale;
             }
             part.lines()
                 .map(|line| match line.trim_start() {
-                    "" => 8.0,
+                    "" => 8.0 * m.scale,
                     l if l.starts_with('|') => TABLE_ROW * m.scale,
                     l if l.starts_with('#') => 36.0 * m.scale,
                     l => lines(l, width / m.text_char) * m.text_line * 1.1,
@@ -431,7 +435,7 @@ fn height_in(node: &Value, width: f64, row: f64, m: &Metrics) -> f64 {
         "markdown" => markdown(node["source"].as_str().unwrap_or_default(), width, m),
         "math" => {
             let source = node["latex"].as_str().unwrap_or_default();
-            formula(source)
+            formula(source, m)
         }
         "table" => {
             let caption = if node["caption"].is_string() {

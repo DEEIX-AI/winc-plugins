@@ -72,6 +72,10 @@ if __name__ == "__main__":
             pass
 "#;
 
+/// 内核的 Python 解释器路径，值为不含单引号的 JSON。
+pub const INTERPRETER: &str =
+    r#"__import__('json').dumps(__import__('sys').executable).replace("'", r"\u0027")"#;
+
 /// 读回来等于 `text` 的 Python 字符串字面量。
 pub fn literal(text: &str) -> String {
     let mut out = String::from("'");

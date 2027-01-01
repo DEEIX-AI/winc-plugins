@@ -36,9 +36,9 @@ fn expression(targets: &Value, filter: Option<&str>) -> String {
     )
 }
 
-/// IPython 给 ASCII JSON 加上单引号，并转义其中的反斜杠。
-fn decode(reply: &Value) -> Option<Value> {
-    let item = &reply["user_expressions"]["variables"];
+/// 应答中名为 `name` 的表达式的值。IPython 给 ASCII JSON 加上单引号，并转义其中的反斜杠。
+pub fn decode(reply: &Value, name: &str) -> Option<Value> {
+    let item = &reply["user_expressions"][name];
     if reply["status"] != "ok" || item["status"] != "ok" {
         return None;
     }
@@ -213,7 +213,7 @@ impl Variables {
         match event {
             Event::Shell(_) => {
                 probe.idle |= msg.content["status"] == "aborted";
-                probe.reply = Some(decode(&msg.content).unwrap_or_default());
+                probe.reply = Some(decode(&msg.content, "variables").unwrap_or_default());
             }
             Event::Iopub(_)
                 if msg.msg_type == "status" && msg.content["execution_state"] == "idle" =>

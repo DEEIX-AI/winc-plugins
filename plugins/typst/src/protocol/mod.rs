@@ -83,6 +83,8 @@ struct Config {
     enabled: bool,
     /// Whether Winc repeats a layout when the page asks for it.
     refresh: bool,
+    /// Whether Winc takes a background color for a page.
+    background: bool,
     spec: Value,
 }
 impl Config {
@@ -95,6 +97,10 @@ impl Config {
                 Self {
                     enabled: true,
                     refresh: has(node, "layoutRevision"),
+                    background: has(
+                        &init.capabilities()["documentView"]["features"],
+                        "background",
+                    ),
                     spec,
                 }
             }

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- Read input of a debugged program from a terminal tab. Needs Winc 0.4.408 or later.
+
 ## 1.0.0
 
 - First release.

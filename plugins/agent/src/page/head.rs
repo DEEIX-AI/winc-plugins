@@ -4,6 +4,12 @@ use super::*;
 
 /// The width of the content of a panel that has not been resized.
 const CONTENT_WIDTH: f64 = 380.0;
+/// The size of the interface font for which [`text_width`] gives the width.
+const DEFAULT_FONT: f64 = 13.0;
+/// The least width that Winc gives the name of the agent, and the width of a button beside it with
+/// its gap. Buttons that do not fit would take a second line.
+const NAME_ROOM: f64 = 160.0;
+const BUTTON_ROOM: f64 = 32.0;
 /// The room that a closable tab takes beside its text (left pad + inline close button).
 const TAB_ROOM: f64 = 32.0;
 /// The least width of the text of a tab. With so many chats that not even this fits, the tabs
@@ -62,6 +68,16 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
         left.push(muted(format!("· {note}")));
     }
     let mut children = vec![json!({"type": "box", "direction": "row", "gap": 6, "children": left})];
+    let buttons = if titles.len() == 1 { 4.0 } else { 3.0 };
+    if winc::supports(&ctx.host, winc::REV_SELECTION)
+        && !overlay(state)
+        && panel_width(ctx) >= NAME_ROOM + BUTTON_ROOM * buttons
+    {
+        children.push(disabled(
+            icon_button("question", ctx.tr(UI_QUESTION), PREVIOUS_ICON, false),
+            !chat::asked(state),
+        ));
+    }
     // With several chats each tab has a close button.
     if titles.len() == 1 {
         children.push(disabled(
@@ -120,6 +136,11 @@ pub(super) fn panel_width(ctx: &Ctx) -> f64 {
     width_of(&ctx.chats())
 }
 
+/// How much larger the interface font is than at its default size.
+pub(super) fn font_scale(chats: &chats::Chats) -> f64 {
+    chats.font.unwrap_or(DEFAULT_FONT) / DEFAULT_FONT
+}
+
 /// The titles of the chats and the index of the one that is shown. A full dot marks another chat
 /// that waits for the user, an empty one another chat that works. The titles share the width of the
 /// page, and only those longer than an equal share of what the others leave are cut.
@@ -141,7 +162,7 @@ fn tab_titles(ctx: &Ctx) -> (Vec<String>, usize) {
         (mark, title)
     });
     let tabs: Vec<(&str, String)> = tabs.collect();
-    let room = width_of(&chats) - TAB_ROOM * tabs.len() as f64;
+    let room = (width_of(&chats) - TAB_ROOM * tabs.len() as f64) / font_scale(&chats);
     let widths = tabs
         .iter()
         .map(|(mark, title)| text_width(mark) + text_width(title));
@@ -401,18 +422,23 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
             }
         }
         Phase::NeedsInstall => {
-            let needs_node = agent.readiness() == Some(Readiness::NeedsNode);
+            let missing = match agent.readiness() {
+                Some(Readiness::NeedsNode) => Some(("Node.js", REQUIRES_NODE)),
+                Some(Readiness::NeedsNpm) => Some(("npm", ERROR_NO_NPM)),
+                _ => None,
+            };
             let is_npm = matches!(agent.source, agents::Source::Npm { .. });
             let adapted = agent.adapted();
-            let title = if needs_node {
-                ctx.format(UI_INSTALL_NEEDS_NODE, &[("agent", &agent.name)])
+            let title = if let Some((program, _)) = missing {
+                let values = [("agent", &*agent.name), ("program", program)];
+                ctx.format(UI_INSTALL_NEEDS, &values)
             } else if adapted.is_some() {
                 ctx.format(UI_ADAPTER_NOT_INSTALLED, &[("agent", &agent.name)])
             } else {
                 ctx.format(UI_NOT_INSTALLED, &[("agent", &agent.name)])
             };
-            let note = if needs_node {
-                ctx.tr(REQUIRES_NODE)
+            let note = if let Some((_, note)) = missing {
+                ctx.tr(note)
             } else if let Some(program) = adapted {
                 ctx.format(UI_INSTALL_ADAPTER_NOTE, &[("program", program)])
             } else if is_npm {
@@ -420,7 +446,7 @@ pub(super) fn center_node(ctx: &Ctx, state: &State) -> Value {
             } else {
                 ctx.tr(UI_INSTALL_DOWNLOAD_NOTE)
             };
-            let action = if needs_node {
+            let action = if missing.is_some() {
                 ctx.tr(UI_INSTALL_RETRY)
             } else if is_npm {
                 ctx.tr(UI_INSTALL)

@@ -209,7 +209,12 @@ fn remark(ctx: &Ctx, state: &State, agent: &AgentInfo) -> String {
         Some(Readiness::Cached | Readiness::OnPath) if !state.chosen(&agent.id) => {
             ctx.tr(UI_INSTALLED)
         }
-        Some(Readiness::NeedsNode) if !state.chosen(&agent.id) => ctx.tr(UI_NEEDS_NODE),
+        Some(Readiness::NeedsNode) if !state.chosen(&agent.id) => {
+            ctx.format(UI_NEEDS, &[("program", "Node.js")])
+        }
+        Some(Readiness::NeedsNpm) if !state.chosen(&agent.id) => {
+            ctx.format(UI_NEEDS, &[("program", "npm")])
+        }
         _ => String::new(),
     }
 }

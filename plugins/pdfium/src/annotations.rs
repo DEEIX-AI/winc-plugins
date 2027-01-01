@@ -2,11 +2,18 @@
 
 use crate::lettering::{Lettering, text_object};
 use crate::model::{Failure, Mark, Res, require};
-use crate::native::{ANNOT_INK, ANNOT_STAMP, Annot, Entry, FLAG_PRINT, Page};
+use crate::native::{
+    ANNOT_HIGHLIGHT, ANNOT_INK, ANNOT_STAMP, ANNOT_STRIKEOUT, ANNOT_UNDERLINE, Annot, Entry,
+    FLAG_PRINT, Page,
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 const KEY: &str = "WincPDFium1";
+
+/// Whether Winc knows the marks on text. Without that they stay in the original page.
+pub static TEXT_MARKS_KNOWN: AtomicBool = AtomicBool::new(false);
 
 /// The map between display coordinates (origin top left) and page coordinates.
 pub struct Space {
@@ -53,10 +60,12 @@ impl Space {
 }
 
 fn subtype(mark: &Mark) -> i32 {
-    if mark.tool == "pen" {
-        ANNOT_INK
-    } else {
-        ANNOT_STAMP
+    match mark.tool.as_str() {
+        "pen" => ANNOT_INK,
+        "highlight" => ANNOT_HIGHLIGHT,
+        "underline" => ANNOT_UNDERLINE,
+        "strikeout" => ANNOT_STRIKEOUT,
+        _ => ANNOT_STAMP,
     }
 }
 
@@ -67,7 +76,12 @@ fn bounding(mark: &Mark, space: &Space) -> Res<[f64; 4]> {
         let [a, b, w, h] = mark.rect()?;
         (x, y, u, v) = (a, b, a + w, b + h);
     } else {
-        let points = mark.points()?;
+        let points: Vec<(f64, f64)> = if mark.marks_text() {
+            let corners = |[x, y, w, h]: [f64; 4]| [(x, y), (x + w, y + h)];
+            mark.rects()?.into_iter().flat_map(corners).collect()
+        } else {
+            mark.points()?.iter().map(|p| (p.0, p.1)).collect()
+        };
         let xs = points.iter().map(|p| p.0);
         let ys = points.iter().map(|p| p.1);
         x = xs.clone().fold(f64::INFINITY, f64::min);
@@ -105,6 +119,7 @@ fn read_mark(handle: &Annot, space: &Space) -> Res<Mark> {
     let (digest, fields) = stored.split_at_checked(64).ok_or(Failure::Invalid)?;
     let value: Value = serde_json::from_str(fields).map_err(|_| Failure::Invalid)?;
     let mark = Mark::from_value(&value)?;
+    require(!mark.marks_text() || TEXT_MARKS_KNOWN.load(Relaxed))?;
     mark.check(space.size, 4096, 10000)?;
     require(handle.subtype() == subtype(&mark))?;
     require(handle.flags() == FLAG_PRINT)?;
@@ -146,11 +161,25 @@ fn drawing(mark: &Mark, space: &Space, colour: [u8; 3]) -> Res<String> {
         "q".to_owned(),
         values(&space.matrix) + " cm",
         "1 J 1 j".to_owned(),
-        values(&colour.map(|v| f64::from(v) / 255.0)) + " RG",
+        values(&colour.map(|v| f64::from(v) / 255.0))
+            + if mark.marks_text() { " rg" } else { " RG" },
         values(&[width]) + " w",
     ];
     if mark.alpha_f() < 1.0 {
         commands.push("/GS gs".to_owned());
+    }
+    if mark.marks_text() {
+        for [x, y, w, h] in mark.rects()? {
+            let thin = h * 0.07;
+            let line = match mark.tool.as_str() {
+                "highlight" => [x, y, w, h],
+                "underline" => [x, y + h - thin, w, thin],
+                _ => [x, y + (h - thin) / 2.0, w, thin],
+            };
+            commands.push(values(&line) + " re");
+        }
+        commands.push("f Q".to_owned());
+        return Ok(commands.join("\n"));
     }
     match mark.tool.as_str() {
         "pen" | "highlighter" => {
@@ -247,6 +276,12 @@ pub fn write_mark(
             .map(|(x, y, _)| space.paper(*x, *y))
             .collect();
         handle.add_ink_stroke(&points)?;
+    }
+    if mark.marks_text() {
+        for [x, y, w, h] in mark.rects()? {
+            let corners = [(x, y), (x + w, y), (x, y + h), (x + w, y + h)];
+            handle.add_quad(corners.map(|(x, y)| space.paper(x, y)))?;
+        }
     }
     if mark.is_text() {
         handle.set_string("Contents", &mark.caption)?;

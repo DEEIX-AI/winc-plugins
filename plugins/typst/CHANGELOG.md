@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+
+- Show light text on a dark background while Winc uses a dark theme, with the setting **Dark pages**. Needs Winc 0.4.408 or later.
+
 ## 1.1.0
 
 - Export the document as PDF, PNG, SVG or HTML from the toolbar or a menu.

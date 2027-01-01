@@ -27,6 +27,11 @@ pub enum Failure {
 
 pub type Res<T> = Result<T, Failure>;
 
+/// The tools that mark lines of the page text.
+pub const TEXT_MARKS: [&str; 3] = ["highlight", "underline", "strikeout"];
+/// The most lines one of these marks covers.
+const MAX_LINES: usize = 2048;
+
 /// Locking that survives a panic of another holder. Every request catches its own panic.
 pub trait Held<T> {
     fn held(&self) -> MutexGuard<'_, T>;
@@ -235,6 +240,16 @@ impl Mark {
         ])
     }
 
+    /// Whether the mark highlights, underlines or strikes out lines of the page text.
+    pub fn marks_text(&self) -> bool {
+        TEXT_MARKS.contains(&self.tool.as_str())
+    }
+
+    /// The rectangles `[x, y, width, height]` of the lines a text mark covers.
+    pub fn rects(&self) -> Res<Vec<[f64; 4]>> {
+        list(&self.shape)?.iter().map(rect).collect()
+    }
+
     pub fn is_text(&self) -> bool {
         self.tool == "text"
     }
@@ -249,12 +264,7 @@ impl Mark {
 
     /// The rectangle `[x, y, width, height]` of a text, rectangle or ellipse mark.
     pub fn rect(&self) -> Res<[f64; 4]> {
-        let items = list(&self.shape)?;
-        let [x, y, w, h] = items.as_slice() else {
-            return Err(Failure::Invalid);
-        };
-        let n = |v: &Value| v.as_f64().ok_or(Failure::Invalid);
-        Ok([n(x)?, n(y)?, n(w)?, n(h)?])
+        rect(&self.shape)
     }
 
     /// The points `[x, y]` of a stroke or line, with the pressure of a stroke point.
@@ -287,17 +297,17 @@ impl Mark {
                 return Err(Failure::Style);
             }
         } else {
-            number(&self.weight, 0.25, 200.0)?;
+            let least = if self.marks_text() { 0.0 } else { 0.25 };
+            number(&self.weight, least, 200.0)?;
             require(self.caption.is_empty())?;
         }
+        if self.marks_text() {
+            require(!shape.is_empty())?;
+            bound(shape.len() <= MAX_LINES)?;
+            return shape.iter().try_for_each(|line| inside(line, size));
+        }
         if matches!(self.tool.as_str(), "rectangle" | "ellipse" | "text") {
-            let [x, y, w, h] = shape.as_slice() else {
-                return Err(Failure::Invalid);
-            };
-            let x = number(x, 0.0, width)?;
-            let y = number(y, 0.0, height)?;
-            number(w, 0.001, width - x + 1e-6)?;
-            number(h, 0.001, height - y + 1e-6)?;
+            inside(&self.shape, size)?;
         } else {
             let stroke = matches!(self.tool.as_str(), "pen" | "highlighter");
             if stroke {
@@ -356,6 +366,8 @@ impl Mark {
             obj.insert("rect".into(), self.shape.clone());
             obj.insert("text".into(), self.caption.clone().into());
             obj.insert("fontSize".into(), self.weight.clone());
+        } else if self.marks_text() {
+            obj.insert("rects".into(), self.shape.clone());
         } else {
             obj.insert("width".into(), self.weight.clone());
             match self.tool.as_str() {
@@ -374,6 +386,29 @@ impl Mark {
         }
         Value::Object(obj)
     }
+}
+
+/// The numbers of a rectangle `[x, y, width, height]`.
+fn rect(shape: &Value) -> Res<[f64; 4]> {
+    let items = list(shape)?;
+    let [x, y, w, h] = items.as_slice() else {
+        return Err(Failure::Invalid);
+    };
+    let n = |v: &Value| v.as_f64().ok_or(Failure::Invalid);
+    Ok([n(x)?, n(y)?, n(w)?, n(h)?])
+}
+
+/// Checks that a rectangle `[x, y, width, height]` lies on a page of `size`.
+fn inside(shape: &Value, [width, height]: [f64; 2]) -> Res<()> {
+    let items = list(shape)?;
+    let [x, y, w, h] = items.as_slice() else {
+        return Err(Failure::Invalid);
+    };
+    let x = number(x, 0.0, width)?;
+    let y = number(y, 0.0, height)?;
+    number(w, 0.001, width - x + 1e-6)?;
+    number(h, 0.001, height - y + 1e-6)?;
+    Ok(())
 }
 
 /// The JSON array of records.

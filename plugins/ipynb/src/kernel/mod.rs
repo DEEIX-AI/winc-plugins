@@ -116,20 +116,21 @@ impl Kernel {
         }
     }
 
-    /// 发送执行请求并返回它的 id。
+    /// 发送执行请求并返回它的 id。`expressions` 在代码成功后求值，结果在应答中。
     pub fn execute(
         &mut self,
         code: &str,
         silent: bool,
         store_history: bool,
         allow_stdin: bool,
+        expressions: Value,
     ) -> Result<String, Died> {
         self.check_usable()?;
         let content = json!({
             "code": code,
             "silent": silent,
             "store_history": store_history,
-            "user_expressions": {},
+            "user_expressions": expressions,
             "allow_stdin": allow_stdin,
             "stop_on_error": true,
         });
@@ -1028,14 +1029,14 @@ mod tests {
     fn an_execution_ends_with_its_reply_and_the_idle_state_after_it() {
         let mut kernel = Kernel::new(Box::new(Fake(Default::default())));
         kernel.ready();
-        let id = kernel.execute("1", false, true, true).unwrap();
+        let id = kernel.execute("1", false, true, true, json!({})).unwrap();
         let reply = Msg::new("execute_reply", json!({"status": "ok"}), Some(&id));
         assert_eq!(kernel.shell_reply(&reply), None);
         assert_eq!(
             kernel.idle(&id),
             Some((id.clone(), json!({"status": "ok"})))
         );
-        let id = kernel.execute("2", false, true, true).unwrap();
+        let id = kernel.execute("2", false, true, true, json!({})).unwrap();
         let aborted = Msg::new("execute_reply", json!({"status": "aborted"}), Some(&id));
         assert!(kernel.shell_reply(&aborted).is_some());
     }
@@ -1044,10 +1045,10 @@ mod tests {
     fn a_restart_fails_waiting_executions_and_blocks_new_ones() {
         let mut kernel = Kernel::new(Box::new(Fake(Default::default())));
         kernel.ready();
-        let id = kernel.execute("1", false, true, true).unwrap();
+        let id = kernel.execute("1", false, true, true, json!({})).unwrap();
         assert_eq!(kernel.restart().unwrap(), vec![id]);
         assert_eq!(kernel.status, "restarting");
-        assert!(kernel.execute("2", false, true, true).is_err());
+        assert!(kernel.execute("2", false, true, true, json!({})).is_err());
         assert!(!kernel.report("idle"));
         kernel.ready();
         assert_eq!(kernel.status, "idle");

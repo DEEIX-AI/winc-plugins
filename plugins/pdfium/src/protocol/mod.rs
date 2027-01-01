@@ -10,13 +10,17 @@ mod edit;
 pub mod selftest;
 mod server;
 
-use crate::model::{Failure, Held, History, Mark, Res, bound, current, integer, require};
+use crate::annotations::TEXT_MARKS_KNOWN;
+use crate::model::{
+    Failure, Held, History, Mark, Res, TEXT_MARKS, bound, current, integer, require,
+};
 use crate::native;
 use crate::text::TextData;
 use crate::worker::{Output, Worker};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use winc_plugin::{
@@ -91,8 +95,9 @@ impl Limits {
     }
 }
 
+/// The tools of the document view. Those that mark the page text need a Winc that knows them.
 fn tools() -> Value {
-    json!([
+    let mut tools = json!([
         {"kind":"select"},
         {"kind":"pen","color":"#2563eb","width":2},
         {"kind":"highlighter","color":"#facc15","width":14,"opacity":0.4},
@@ -102,7 +107,18 @@ fn tools() -> Value {
         {"kind":"ellipse","color":"#dc2626","width":2},
         {"kind":"text","color":"#111827","fontSize":14},
         {"kind":"eraser"}
-    ])
+    ]);
+    if TEXT_MARKS_KNOWN.load(Relaxed)
+        && let Some(tools) = tools.as_array_mut()
+    {
+        let marks = [
+            json!({"kind":"highlight","color":"#facc15","opacity":0.4}),
+            json!({"kind":"underline","color":"#dc2626"}),
+            json!({"kind":"strikeout","color":"#dc2626"}),
+        ];
+        tools.splice(1..1, marks);
+    }
+    tools
 }
 
 fn fault_key(fault: Fault) -> &'static str {
@@ -285,6 +301,12 @@ impl Protocol {
             "winc/initialize" => {
                 let init = self.host.init();
                 let caps = ViewCaps::negotiate(&init, &FORMATS, &FEATURES, None);
+                let known = &init.capabilities()["documentView"]["tools"];
+                let known = known.as_array().is_some_and(|known| {
+                    let has = |kind: &&str| known.iter().any(|tool| tool == *kind);
+                    TEXT_MARKS.iter().all(has)
+                });
+                TEXT_MARKS_KNOWN.store(known, Relaxed);
                 let mut state = self.state();
                 match caps {
                     Some(caps) => {

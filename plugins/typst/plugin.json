@@ -76,6 +76,13 @@
         "description": "%setting.continuous.description%",
         "type": "boolean",
         "default": false
+      },
+      {
+        "key": "dark",
+        "title": "%setting.dark.title%",
+        "description": "%setting.dark.description%",
+        "type": "boolean",
+        "default": false
       }
     ],
     "buttons": [

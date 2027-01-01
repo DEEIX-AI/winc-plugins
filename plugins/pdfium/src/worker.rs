@@ -1,5 +1,6 @@
 //! Supervise a single disposable native worker. Edit history lives in the parent.
 
+use crate::annotations::TEXT_MARKS_KNOWN;
 use crate::engine::Document;
 use crate::model::{Failure, Held, Res, bound, integer, list, require};
 use crate::native;
@@ -7,6 +8,7 @@ use serde_json::{Value, json};
 use std::io::{self, BufReader, Read, Write};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -162,6 +164,7 @@ impl Inner {
         let exe = std::env::current_exe().map_err(|_| Failure::Failed)?;
         let mut child = Command::new(exe)
             .arg("--worker")
+            .args(TEXT_MARKS_KNOWN.load(Relaxed).then_some("text-marks"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -399,7 +402,8 @@ fn task(
 }
 
 /// The child process: answers one task at a time on standard input and output.
-pub fn run() {
+pub fn run(text_marks: bool) {
+    TEXT_MARKS_KNOWN.store(text_marks, Relaxed);
     limit_address_space();
     let mut input = io::stdin().lock();
     let mut output = io::stdout().lock();

@@ -31,6 +31,8 @@
   "button.export": "Export Typst…",
   "setting.continuous.title": "Continuous preview",
   "setting.continuous.description": "Show one page without breaks that fits the width of the preview.",
+  "setting.dark.title": "Dark pages",
+  "setting.dark.description": "Show light text on a dark background while Winc uses a dark theme. Needs Winc 0.4.408 or later.",
   "export.title": "Export",
   "export.done": "Exported",
   "export.unsaved": "Save the document first.",

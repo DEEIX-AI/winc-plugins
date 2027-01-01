@@ -45,9 +45,9 @@ pub fn bypass_entry(choice: &Choice, on: bool) -> Option<usize> {
     (mode && (on || !own)).then(|| choice.values.len().min(MAX_DROPDOWN))
 }
 
-/// The dropdowns for the choices the agent offers: model, thinking level,
-/// then mode. Each is a compact select with its name and value as the tooltip. A choice without
-/// values is left out. Labels that do not fit in one line share the room before Send.
+/// The dropdowns for the choices the agent offers, in the order of [`SHOWN_CATEGORIES`]. Each is a
+/// compact select with its name and value as the tooltip. A choice without values is left out.
+/// Labels that do not fit in one line share the room before Send.
 fn selects_node(ctx: &Ctx, state: &State) -> Value {
     let mut controls: Vec<Value> = Vec::new();
     if state.phase == Phase::Ready {
@@ -99,7 +99,7 @@ fn fit_labels(ctx: &Ctx, state: &State, controls: &mut [Value]) {
     let gap = f64::from(SELECT_GAP);
     let others = BUTTON * buttons as f64 + RING + gap * (buttons + 1) as f64;
     let own = DROPDOWN * controls.len() as f64 + gap * controls.len().saturating_sub(1) as f64;
-    let room = panel_width(ctx) - others - own;
+    let room = (panel_width(ctx) - others - own) / font_scale(&ctx.chats());
     let limit = share(labels.iter().map(|label| text_width(label)).collect(), room);
     for (control, label) in controls.iter_mut().zip(labels) {
         let Some(at) = control["value"].as_u64() else {
@@ -197,44 +197,32 @@ fn select_node(ctx: &Ctx, at: usize, choice: &Choice, bypass: bool) -> Value {
     if entry.is_some() && bypass {
         tooltip = ctx.tr(UI_BYPASS_TIP);
     }
-    let grouped = parsed.iter().any(|(_, group)| group.is_some());
+    let noted = winc::lists(&ctx.host, "nodeProperties", "select", "options.note");
     let mut options: Vec<Value> = parsed
         .into_iter()
         .enumerate()
         .map(|(index, (label, group))| {
-            let shown = if current == Some(index) {
-                short_label(&label, choice.category.as_deref())
-            } else {
-                // A short note, such as the price of a model, helps to choose. A sentence would
-                // widen the list.
-                let note = &choice.notes[index];
-                let short = !note.is_empty() && note.chars().count() <= SHORT_NOTE;
-                let note = if short {
-                    format!("  {note}")
-                } else {
-                    String::new()
-                };
-                cut_chars(&format!("{label}{note}"), MAX_NODE_TEXT)
+            // A short note, such as the price of a model, helps to choose. A sentence would
+            // widen the list.
+            let note = Some(&choice.notes[index])
+                .filter(|note| !note.is_empty() && note.chars().count() <= SHORT_NOTE);
+            let shown = match note {
+                _ if current == Some(index) => short_label(&label, choice.category.as_deref()),
+                Some(note) if !noted => cut_chars(&format!("{label}  {note}"), MAX_NODE_TEXT),
+                _ => cut_chars(&label, MAX_NODE_TEXT),
             };
-            if grouped {
-                match group {
-                    Some(group) => {
-                        json!({"label": shown, "group": cut_chars(&group, MAX_NODE_TEXT)})
-                    }
-                    None => json!({"label": shown}),
-                }
-            } else {
-                json!(shown)
+            let mut option = json!({"label": shown});
+            if let Some(group) = group {
+                option["group"] = json!(cut_chars(&group, MAX_NODE_TEXT));
             }
+            if let Some(note) = note.filter(|_| noted) {
+                option["note"] = json!(note);
+            }
+            option
         })
         .collect();
     if entry.is_some() {
-        let label = ctx.tr(UI_BYPASS);
-        options.push(if grouped {
-            json!({"label": label})
-        } else {
-            json!(label)
-        });
+        options.push(json!({"label": ctx.tr(UI_BYPASS)}));
     }
     json!({
         "type": "select",

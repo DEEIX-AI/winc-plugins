@@ -83,6 +83,10 @@ pub struct Chats {
     pub folders: Vec<Workspace>,
     /// The width of the content of the page in pixels, as Winc last told it.
     pub width: Option<f64>,
+    /// The size of the interface font in pixels, when Winc told it.
+    pub font: Option<f64>,
+    /// Whether the input of the message has the keyboard focus.
+    pub typing: bool,
     /// Who changed the files whose changes were neither kept nor rejected.
     authors: HashMap<String, Authors>,
     /// The text of the item in the status bar.

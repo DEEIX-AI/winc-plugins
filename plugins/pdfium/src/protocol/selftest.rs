@@ -1,6 +1,7 @@
 //! Measure a supplied PDF and check editing on a disposable two-page fixture.
 
 use super::{Limits, messages};
+use crate::annotations::TEXT_MARKS_KNOWN;
 use crate::engine::Document;
 use crate::model::{Failure, Mark, Res, bound, require};
 use crate::native;
@@ -11,6 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::Ordering::Relaxed;
 use std::time::Instant;
 use winc_plugin::{Messages, wire};
 
@@ -24,6 +26,7 @@ fn language() -> &'static str {
 
 /// Runs the checks and prints the summary. A failure prints its message and ends the process.
 pub fn run(file: Option<PathBuf>) {
+    TEXT_MARKS_KNOWN.store(true, Relaxed);
     let messages = messages();
     messages.select(language());
     match check(&messages, file.as_deref()) {
@@ -384,6 +387,9 @@ fn appearances(source: &[u8], staged: &[u8]) -> Res<usize> {
         ("text", json!([20, 240, 150, 40])),
         ("rectangle", json!([20, 300, 60, 30])),
         ("arrow", json!([[20, 350], [100, 350]])),
+        ("highlight", json!([[20, 400, 80, 14], [20, 416, 40, 14]])),
+        ("underline", json!([[20, 440, 80, 14]])),
+        ("strikeout", json!([[20, 480, 80, 14]])),
     ];
     let marks: Vec<Mark> = kinds
         .into_iter()
@@ -392,9 +398,13 @@ fn appearances(source: &[u8], staged: &[u8]) -> Res<usize> {
             mark(
                 format!("a{}", i.to_string().repeat(32)),
                 kind,
-                if kind == "text" { json!(12) } else { json!(5) },
+                match kind {
+                    "text" => json!(12),
+                    "highlight" | "underline" | "strikeout" => json!(0),
+                    _ => json!(5),
+                },
                 shape,
-                if kind == "highlighter" {
+                if kind.starts_with("highlight") {
                     json!(0.4)
                 } else {
                     json!(1)
@@ -447,7 +457,7 @@ fn appearances(source: &[u8], staged: &[u8]) -> Res<usize> {
         require(doc.text(i, true, true)? == reopened.text(i, true, true)?)?;
         require(reopened.foreign[i] == doc.foreign[i])?;
         let size = doc.sizes[i].map(|side| side as u32);
-        for y in [95, 135, 170, 230, 290, 340] {
+        for y in [95, 135, 170, 230, 290, 340, 395, 435, 475] {
             let rect = [5, y, 155, 45];
             let base = doc.tile(i, size, rect)?;
             require(reopened.tile(i, size, rect)? == base)?;

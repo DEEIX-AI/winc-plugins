@@ -5,7 +5,7 @@
   "license": "MIT",
   "id": "winc.c-cpp",
   "name": "%plugin.name%",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "categories": ["languages", "debuggers", "snippets"],
@@ -401,6 +401,18 @@
           "lldb-vscode-14"
         ],
         "envFormat": "list",
+        "terminalArguments": {
+          "default": {
+            "initCommands": [
+              "settings set target.input-path ${terminal}",
+              "settings set target.output-path ${terminal}",
+              "settings set target.error-path ${terminal}"
+            ]
+          },
+          "windows": {
+            "console": "integratedTerminal"
+          }
+        },
         "nativePrograms": true
       }
     ],

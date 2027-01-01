@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.4.0
+
+- Python code cells use the language servers of Winc: diagnostics, completion, hover text, signature
+  help, Go to Definition and Rename Symbol. The cells of a notebook form one document in their order,
+  so a cell knows the names and imports of the cells before it. While a kernel runs, imports are
+  looked up in its environment. Needs Winc 0.4.408 or later and a Python language server.
+- Output regions with formulas or Markdown follow the interface font size as well.
+- The message about a failed cell names the notebook also when it is on a host.
+
 ## 1.3.0
 
 - **Run all above** and **Run all below** in the menu of a cell run the code cells before it, or the
@@ -7,7 +16,7 @@
 - **Collapse code** in the menu shows only the first line of a code cell. The state is saved in the
   notebook, and JupyterLab shows the cell the same way.
 - Output regions follow the interface font size, so long text is no longer cut off at larger sizes.
-  Scrolling an output to its end no longer moves the page. Both need a Winc version after 0.4.0.
+  Scrolling an output to its end no longer moves the page. Both need Winc 0.4.408 or later.
 - There is more space between the code and the output of a cell.
 
 ## 1.2.0

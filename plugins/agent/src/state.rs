@@ -403,6 +403,8 @@ pub struct State {
     /// The index after the last entry of the part of the chat that is shown. `None` for the
     /// newest part.
     pub shown_end: Option<usize>,
+    /// The entry of the question that was shown last.
+    pub question: Option<usize>,
     /// The subagents of the chat, in the order they were announced.
     pub subagents: Vec<Subagent>,
     /// The subagent whose view replaces the chat.
@@ -523,6 +525,7 @@ impl State {
             changes_open: false,
             input_look: String::new(),
             shown_end: None,
+            question: None,
             subagents: Vec::new(),
             viewing: None,
             waiting_shown: false,
@@ -749,6 +752,7 @@ impl State {
         let mut waiting = self.end_turn(false);
         waiting.extend(self.lose_subagents());
         self.shown_end = None;
+        self.question = None;
         self.viewing = None;
         self.bypass = false;
         self.usage = None;

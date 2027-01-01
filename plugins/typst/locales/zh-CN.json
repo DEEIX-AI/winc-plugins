@@ -31,6 +31,8 @@
   "button.export": "导出 Typst…",
   "setting.continuous.title": "连续预览",
   "setting.continuous.description": "预览不分页，页面宽度随预览区调整。",
+  "setting.dark.title": "深色页面",
+  "setting.dark.description": "Winc 使用深色主题时，预览以深色背景显示浅色文字。需要 Winc 0.4.408 或更高版本。",
   "export.title": "导出",
   "export.done": "已导出",
   "export.unsaved": "请先保存文档。",

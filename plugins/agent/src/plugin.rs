@@ -54,6 +54,12 @@ fn folders(params: &Value) -> Vec<Workspace> {
     list.into_iter().flatten().filter_map(folder).collect()
 }
 
+/// The size of the interface font in an appearance. Older versions of Winc leave it out.
+fn font_size(appearance: &Value) -> Option<f64> {
+    let size = appearance["uiFont"]["size"].as_f64();
+    size.filter(|size| *size > 0.0)
+}
+
 /// The numbers after `prefix` in a node id, separated by colons.
 fn numbers(id: &str, prefix: &str) -> Option<Vec<usize>> {
     id.strip_prefix(prefix)?
@@ -73,7 +79,11 @@ impl Handler for Agent {
         match method {
             "winc/foldersChanged" => ctx.chats().folders = folders(&params),
             "winc/initialize" => {
-                ctx.chats().folders = folders(&params);
+                {
+                    let mut chats = ctx.chats();
+                    chats.folders = folders(&params);
+                    chats.font = font_size(&params["appearance"]);
+                }
                 let memory = Memory::load().unwrap_or_default();
                 let list = agents::with_customs(&ctx, agents::load_list(), &memory);
                 let mut state = ctx.lock();
@@ -195,15 +205,17 @@ impl Handler for Agent {
                 run(&ctx, agents::refresh);
             }
             "winc/pageResized" if params["page"] == winc::PAGE => {
-                let tabs = {
-                    let mut chats = ctx.chats();
-                    chats.width = params["width"].as_f64();
-                    chats.labels().0.len() > 1
-                };
-                page::touch(&ctx, &[Dirty::Actions]);
-                if tabs {
-                    page::touch(&ctx, &[Dirty::Status]);
+                ctx.chats().width = params["width"].as_f64();
+                page::fit(&ctx);
+            }
+            "winc/appearanceChanged" => {
+                let font = font_size(&params);
+                if std::mem::replace(&mut ctx.chats().font, font) != font {
+                    page::fit(&ctx);
                 }
+            }
+            "winc/focused" if params["page"] == winc::PAGE => {
+                ctx.chats().typing = params["id"] == page::INPUT;
             }
             "winc/pageClosed" if params["page"] == winc::PAGE => {
                 ctx.chats().opened = false;
@@ -322,6 +334,11 @@ impl Handler for Agent {
                     _ => {}
                 }
             }
+            "winc/selectionMenu" if params["id"] == page::QUOTE => {
+                if let Some(text) = params["text"].as_str() {
+                    actions::quote(&ctx, text);
+                }
+            }
             "winc/paste" if params["id"] == page::INPUT => {
                 if let Some(data) = params["data"].as_str() {
                     attach::pasted(&ctx, data.to_owned());
@@ -332,32 +349,29 @@ impl Handler for Agent {
                     id == page::INPUT || id == page::COMPOSER || id.starts_with(page::CHAT)
                 }) =>
             {
-                let paths: Vec<String> = params["paths"]
-                    .as_array()
-                    .map(|paths| {
-                        paths
-                            .iter()
-                            .filter_map(|p| p.as_str().map(str::to_owned))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let mut hosts: BTreeMap<String, Vec<String>> = BTreeMap::new();
-                for file in params["remote"].as_array().into_iter().flatten() {
-                    if let (Some(host), Some(path)) = (file["host"].as_str(), file["path"].as_str())
-                    {
-                        hosts.entry(host.into()).or_default().push(path.into());
+                // The files and the folders of each machine, with `None` for this one.
+                let mut hosts: BTreeMap<Option<String>, [Vec<String>; 2]> = BTreeMap::new();
+                for (kind, local, remote) in
+                    [(0, "paths", "remote"), (1, "folders", "remoteFolders")]
+                {
+                    for path in params[local].as_array().into_iter().flatten() {
+                        if let Some(path) = path.as_str() {
+                            hosts.entry(None).or_default()[kind].push(path.into());
+                        }
+                    }
+                    for item in params[remote].as_array().into_iter().flatten() {
+                        if let (Some(host), Some(path)) =
+                            (item["host"].as_str(), item["path"].as_str())
+                        {
+                            let host = Some(host.to_owned());
+                            hosts.entry(host).or_default()[kind].push(path.into());
+                        }
                     }
                 }
                 run(&ctx, move |ctx| {
-                    if !paths.is_empty() || hosts.is_empty() {
-                        attach::dropped(ctx, &Workspace::local(""), &paths);
-                    }
-                    for (host, paths) in hosts {
-                        let place = Workspace {
-                            path: String::new(),
-                            host: Some(host),
-                        };
-                        attach::dropped(ctx, &place, &paths);
+                    for (host, [paths, folders]) in hosts {
+                        let path = String::new();
+                        attach::dropped(ctx, &Workspace { path, host }, &paths, &folders);
                     }
                 });
             }
@@ -503,6 +517,7 @@ impl Agent {
             "customremove" => run(ctx, confirm::remove_custom),
             "earlier" => page::show_earlier(ctx),
             "latest" => page::show_latest(ctx),
+            "question" => page::show_question(ctx),
             "keepall" => run(ctx, |ctx| review::keep(ctx, None)),
             "rejectall" => run(ctx, confirm::reject_all),
             _ => self.card_click(ctx, id),

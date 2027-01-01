@@ -37,14 +37,16 @@ pub use self::chat::{animating, tick_node, unused, working_line};
 use self::chat::{
     center_shown, chat_compact, chat_empty, chat_id, chat_node, text_node, thinking_node,
 };
-pub use self::chat::{show_earlier, show_latest};
+pub use self::chat::{show_earlier, show_latest, show_question};
 pub use self::composer::{BYPASS, bypass_entry};
 use self::composer::{actions_node, composer_node, input_look, input_node};
 pub use self::composer::{can_steer, composer_open, composer_writable, suggestion};
 use self::context::context_nodes;
 use self::dock::{confirm_overlay, dock_node, question};
 pub use self::head::custom_setup_shown;
-use self::head::{center_node, head_node, panel_width, save_node, share, tab_text, text_width};
+use self::head::{
+    center_node, font_scale, head_node, panel_width, save_node, share, tab_text, text_width,
+};
 pub use self::images::release as release_images;
 use self::images::{attachments_node, message_image, queued_images, tool_images};
 use self::servers::{server_nodes, servers_node};
@@ -90,8 +92,11 @@ const STEER_ICON: &str = "icons/steer.svg";
 const CLOSE_ICON: &str = "icons/close.svg";
 const RENAME_ICON: &str = "icons/rename.svg";
 const BACK_ICON: &str = "icons/back.svg";
+const PREVIOUS_ICON: &str = "icons/previous.svg";
 /// The link at the end of an earlier part of the chat.
 const LATEST: &str = "latest";
+/// The entry in the menu of selected text.
+pub const QUOTE: &str = "quote";
 /// The gap between the parts of the chat view. The dock and the list of commands bring it
 /// themselves, so an empty one takes no room.
 pub const VIEW_GAP: u32 = 8;
@@ -153,12 +158,13 @@ pub fn drawing() -> MutexGuard<'static, ()> {
 pub fn render(ctx: &Ctx) {
     images::upload(ctx);
     let guard = drawing();
-    let nodes = {
+    let (nodes, quotes) = {
         let mut state = ctx.lock();
         if !ctx.shows(&state) {
             return;
         }
-        if state.picking {
+        let quotes = !covered(&state) && winc::supports(&ctx.host, winc::REV_SELECTION);
+        let nodes = if state.picking {
             picker_nodes(ctx, &state)
         } else if state.history_open {
             history_nodes(ctx, &state)
@@ -187,9 +193,14 @@ pub fn render(ctx: &Ctx) {
                     ]},
                 ],
             }])
-        }
+        };
+        (nodes, quotes)
     };
-    winc::render(&ctx.host, nodes);
+    if quotes {
+        winc::render_with_menu(&ctx.host, nodes, (QUOTE, &ctx.tr(UI_QUOTE)));
+    } else {
+        winc::render(&ctx.host, nodes);
+    }
     drop(guard);
     images::release(ctx);
     crate::session::resume_ticker(ctx);
@@ -224,6 +235,11 @@ pub fn touch(ctx: &Ctx, parts: &[Dirty]) {
             flush(&ctx);
         });
     }
+}
+
+/// Draws the parts again that depend on the width of the page.
+pub fn fit(ctx: &Ctx) {
+    touch(ctx, &[Dirty::Actions, Dirty::Status]);
 }
 
 /// Gives the input the keyboard focus with the next flush in which it is shown and takes text.

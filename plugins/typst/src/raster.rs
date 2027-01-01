@@ -1,11 +1,12 @@
 //! Draws strips of a page and cuts tiles from them.
 
+use crate::night::{self, Night};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use typst::foundations::Smart;
 use typst::layout::{Abs, Frame, FrameItem, Point, Size, Transform};
-use typst::visualize::Paint;
+use typst::visualize::{Color, Geometry, ImageKind, Paint};
 use typst_layout::Page;
 use typst_render::RenderOptions;
 
@@ -26,11 +27,20 @@ pub struct Strip {
     origin: [u32; 2],
     width: u32,
     pixels: Vec<u8>,
+    night: Option<Night>,
+    /// How much of each pixel is a photo or another pixel image, when these keep their colors.
+    photos: Vec<u8>,
 }
 
 impl Strip {
     /// Returns nothing when the images in the area are too large or the drawing fails.
-    pub fn draw(page: &Page, index: usize, scale: f64, area: Rect) -> Option<Self> {
+    pub fn draw(
+        page: &Page,
+        index: usize,
+        scale: f64,
+        area: Rect,
+        night: Option<Night>,
+    ) -> Option<Self> {
         let [x, y, w, h] = area;
         // Keep antialiased edges away from the clip boundary of the canvas.
         let origin = [x.saturating_sub(EDGE), y.saturating_sub(EDGE)];
@@ -52,44 +62,58 @@ impl Strip {
         } else {
             page.frame.clone()
         };
+        let swapped = night.is_some() && !night::is_dark(page);
+        let photos = (swapped && has_images(&content)).then(|| photos(&content));
         let mut fill = page.fill_or_white();
         match &fill {
             Some(Paint::Tiling(_)) => content.fill(fill.take().unwrap()),
             Some(Paint::Gradient(_)) => fill = None,
             _ => {}
         }
-        let mut frame = Frame::hard(Size::new(pt(width), pt(height)));
-        frame.push_frame(Point::new(-pt(origin[0]), -pt(origin[1])), content);
-        let mut part = page.clone();
-        part.frame = frame;
-        part.fill = Smart::Custom(fill);
-        let options = RenderOptions {
-            pixel_per_pt: scale.into(),
-            render_bleed: false,
+        let render = |content, fill| {
+            let mut frame = Frame::hard(Size::new(pt(width), pt(height)));
+            frame.push_frame(Point::new(-pt(origin[0]), -pt(origin[1])), content);
+            let mut part = page.clone();
+            part.frame = frame;
+            part.fill = Smart::Custom(fill);
+            let options = RenderOptions {
+                pixel_per_pt: scale.into(),
+                render_bleed: false,
+            };
+            // Some tilings make the rasteriser panic at certain scales.
+            let pixels =
+                catch_unwind(AssertUnwindSafe(|| typst_render::render(&part, &options))).ok()?;
+            ((pixels.width(), pixels.height()) == (width, height)).then(|| pixels.take())
         };
-        // Some tilings make the rasteriser panic at certain scales.
-        let pixels =
-            catch_unwind(AssertUnwindSafe(|| typst_render::render(&part, &options))).ok()?;
-        if (pixels.width(), pixels.height()) != (width, height) {
-            return None;
-        }
+        let pixels = render(content, fill)?;
+        let photos = match photos {
+            Some(photos) => render(photos, None)?
+                .into_iter()
+                .skip(3)
+                .step_by(4)
+                .collect(),
+            None => vec![],
+        };
         Some(Self {
             index,
             scale,
             area,
             origin,
             width,
-            pixels: pixels.take(),
+            pixels,
+            night,
+            photos,
         })
     }
 
-    /// Straight RGBA pixels of a part of the strip.
+    /// Straight RGBA pixels of a part of the strip. They are opaque on a dark background.
     pub fn cut(&self, page: &Page, [x, y, w, h]: Rect) -> Vec<u8> {
         let fill = page.fill_or_white();
         let gradient = match &fill {
             Some(Paint::Gradient(gradient)) => Some(gradient),
             _ => None,
         };
+        let swapped = self.night.filter(|_| !night::is_dark(page));
         let size = page.frame.size();
         let whole = [size.x, size.y].map(|side| (side.to_pt() * self.scale).ceil() as f32);
         let mut out = Vec::with_capacity(w as usize * h as usize * 4);
@@ -112,6 +136,25 @@ impl Strip {
                     {
                         *value += (part * hidden).round() as u32;
                     }
+                }
+                if self.night.is_some() {
+                    let [r, g, b, a] = pixel;
+                    let color = [r, g, b].map(|value| (value + 255 - a).min(255) as u8);
+                    let photo = self.photos.get(start + column).copied().unwrap_or(0);
+                    let shown = match swapped {
+                        Some(night) if photo != 255 => {
+                            let shade = night.shade(color);
+                            let part = u32::from(photo);
+                            std::array::from_fn(|i| {
+                                let [old, new] = [color[i], shade[i]].map(u32::from);
+                                ((old * part + new * (255 - part)) / 255) as u8
+                            })
+                        }
+                        _ => color,
+                    };
+                    out.extend(shown);
+                    out.push(255);
+                    continue;
                 }
                 let alpha = pixel[3];
                 if alpha != 0 && alpha != 255 {
@@ -148,6 +191,7 @@ impl Strips {
         scale: f64,
         size: [u32; 2],
         rect: Rect,
+        night: Option<Night>,
     ) -> Option<Vec<u8>> {
         let mut strips = self.0.borrow_mut();
         if let Some(strip) = strips.iter().find(|s| s.covers(index, scale, rect)) {
@@ -162,7 +206,7 @@ impl Strips {
             rect
         };
         strips.truncate(STRIPS - 1);
-        let strip = Strip::draw(page, index, scale, area)?;
+        let strip = Strip::draw(page, index, scale, area, night)?;
         let tile = strip.cut(page, rect);
         strips.push_front(strip);
         Some(tile)
@@ -175,6 +219,26 @@ fn has_images(frame: &Frame) -> bool {
         FrameItem::Image(..) => true,
         _ => false,
     })
+}
+
+/// The areas of the pixel images of a frame.
+fn photos(frame: &Frame) -> Frame {
+    let mut areas = Frame::new(frame.size(), frame.kind());
+    for (pos, item) in frame.items() {
+        let area = match item {
+            FrameItem::Group(group) if has_images(&group.frame) => {
+                let mut group = group.clone();
+                group.frame = photos(&group.frame);
+                FrameItem::Group(group)
+            }
+            FrameItem::Image(image, size, span) if matches!(image.kind(), ImageKind::Raster(_)) => {
+                FrameItem::Shape(Geometry::Rect(*size).filled(Color::BLACK), *span)
+            }
+            _ => continue,
+        };
+        areas.push(*pos, area);
+    }
+    areas
 }
 
 // The rasteriser scales every image of a frame to its full size, also outside the canvas.

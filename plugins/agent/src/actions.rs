@@ -6,8 +6,9 @@ use crate::acp::Content;
 use crate::background;
 use crate::page;
 use crate::review;
+use crate::session::MAX_INPUT;
 use crate::state::{Ctx, Dirty, Item};
-use crate::text::{ERROR_NO_TERMINAL, ERROR_PASTE, UI_CHOOSE_TERMINAL};
+use crate::text::{ERROR_NO_TERMINAL, ERROR_PASTE, QUOTE_TOO_LONG, UI_CHOOSE_TERMINAL};
 use crate::winc;
 
 /// The last part of a path.
@@ -208,6 +209,36 @@ pub fn choose(ctx: &Ctx, tool: usize, option: usize) {
         page::touch(ctx, &[part, Dirty::Status]);
         page::focus_input(ctx);
     }
+}
+
+/// Adds `text` as a quote at the end of the input and puts the caret below it.
+pub fn quote(ctx: &Ctx, text: &str) {
+    let text = text.trim_matches(['\r', '\n']);
+    let input = {
+        let mut state = ctx.lock();
+        if text.trim().is_empty() || !page::composer_writable(&state) {
+            return;
+        }
+        let mut input = state.input.trim_end().to_owned();
+        if !input.is_empty() {
+            input.push_str("\n\n");
+        }
+        for line in text.lines() {
+            input.push_str("> ");
+            input.push_str(line);
+            input.push('\n');
+        }
+        input.push('\n');
+        if input.chars().count() > MAX_INPUT {
+            winc::notify(&ctx.host, &ctx.tr(QUOTE_TOO_LONG), true);
+            return;
+        }
+        state.input.clone_from(&input);
+        input
+    };
+    winc::set_input(&ctx.host, page::INPUT, &input);
+    page::touch(ctx, &[Dirty::Commands]);
+    page::focus_input(ctx);
 }
 
 #[cfg(test)]
