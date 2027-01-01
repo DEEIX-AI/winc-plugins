@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.10.0
+
+- Open the chats in an editor tab with the arrows button in the top bar, and move them back to the panel. Needs Winc 0.4.408 or later.
+
 ## 1.9.0
 
 - Quote selected text of the chat in the message from its menu.

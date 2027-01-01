@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.0
+
+- Export only some pages with **Pages…**, such as `1-3, 5, 8-`.
+- Choose the folder of an export with **Folder…**, and the one the list starts with in the setting **Export folder**.
+
 ## 1.2.0
 
 - Show light text on a dark background while Winc uses a dark theme, with the setting **Dark pages**. Needs Winc 0.4.408 or later.
