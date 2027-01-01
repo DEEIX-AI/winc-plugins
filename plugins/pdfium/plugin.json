@@ -5,7 +5,7 @@
   "license": "MIT",
   "id": "winc.pdfium",
   "name": "%plugin.name%",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "categories": ["viewers"],
@@ -22,34 +22,34 @@
     "platforms": ["macos", "linux", "windows"],
     "binaries": {
       "macos-arm64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/pdfium-macos-arm64.zip",
-        "sha256": "0628307198b59f758c6162b67c4d940d8eb9423923977a4fae82b0dd68534ed8",
-        "size": 4280403
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.11/pdfium-macos-arm64.zip",
+        "sha256": "8e25e4b1090d8c80ed870286cf4f8b00afe13e533229e4b02181767aa789139c",
+        "size": 4285412
       },
       "macos-x64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/pdfium-macos-x64.zip",
-        "sha256": "d554e5eb3eaaa92adb189a9211ee1371d2abea824e9927c96166089cf0ca836c",
-        "size": 4582412
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.11/pdfium-macos-x64.zip",
+        "sha256": "fba8aea79cdd97207d7f5b78c05cb064872210c803209246c415fb137b6a6037",
+        "size": 4588273
       },
       "linux-arm64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/pdfium-linux-arm64.zip",
-        "sha256": "490b48c2b15305098b49a2364d1ccac1dd87e8ac67da90896857d9d6f93f477f",
-        "size": 4490419
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.11/pdfium-linux-arm64.zip",
+        "sha256": "0bd6eca1b1c8da4f097a536248c21143112ed37f032bf736cbf4d850dd29670f",
+        "size": 4495663
       },
       "linux-x64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/pdfium-linux-x64.zip",
-        "sha256": "19aad9b33a978e989a928322d412f81bef5ac142c04bc61b1ddaa971aaa52f67",
-        "size": 4704111
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.11/pdfium-linux-x64.zip",
+        "sha256": "f443e5cae2a759852ca9f2d43768bef455929bed319bd0496f91ec6042b4e67e",
+        "size": 4709225
       },
       "windows-arm64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/pdfium-windows-arm64.zip",
-        "sha256": "ea63296848df1bf069cc1f6309bbd4079ae64350f948f5e295f953d1cf4d6cad",
-        "size": 4490671
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.11/pdfium-windows-arm64.zip",
+        "sha256": "feb5efe74edbc7f962d460198e0bf0d1b0e9cad89382e1759507d1d12945e04c",
+        "size": 4496439
       },
       "windows-x64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/pdfium-windows-x64.zip",
-        "sha256": "5fd5eae35929981de45758155ed3db35c6cbd562b3ddefd95458b95a99455d02",
-        "size": 4861623
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.11/pdfium-windows-x64.zip",
+        "sha256": "a6c46dca8b770e6e47d75c47768b9e7696e65fb351cf6ce60836614cb56258db",
+        "size": 4868166
       }
     }
   },
