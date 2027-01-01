@@ -205,6 +205,9 @@ impl Handler for Agent {
                     page::touch(&ctx, &[Dirty::Status]);
                 }
             }
+            "winc/focused" if params["page"] == winc::PAGE => {
+                ctx.chats().typing = params["id"] == page::INPUT;
+            }
             "winc/pageClosed" if params["page"] == winc::PAGE => {
                 ctx.chats().opened = false;
             }
@@ -337,32 +340,29 @@ impl Handler for Agent {
                     id == page::INPUT || id == page::COMPOSER || id.starts_with(page::CHAT)
                 }) =>
             {
-                let paths: Vec<String> = params["paths"]
-                    .as_array()
-                    .map(|paths| {
-                        paths
-                            .iter()
-                            .filter_map(|p| p.as_str().map(str::to_owned))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                let mut hosts: BTreeMap<String, Vec<String>> = BTreeMap::new();
-                for file in params["remote"].as_array().into_iter().flatten() {
-                    if let (Some(host), Some(path)) = (file["host"].as_str(), file["path"].as_str())
-                    {
-                        hosts.entry(host.into()).or_default().push(path.into());
+                // The files and the folders of each machine, with `None` for this one.
+                let mut hosts: BTreeMap<Option<String>, [Vec<String>; 2]> = BTreeMap::new();
+                for (kind, local, remote) in
+                    [(0, "paths", "remote"), (1, "folders", "remoteFolders")]
+                {
+                    for path in params[local].as_array().into_iter().flatten() {
+                        if let Some(path) = path.as_str() {
+                            hosts.entry(None).or_default()[kind].push(path.into());
+                        }
+                    }
+                    for item in params[remote].as_array().into_iter().flatten() {
+                        if let (Some(host), Some(path)) =
+                            (item["host"].as_str(), item["path"].as_str())
+                        {
+                            let host = Some(host.to_owned());
+                            hosts.entry(host).or_default()[kind].push(path.into());
+                        }
                     }
                 }
                 run(&ctx, move |ctx| {
-                    if !paths.is_empty() || hosts.is_empty() {
-                        attach::dropped(ctx, &Workspace::local(""), &paths);
-                    }
-                    for (host, paths) in hosts {
-                        let place = Workspace {
-                            path: String::new(),
-                            host: Some(host),
-                        };
-                        attach::dropped(ctx, &place, &paths);
+                    for (host, [paths, folders]) in hosts {
+                        let path = String::new();
+                        attach::dropped(ctx, &Workspace { path, host }, &paths, &folders);
                     }
                 });
             }

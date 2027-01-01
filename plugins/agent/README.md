@@ -95,11 +95,12 @@ A link to a file of the folder in a message opens the file, at its line when the
 the message. When nothing is selected, they put the file and the line of the caret into the input,
 such as `src/main.rs:42`.
 
-Added code gets a name at the end of the text, such as `[main.rs:12-30]`, which you can move and
+Added code gets a name at the caret of the input, such as `[main.rs:12-30]`, which you can move and
 write about, and a button above the input whose tooltip shows its first lines. Code leaves the
 message when you delete its name or choose the button, and comes back when you undo that or write
-the name again. The agent gets the code in the order in which your text names it. A second file
-with the same name and lines is named by its path.
+the name again. Before Winc 0.4.408 the name goes to the end of the text. The agent gets the code in
+the order in which your text names it. A second file with the same name and lines is named by its
+path.
 
 With **Concise chat** in the settings, the chat leaves out thoughts and tool calls and ends with
 the current tool call or **Thinking** while the agent works. Messages, subagents, permission requests and the changed files still show.
@@ -124,8 +125,9 @@ ended. It shows as one row with the name and the result of the task, and the err
 the task failed. Choose the row to open the output of the task when it was saved in a file.
 
 The arrow button in the top bar goes back to your last question, and with each click to the one
-before it. To ask about a passage of the chat, select it and choose **Quote in Message** in its
-menu. The text goes to the end of your message as a quote.
+before it. A very narrow panel leaves the button out. To ask about a passage of the chat, select it
+and choose **Quote in Message** in its menu. The text goes to the end of your message as a quote.
+Both need Winc 0.4.408 or later.
 
 A long chat shows its newest part. **Earlier messages** at the top shows the part before it,
 and **Latest messages** goes back to the end.
@@ -154,23 +156,25 @@ when you close the chat and when no message or tool call shows them any
 more.
 
 When the agent says it accepts images, an attach button appears left of the dropdowns beside
-**Send**. There are four ways to attach an image. Paste an image from the clipboard into the
-input. Drag image files from the file manager or the file tree onto the input. Text files of the machine
-that holds the folder are added like code when you drop them there, and other items add their path to
-the text, relative to the folder. Files of an SSH host need a Winc version after 0.4.0.
-Choose the attach
-button to open the file chooser for PNG, JPEG, GIF and WebP files, where several files can be
-chosen. Or right-click an image file in the file tree, or its tab, and choose **Attach to Agent
-chat**. PNG, JPEG, GIF and WebP files up to 3 MB are accepted, up to 5 for one message. A file
-that is not an image of these types or is larger than 3 MB gets a short notice, and the other
-files are still attached. A small preview with a remove button shows above the input.
+**Send**. There are four ways to attach an image. Paste an image from the clipboard into the input.
+Drag image files from the file manager or the file tree onto the input. Text files of the machine
+that holds the folder are added like code when you drop them there, and other items add their path
+to the text, relative to the folder. A dropped folder adds its path with a slash at the end, such as
+`src/`, and a dropped editor tab adds its file. Folders, editor tabs and files of an SSH host need
+Winc 0.4.408 or later. Choose the attach button to open the file chooser for PNG, JPEG, GIF and WebP
+files, where several files can be chosen. Or right-click an image file in the file tree, or its tab,
+and choose **Attach to Agent chat**. PNG, JPEG, GIF and WebP files up to 3 MB are accepted, up to 5
+for one message. A file that is not an image of these types or is larger than 3 MB gets a short
+notice, and the other files are still attached. A small preview with a remove button shows above the
+input.
 
-Each image gets a name at the end of the text, such as `[Image 1]`, which you can move and write
+Each image gets a name at the caret of the input, such as `[Image 1]`, which you can move and write
 about. An image leaves the message when you delete its name, and comes back when you undo that or
 write the name again. The remove button takes the name out of the text too. **Send** numbers the
-images from 1 again and sends the text and the images together. An image alone is enough. Images in a queued message show
-below its text. The images you send show inside your message in the chat, below its text.
-Agents that do not accept images get no attach button, and the menu entry says so in a notice.
+images from 1 again and sends the text and the images together. An image alone is enough. Images in
+a queued message show below its text. The images you send show inside your message in the chat,
+below its text. Agents that do not accept images get no attach button, and the menu entry says so in
+a notice.
 
 ## Chat history
 
@@ -358,18 +362,20 @@ network access, and a newer version replaces the older one.
 
 ## Model and mode
 
-Compact dropdowns below the input set the model, context window, thinking level and mode the
-agent offers, in that order. The lightning button near **Send** turns the fast mode of Claude Code and Codex on and off for models that
-have one, which may cost more. Its icon is filled while fast mode is on. When the model has more speeds, each click chooses the next one, and the icon shows two bolts for the fastest. The dropdowns form one group on the left of the line with **Send**, or **Stop** during a reply, at
-the right. Each shows only its current value, with the names of the agent in full, and hovering
-over it shows its name and value, such as Mode: Manual, with the description of the agent. A short
-description, such as the price of a model, also stands behind the name in the menu. The menus open upwards. A dropdown is
-left out when the agent offers no choice for it. In a narrow panel the values are cut
-so that the dropdowns stay in one line with **Send**. When the
-agent refuses a change, the chat says which setting failed. The
-plugin remembers the model, the context window, the thinking level and the speed for each agent and
-applies them in the next session and again when you load a past chat. The mode holds for one chat only, so a mode without
-permission questions never carries over.
+Compact dropdowns below the input set the model, context window, thinking level and mode the agent
+offers, in that order. The lightning button near **Send** turns the fast mode of Claude Code and
+Codex on and off for models that have one, which may cost more. Its icon is filled while fast mode
+is on. When the model has more speeds, each click chooses the next one, and the icon shows two bolts
+for the fastest. The dropdowns form one group on the left of the line with **Send**, or **Stop**
+during a reply, at the right. Each shows only its current value, with the names of the agent in
+full, and hovering over it shows its name and value, such as Mode: Manual, with the description of
+the agent. A short description, such as the price of a model, also shows with the name in the menu.
+The entry of the current value shows it in Winc 0.4.408 or later. The menus open upwards. A dropdown
+is left out when the agent offers no choice for it. In a narrow panel the values are cut so that the
+dropdowns stay in one line with **Send**. When the agent refuses a change, the chat says which
+setting failed. The plugin remembers the model, the context window, the thinking level and the speed
+for each agent and applies them in the next session and again when you load a past chat. The mode
+holds for one chat only, so a mode without permission questions never carries over.
 
 For an agent without such a mode of its own, the mode dropdown ends with **Bypass**. The plugin then
 allows each request of this chat once, also one that is waiting. A request to change the mode, or

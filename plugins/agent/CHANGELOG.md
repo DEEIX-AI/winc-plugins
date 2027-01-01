@@ -5,7 +5,12 @@
 - Quote selected text of the chat in the message from its menu.
 - Go back through your questions with a button in the top bar.
 - Say whether Node.js or only npm is missing, and find `npm.exe` on Windows.
-- The menu entry and the button need protocol revision 48 of Winc.
+- Added code, files and images get their name at the caret of the input instead of the end of the text.
+- Drag folders onto the input to add their path, such as `src/`, and editor tabs to add their file.
+- The menu of a dropdown shows the description of the current value too, such as the price of a model.
+- The titles of the tabs and the values of the dropdowns fit the panel with a larger interface font.
+- Restore options that only the remembered model offers.
+- Quotes, the button for your questions, names at the caret, dropped folders and tabs, the description of the current value and the fit to the font need Winc 0.4.408 or later.
 
 ## 1.8.0
 

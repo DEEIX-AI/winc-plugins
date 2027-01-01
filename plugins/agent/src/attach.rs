@@ -3,7 +3,7 @@
 //! the path of the file. Where Winc offers no chooser, the path is typed in a dialog. Files are
 //! read through Winc.
 
-use std::path::Path;
+use std::path::{MAIN_SEPARATOR, Path};
 
 use serde_json::Value;
 use winc_plugin::{Cancel, wire};
@@ -29,7 +29,7 @@ pub fn pick(ctx: &Ctx) {
             (&[], true),
         );
         match reply {
-            Ok(paths) if !paths.is_empty() => dropped(ctx, &Workspace::local(""), &paths),
+            Ok(paths) if !paths.is_empty() => dropped(ctx, &Workspace::local(""), &paths, &[]),
             Ok(_) => {}
             Err(error) => winc::notify(
                 &ctx.host,
@@ -51,62 +51,80 @@ pub fn pick(ctx: &Ctx) {
     if let Ok(Some(text)) = reply {
         let text = text.trim().trim_matches(['"', '\'']);
         if !text.is_empty() {
-            dropped(ctx, &Workspace::local(""), &[root.join(text)]);
+            dropped(ctx, &Workspace::local(""), &[root.join(text)], &[]);
         }
     }
 }
 
 /// Attaches the images dropped on the panel or the input and adds dropped text files to the
-/// message. The text gets the names of the files, and the relative paths of other items.
-pub fn dropped(ctx: &Ctx, place: &Workspace, paths: &[String]) {
+/// message. The text gets the names of the files, and the relative paths of `folders` and other
+/// items.
+pub fn dropped(ctx: &Ctx, place: &Workspace, paths: &[String], folders: &[String]) {
     let root = ctx.lock().workspace.clone();
-    let (files, images): (Vec<String>, Vec<String>) =
-        match root.as_ref().filter(|w| w.host == place.host) {
-            Some(_) => {
-                let (images, files): (Vec<_>, Vec<_>) =
-                    paths.iter().cloned().partition(|path| is_image(path));
-                (files, images)
-            }
-            None => (Vec::new(), paths.to_vec()),
-        };
+    let root = root.filter(|root| root.host == place.host);
+    let (images, files): (Vec<String>, Vec<String>) = match root {
+        Some(_) => paths.iter().cloned().partition(|path| is_image(path)),
+        // The agent cannot open items of another machine.
+        None => ([paths, folders].concat(), Vec::new()),
+    };
     if !images.is_empty() && accepts(ctx) {
         attach_all(ctx, place, &images);
     }
-    let named = match root {
-        Some(root) if !files.is_empty() => context::add_files(ctx, &root, &files),
-        _ => Vec::new(),
-    };
-    if named.is_empty() {
-        let _ = winc::focus_input(&ctx.host, &Cancel::default(), page::INPUT);
-        return;
+    let mut named = Vec::new();
+    if let Some(root) = root {
+        if !files.is_empty() {
+            named = context::add_files(ctx, &root, &files);
+        }
+        named.extend(folders.iter().map(|path| folder_name(&root, path)));
     }
-    insert(ctx, &named);
+    if !named.is_empty() {
+        append(ctx, &named);
+    }
+    focus(ctx);
 }
 
-/// Adds `names` to the end of the message being written, each followed by a space, and puts the
-/// caret in the input.
+/// Adds `names` to the message being written like [`append`] and puts the caret in the input.
 pub fn insert(ctx: &Ctx, names: &[String]) {
     if names.is_empty() {
         return;
     }
     append(ctx, names);
-    let _ = winc::focus_input(&ctx.host, &Cancel::default(), page::INPUT);
+    focus(ctx);
 }
 
-/// Adds `names` to the end of the message being written, each followed by a space.
+/// Gives the input the keyboard focus. An input that has it keeps the place of its caret.
+fn focus(ctx: &Ctx) {
+    if !ctx.chats().typing {
+        let _ = winc::focus_input(&ctx.host, &Cancel::default(), page::INPUT);
+    }
+}
+
+/// Adds `names` at the caret of the message being written, each followed by a space. They go to
+/// the end when the input is not shown or Winc only replaces its whole text.
 pub fn append(ctx: &Ctx, names: &[String]) {
-    let text = {
-        let mut state = ctx.lock();
-        if !state.input.is_empty() && !state.input.ends_with(char::is_whitespace) {
-            state.input.push(' ');
-        }
-        for name in names {
-            state.input.push_str(name);
-            state.input.push(' ');
-        }
-        state.input.clone()
-    };
-    winc::set_input(&ctx.host, page::INPUT, &text);
+    let mut state = ctx.lock();
+    let mut text = String::new();
+    if !state.input.is_empty() && !state.input.ends_with(char::is_whitespace) {
+        text.push(' ');
+    }
+    for name in names {
+        text.push_str(name);
+        text.push(' ');
+    }
+    let shown = ctx.shows(&state);
+    if shown
+        && !page::covered(&state)
+        && page::composer_writable(&state)
+        && winc::lists(&ctx.host, "fields", "winc/setInput", "insert")
+    {
+        winc::insert_input(&ctx.host, page::INPUT, &text);
+        return;
+    }
+    state.input.push_str(&text);
+    if shown {
+        winc::set_input(&ctx.host, page::INPUT, &state.input);
+    }
+    drop(state);
     page::touch(ctx, &[Dirty::Commands]);
 }
 
@@ -125,6 +143,18 @@ pub fn name_in(root: &Workspace, path: &str) -> String {
             name.to_str().map(str::to_owned)
         })
         .unwrap_or_else(|| path.to_owned())
+}
+
+/// The folder `path` relative to the folder `root`, with a separator at the end.
+fn folder_name(root: &Workspace, path: &str) -> String {
+    let separator = if root.host.is_some() {
+        '/'
+    } else {
+        MAIN_SEPARATOR
+    };
+    let name = name_in(root, path);
+    let name = if name.is_empty() { "." } else { &name };
+    format!("{}{separator}", name.trim_end_matches(separator))
 }
 
 /// Attaches an image pasted into the input. `data` is base64.

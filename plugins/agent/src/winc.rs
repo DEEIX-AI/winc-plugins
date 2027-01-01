@@ -466,6 +466,15 @@ pub fn set_input(host: &Host, id: &str, value: &str) {
     );
 }
 
+/// The same with `value` at the caret instead of a selection, when Winc takes `insert`. Winc reports
+/// the new text in `winc/input`.
+pub fn insert_input(host: &Host, id: &str, value: &str) {
+    host.notify(
+        "winc/setInput",
+        json!({"page": PAGE, "id": id, "value": value, "insert": true}),
+    );
+}
+
 /// The revisions of the capabilities of Winc that add features the page uses.
 pub const REV_CLICK: u64 = 35;
 pub const REV_KEYS: u64 = 36;
@@ -477,6 +486,13 @@ pub fn supports(host: &Host, revision: u64) -> bool {
     host.init().capabilities()["revision"]
         .as_u64()
         .is_some_and(|reported| reported >= revision)
+}
+
+/// Whether the `list` of the capabilities, such as `fields`, has `field` for `name`.
+pub fn lists(host: &Host, list: &str, name: &str, field: &str) -> bool {
+    host.init().capabilities()[list][name]
+        .as_array()
+        .is_some_and(|fields| fields.iter().any(|known| known == field))
 }
 
 /// `winc/reveal`: scrolls the node `id` into view without waiting for the answer.
