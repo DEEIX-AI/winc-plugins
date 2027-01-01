@@ -5,7 +5,7 @@
   "license": "MIT",
   "id": "winc.database",
   "name": "%plugin.name%",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "categories": ["databases", "viewers"],
@@ -24,34 +24,34 @@
     "platforms": ["macos", "linux", "windows"],
     "binaries": {
       "macos-arm64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/database-macos-arm64.zip",
-        "sha256": "9c1186332b98d3ebdf1bed3870a2140966c6833aabd3ae0fa175c83c4a013bdc",
-        "size": 3180215
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.11/database-macos-arm64.zip",
+        "sha256": "b426831e900da1282c52268318a4ddb06978c055234234a7b5e2fafe6858c358",
+        "size": 3179316
       },
       "macos-x64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/database-macos-x64.zip",
-        "sha256": "3c85d931137597e10331c40c16b14b68841840f4e2b01f533e58b1fc5b296c89",
-        "size": 3415345
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.11/database-macos-x64.zip",
+        "sha256": "9777a28f6e3dcedde495c9b3952d2ce6fb2297339a8af94693134ff8d8ffe5fc",
+        "size": 3416507
       },
       "linux-arm64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/database-linux-arm64.zip",
-        "sha256": "f5c263525ec4f493193d05beec7f31ba81c24861eda2737b71dd4b709a7092e0",
-        "size": 3387836
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.11/database-linux-arm64.zip",
+        "sha256": "08d9499c0d91a1ea44b85e3184304a9403395719ae70a2e994c8c5c74dc8a344",
+        "size": 3387899
       },
       "linux-x64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/database-linux-x64.zip",
-        "sha256": "e0c0c66e1b359a00834c77f43e5660e25b620b3daf7107005206e0e543d161c3",
-        "size": 3571664
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.11/database-linux-x64.zip",
+        "sha256": "59564f4eb5a196ef00b69fe1aca494dc8d9bc1efb98e9a3467fe5f11dc5e07b7",
+        "size": 3572397
       },
       "windows-arm64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/database-windows-arm64.zip",
-        "sha256": "26b88cc17bb6885484188553db8eee39ea9437510e44ca11c4f9fcba9a0bc098",
-        "size": 3354202
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.11/database-windows-arm64.zip",
+        "sha256": "1083961401712c673fd7f5f23ef6dbb42273bff2df97b3277e493855b39bb4cc",
+        "size": 3354916
       },
       "windows-x64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.0.0/database-windows-x64.zip",
-        "sha256": "d876a4ea9676428c0d39384a2ff7f3e8a5328bb6b5659adba2335c03e650a3ed",
-        "size": 3658012
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.11/database-windows-x64.zip",
+        "sha256": "9cc0ad6fdb2a0c2680bef0b2147a1974dfe79c89c864c065417b0963c8f6e993",
+        "size": 3658208
       }
     }
   },
