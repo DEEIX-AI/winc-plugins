@@ -124,7 +124,9 @@ fn page_size(page: &Page) -> [f64; 2] {
 
 /// Whether the current layout asked for the file.
 pub fn used(path: &Path) -> bool {
-    USED.lock().unwrap().iter().any(|file| file == path)
+    let real = path.canonicalize().ok();
+    let same = |file: &PathBuf| file == path || real.is_some() && file.canonicalize().ok() == real;
+    USED.lock().unwrap().iter().any(same)
 }
 
 /// The document of a request and the path of its main file.

@@ -83,6 +83,14 @@
         "description": "%setting.dark.description%",
         "type": "boolean",
         "default": false
+      },
+      {
+        "key": "exportFolder",
+        "title": "%setting.exportFolder.title%",
+        "description": "%setting.exportFolder.description%",
+        "type": "string",
+        "default": "",
+        "placeholder": "../out"
       }
     ],
     "buttons": [
