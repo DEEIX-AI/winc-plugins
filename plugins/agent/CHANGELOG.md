@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.12.0
+
+- The name you give a chat also becomes its title in agents that store titles, such as Claude and Codex.
+- Notices of the agent appear as a line of their own.
+- A compaction of the context shows its state in one line, which opens to the summary.
+
 ## 1.11.0
 
 - Choose the sandbox of agents that offer one, such as Codebuddy, in a dropdown after the mode.
