@@ -4,6 +4,12 @@ use super::*;
 
 /// The width of the content of a panel that has not been resized.
 const CONTENT_WIDTH: f64 = 380.0;
+/// The size of the interface font for which [`text_width`] gives the width.
+const DEFAULT_FONT: f64 = 13.0;
+/// The least width that Winc gives the name of the agent, and the width of a button beside it with
+/// its gap. Buttons that do not fit would take a second line.
+const NAME_ROOM: f64 = 160.0;
+const BUTTON_ROOM: f64 = 32.0;
 /// The room that a closable tab takes beside its text (left pad + inline close button).
 const TAB_ROOM: f64 = 32.0;
 /// The least width of the text of a tab. With so many chats that not even this fits, the tabs
@@ -62,7 +68,11 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
         left.push(muted(format!("· {note}")));
     }
     let mut children = vec![json!({"type": "box", "direction": "row", "gap": 6, "children": left})];
-    if winc::supports(&ctx.host, winc::REV_SELECTION) && !overlay(state) {
+    let buttons = if titles.len() == 1 { 4.0 } else { 3.0 };
+    if winc::supports(&ctx.host, winc::REV_SELECTION)
+        && !overlay(state)
+        && panel_width(ctx) >= NAME_ROOM + BUTTON_ROOM * buttons
+    {
         children.push(disabled(
             icon_button("question", ctx.tr(UI_QUESTION), PREVIOUS_ICON, false),
             !chat::asked(state),
@@ -126,6 +136,11 @@ pub(super) fn panel_width(ctx: &Ctx) -> f64 {
     width_of(&ctx.chats())
 }
 
+/// How much larger the interface font is than at its default size.
+pub(super) fn font_scale(chats: &chats::Chats) -> f64 {
+    chats.font.unwrap_or(DEFAULT_FONT) / DEFAULT_FONT
+}
+
 /// The titles of the chats and the index of the one that is shown. A full dot marks another chat
 /// that waits for the user, an empty one another chat that works. The titles share the width of the
 /// page, and only those longer than an equal share of what the others leave are cut.
@@ -147,7 +162,7 @@ fn tab_titles(ctx: &Ctx) -> (Vec<String>, usize) {
         (mark, title)
     });
     let tabs: Vec<(&str, String)> = tabs.collect();
-    let room = width_of(&chats) - TAB_ROOM * tabs.len() as f64;
+    let room = (width_of(&chats) - TAB_ROOM * tabs.len() as f64) / font_scale(&chats);
     let widths = tabs
         .iter()
         .map(|(mark, title)| text_width(mark) + text_width(title));

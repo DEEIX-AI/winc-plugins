@@ -99,7 +99,7 @@ fn fit_labels(ctx: &Ctx, state: &State, controls: &mut [Value]) {
     let gap = f64::from(SELECT_GAP);
     let others = BUTTON * buttons as f64 + RING + gap * (buttons + 1) as f64;
     let own = DROPDOWN * controls.len() as f64 + gap * controls.len().saturating_sub(1) as f64;
-    let room = panel_width(ctx) - others - own;
+    let room = (panel_width(ctx) - others - own) / font_scale(&ctx.chats());
     let limit = share(labels.iter().map(|label| text_width(label)).collect(), room);
     for (control, label) in controls.iter_mut().zip(labels) {
         let Some(at) = control["value"].as_u64() else {

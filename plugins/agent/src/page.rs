@@ -44,7 +44,9 @@ pub use self::composer::{can_steer, composer_open, composer_writable, suggestion
 use self::context::context_nodes;
 use self::dock::{confirm_overlay, dock_node, question};
 pub use self::head::custom_setup_shown;
-use self::head::{center_node, head_node, panel_width, save_node, share, tab_text, text_width};
+use self::head::{
+    center_node, font_scale, head_node, panel_width, save_node, share, tab_text, text_width,
+};
 pub use self::images::release as release_images;
 use self::images::{attachments_node, message_image, queued_images, tool_images};
 use self::servers::{server_nodes, servers_node};
@@ -233,6 +235,11 @@ pub fn touch(ctx: &Ctx, parts: &[Dirty]) {
             flush(&ctx);
         });
     }
+}
+
+/// Draws the parts again that depend on the width of the page.
+pub fn fit(ctx: &Ctx) {
+    touch(ctx, &[Dirty::Actions, Dirty::Status]);
 }
 
 /// Gives the input the keyboard focus with the next flush in which it is shown and takes text.

@@ -54,6 +54,12 @@ fn folders(params: &Value) -> Vec<Workspace> {
     list.into_iter().flatten().filter_map(folder).collect()
 }
 
+/// The size of the interface font in an appearance. Older versions of Winc leave it out.
+fn font_size(appearance: &Value) -> Option<f64> {
+    let size = appearance["uiFont"]["size"].as_f64();
+    size.filter(|size| *size > 0.0)
+}
+
 /// The numbers after `prefix` in a node id, separated by colons.
 fn numbers(id: &str, prefix: &str) -> Option<Vec<usize>> {
     id.strip_prefix(prefix)?
@@ -73,7 +79,11 @@ impl Handler for Agent {
         match method {
             "winc/foldersChanged" => ctx.chats().folders = folders(&params),
             "winc/initialize" => {
-                ctx.chats().folders = folders(&params);
+                {
+                    let mut chats = ctx.chats();
+                    chats.folders = folders(&params);
+                    chats.font = font_size(&params["appearance"]);
+                }
                 let memory = Memory::load().unwrap_or_default();
                 let list = agents::with_customs(&ctx, agents::load_list(), &memory);
                 let mut state = ctx.lock();
@@ -195,14 +205,13 @@ impl Handler for Agent {
                 run(&ctx, agents::refresh);
             }
             "winc/pageResized" if params["page"] == winc::PAGE => {
-                let tabs = {
-                    let mut chats = ctx.chats();
-                    chats.width = params["width"].as_f64();
-                    chats.labels().0.len() > 1
-                };
-                page::touch(&ctx, &[Dirty::Actions]);
-                if tabs {
-                    page::touch(&ctx, &[Dirty::Status]);
+                ctx.chats().width = params["width"].as_f64();
+                page::fit(&ctx);
+            }
+            "winc/appearanceChanged" => {
+                let font = font_size(&params);
+                if std::mem::replace(&mut ctx.chats().font, font) != font {
+                    page::fit(&ctx);
                 }
             }
             "winc/focused" if params["page"] == winc::PAGE => {
