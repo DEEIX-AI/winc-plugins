@@ -20,7 +20,7 @@
   "ui.new": "New chat",
   "ui.closeChat": "Close chat",
   "compaction.running": "Compacting the context…",
-  "compaction.done": "Context compacted. The summary below is what the agent keeps.",
+  "compaction.done": "Context compacted",
   "compaction.failed": "Compaction failed",
   "compaction.cancelled": "Compaction cancelled",
   "ui.rename": "Rename",

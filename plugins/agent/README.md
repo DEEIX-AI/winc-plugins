@@ -209,9 +209,9 @@ The pencil of a row gives the chat a name of your own, which its tab shows too. 
 plugin. Leave it empty to return to the title of the agent. An agent that stores titles also receives
 the name as the title of the session, so that other programs list the chat under it.
 
-While the agent works it may send a notice, which appears as a muted or colored line in the chat
-without becoming part of the history. When it compacts the context, the chat shows the state of the
-compaction and the summary that the agent keeps of the earlier messages.
+While the agent works it may send a notice, which appears as a muted or colored line in the chat.
+When it compacts the context, the chat shows the state of the compaction. Open that line to read the
+summary that the agent keeps of the earlier messages.
 
 The delete button of a row asks first, then removes the chat from the agent and from the list. A
 chat that is open in a tab has no such button, and neither do the chats of an agent that lists its

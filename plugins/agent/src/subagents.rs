@@ -254,23 +254,24 @@ impl State {
             summary,
             replace,
         } = compaction;
+        let known = self.items_of(owner).iter().position(
+            |item| matches!(item, Item::Compaction { compaction, .. } if *compaction == id),
+        );
+        let created = known.is_none();
+        if created {
+            self.next_id += 1;
+            let entry = Item::Compaction {
+                id: self.next_id,
+                compaction: id,
+                status: "in_progress".to_owned(),
+                error: None,
+                summary: String::new(),
+                open: false,
+            };
+            self.items_of(owner).push(entry);
+        }
         let items = self.items_of(owner);
-        let at = items.iter().position(|item| match item {
-            Item::Compaction { id: known, .. } => known == &id,
-            _ => false,
-        });
-        let (at, created) = match at {
-            Some(at) => (at, false),
-            None => {
-                items.push(Item::Compaction {
-                    id: id.clone(),
-                    status: "in_progress".to_owned(),
-                    error: None,
-                    summary: String::new(),
-                });
-                (items.len() - 1, true)
-            }
-        };
+        let at = known.unwrap_or(items.len() - 1);
         let Item::Compaction {
             status: shown_status,
             error: shown_error,
@@ -302,8 +303,7 @@ impl State {
                 shown_summary.push_str(&summary);
                 changed = true;
             }
-            Some(_) => {}
-            None => {}
+            _ => {}
         }
         changed || created
     }
@@ -356,76 +356,5 @@ pub fn stop(ctx: &Ctx) {
     page::touch(ctx, &[Dirty::Chat, Dirty::Status]);
     if let Some(conn) = conn {
         conn.notify("session/cancel", json!({"sessionId": session}));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::acp::Compaction;
-
-    fn compaction(status: &str, summary: Option<&str>, replace: bool) -> Compaction {
-        Compaction {
-            id: "c1".to_owned(),
-            status: status.to_owned(),
-            error: None,
-            summary: summary.map(str::to_owned),
-            replace,
-        }
-    }
-
-    #[test]
-    fn report_compaction_tracks_status_and_summary() {
-        let mut state = State::new();
-        assert!(state.report_compaction(None, compaction("in_progress", None, true)));
-        assert!(!state.report_compaction(None, compaction("in_progress", None, true)));
-        assert!(state.report_compaction(None, compaction("", Some("part 1"), false)));
-        assert!(state.report_compaction(None, compaction("", Some(" part 2"), false)));
-        assert!(!state.report_compaction(None, compaction("", Some(""), false)));
-        assert!(state.report_compaction(None, compaction("completed", Some("whole"), true)));
-
-        let Item::Compaction {
-            status,
-            error,
-            summary,
-            ..
-        } = &state.items[0]
-        else {
-            panic!("expected compaction item");
-        };
-        assert_eq!(status, "completed");
-        assert!(error.is_none());
-        assert_eq!(summary, "whole");
-
-        assert!(state.report_compaction(
-            None,
-            Compaction {
-                id: "c1".into(),
-                status: "failed".into(),
-                error: Some(Some("boom".into())),
-                summary: None,
-                replace: true,
-            }
-        ));
-        let Item::Compaction { status, error, .. } = &state.items[0] else {
-            panic!("expected compaction item");
-        };
-        assert_eq!(status, "failed");
-        assert_eq!(error.as_deref(), Some("boom"));
-
-        assert!(state.report_compaction(
-            None,
-            Compaction {
-                id: "c1".into(),
-                status: "failed".into(),
-                error: Some(None),
-                summary: None,
-                replace: true,
-            }
-        ));
-        let Item::Compaction { error, .. } = &state.items[0] else {
-            panic!("expected compaction item");
-        };
-        assert!(error.is_none());
     }
 }

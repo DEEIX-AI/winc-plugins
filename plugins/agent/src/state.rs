@@ -231,8 +231,9 @@ pub enum Item {
     },
     /// A context compaction that the agent reported on the timeline.
     Compaction {
+        id: u64,
         /// The id that the agent gave the compaction.
-        id: String,
+        compaction: String,
         /// The status that was reported last: `in_progress`, `completed`, `failed`,
         /// `cancelled`, or another value that the agent chose.
         status: String,
@@ -240,6 +241,8 @@ pub enum Item {
         error: Option<String>,
         /// The summary that the agent retains, as chunks and `summary` patches build it.
         summary: String,
+        /// Whether the summary is shown.
+        open: bool,
     },
 }
 

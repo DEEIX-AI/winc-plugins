@@ -478,6 +478,9 @@ impl Agent {
                 }
                 | Item::Task {
                     id, open: shown, ..
+                }
+                | Item::Compaction {
+                    id, open: shown, ..
                 } = item
                     && *id == thought
                 {
