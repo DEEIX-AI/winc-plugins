@@ -1,0 +1,4 @@
+{
+  "plugin.name": "JSON 与 YAML",
+  "plugin.description": "为 JSON、JSONC 和 YAML 文件提供语法与 JSON Schema 校验、格式化、补全与悬停提示。"
+}

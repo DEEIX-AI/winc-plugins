@@ -1,0 +1,4 @@
+{
+  "plugin.name": "JSON & YAML",
+  "plugin.description": "Syntax and JSON Schema validation, formatting, completion and hover for JSON, JSONC and YAML files."
+}

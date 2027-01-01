@@ -1,0 +1,63 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "declarative",
+  "license": "MIT",
+  "id": "winc.json-yaml",
+  "name": "%plugin.name%",
+  "version": "1.0.0",
+  "winc": ">=0.4.0",
+  "description": "%plugin.description%",
+  "categories": ["languages"],
+  "permissions": [
+    { "kind": "process", "command": "vscode-json-language-server" },
+    { "kind": "process", "command": "yaml-language-server" },
+    { "kind": "process", "command": "npm" }
+  ],
+  "contributes": {
+    "languageServers": [
+      {
+        "languages": ["json", "jsonc"],
+        "command": "vscode-json-language-server",
+        "args": ["--stdio"],
+        "settingsSection": "json",
+        "npmPackage": { "name": "vscode-langservers-extracted" },
+        "initializationOptions": {
+          "provideFormatter": true,
+          "handledSchemaProtocols": ["file", "http", "https"]
+        },
+        "settings": {
+          "json": {
+            "validate": { "enable": true }
+          }
+        },
+        "install": [
+          { "via": "npm", "command": "npm install -g vscode-langservers-extracted yaml-language-server" }
+        ]
+      },
+      {
+        "language": "yaml",
+        "command": "yaml-language-server",
+        "args": ["--stdio"],
+        "versionArgs": ["--version"],
+        "settingsSection": "yaml",
+        "npmPackage": { "name": "yaml-language-server" },
+        "settings": {
+          "yaml": {
+            "validate": true,
+            "hover": true,
+            "completion": true,
+            "format": { "enable": true },
+            "schemaStore": {
+              "enable": true,
+              "url": "https://www.schemastore.org/api/json/catalog.json"
+            }
+          }
+        },
+        "install": [
+          { "via": "npm", "command": "npm install -g vscode-langservers-extracted yaml-language-server" }
+        ]
+      }
+    ]
+  }
+}
