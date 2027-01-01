@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.0
+
+- Export all pages as one PNG or SVG picture with **Pictures**.
+
 ## 1.3.0
 
 - Export only some pages with **Pages…**, such as `1-3, 5, 8-`.
