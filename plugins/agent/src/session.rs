@@ -45,6 +45,16 @@ fn notice(state: &mut State, text: String, tone: &'static str) {
     state.items.push(Item::Notice { text, tone });
 }
 
+/// The tone of a notice of the agent, from the severity that it chose. Unknown severities and
+/// the `info` of the protocol show as muted, like the notices of the plugin itself.
+fn notice_tone(severity: &str) -> &'static str {
+    match severity {
+        "warning" => "warning",
+        "error" => "error",
+        _ => "muted",
+    }
+}
+
 fn current(ctx: &Ctx, generation: u64) -> bool {
     ctx.lock().generation == generation
 }
@@ -237,7 +247,7 @@ fn establish(
                     "auth": {"terminal": true},
                     "subagents": {},
                     "elicitation": {"form": {}},
-                    "session": {"promptSuggestions": {}},
+                    "session": {"promptSuggestions": {}, "notices": {}, "compaction": {}},
                 },
                 "clientInfo": {
                     "name": CLIENT_NAME,
@@ -1624,6 +1634,7 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
             | acp::Update::Commands(_)
             | acp::Update::Usage { .. }
             | acp::Update::Title(_)
+            | acp::Update::Notice { .. }
             | acp::Update::Suggestion(_)
             | acp::Update::Mode(_)
                 if owner.is_some() => {}
@@ -1727,6 +1738,28 @@ fn update(ctx: &Ctx, generation: u64, params: &Value) {
                 state.session_title = Some(history::title_of(&title));
                 titled = state.turn > 0;
                 dirty.push(Dirty::Status);
+            }
+            acp::Update::Notice {
+                severity,
+                title,
+                description,
+            } => {
+                // Notices are live events. A replayed session leaves them out.
+                if !state.replaying {
+                    let text = if description.is_empty() {
+                        title
+                    } else {
+                        format!("{title}: {description}")
+                    };
+                    let tone = notice_tone(&severity);
+                    notice(&mut state, text, tone);
+                    dirty.push(Dirty::Chat);
+                }
+            }
+            acp::Update::Compaction(compaction) => {
+                if state.report_compaction(owner, compaction) {
+                    dirty.extend(state.shown_part(owner, Dirty::Chat));
+                }
             }
             acp::Update::Suggestion(text) => {
                 state.suggestion = text;

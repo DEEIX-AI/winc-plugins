@@ -4,7 +4,7 @@ use std::sync::mpsc::Sender;
 
 use serde_json::{Value, json};
 
-use crate::acp::SubagentReport;
+use crate::acp::{Compaction, SubagentReport};
 use crate::page;
 use crate::state::{Ctx, Dirty, Item, State, answer_cancelled};
 
@@ -241,6 +241,71 @@ impl State {
             }
         }
         waiting
+    }
+
+    /// Applies a compaction that the agent reported, in the session of `owner`. Chunks append to
+    /// the summary that the compaction holds, a `summary` field replaces it. Whether the entries
+    /// of the timeline changed is returned.
+    pub fn report_compaction(&mut self, owner: Owner, compaction: Compaction) -> bool {
+        let Compaction {
+            id,
+            status,
+            error,
+            summary,
+            replace,
+        } = compaction;
+        let known = self.items_of(owner).iter().position(
+            |item| matches!(item, Item::Compaction { compaction, .. } if *compaction == id),
+        );
+        let created = known.is_none();
+        if created {
+            self.next_id += 1;
+            let entry = Item::Compaction {
+                id: self.next_id,
+                compaction: id,
+                status: "in_progress".to_owned(),
+                error: None,
+                summary: String::new(),
+                open: false,
+            };
+            self.items_of(owner).push(entry);
+        }
+        let items = self.items_of(owner);
+        let at = known.unwrap_or(items.len() - 1);
+        let Item::Compaction {
+            status: shown_status,
+            error: shown_error,
+            summary: shown_summary,
+            ..
+        } = &mut items[at]
+        else {
+            return false;
+        };
+        let mut changed = false;
+        if !status.is_empty() && *shown_status != status {
+            *shown_status = status;
+            changed = true;
+        }
+        if let Some(error) = error
+            && *shown_error != error
+        {
+            *shown_error = error;
+            changed = true;
+        }
+        match summary {
+            Some(summary) if replace => {
+                if *shown_summary != summary {
+                    *shown_summary = summary;
+                    changed = true;
+                }
+            }
+            Some(summary) if !summary.is_empty() => {
+                shown_summary.push_str(&summary);
+                changed = true;
+            }
+            _ => {}
+        }
+        changed || created
     }
 }
 

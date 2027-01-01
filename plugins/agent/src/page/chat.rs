@@ -96,6 +96,7 @@ fn first_visible(state: &State, end: usize) -> usize {
             Item::Context(labels) => (labels.iter().map(String::len).sum(), 1),
             Item::Image { .. } => (0, IMAGE_LINES),
             Item::Plan(_) => (0, 0),
+            Item::Compaction { summary, .. } => (summary.len().min(MAX_TEXT), 1),
         };
         let last = entries == 1;
         let over = bytes + size > MAX_BYTES || lines + count > MAX_LINES || entries > MAX_ITEMS;
@@ -276,10 +277,12 @@ pub(super) fn chat_node(ctx: &Ctx, state: &State) -> Value {
         children.push(match item {
             Item::Agent { text, .. } if text.trim().is_empty() => continue,
             Item::Task { text, .. } if text.trim().is_empty() => continue,
-            Item::Agent { id, .. } | Item::Task { id, .. } => match text_node(ctx, state, *id) {
-                Some(node) => node,
-                None => continue,
-            },
+            Item::Agent { id, .. } | Item::Task { id, .. } | Item::Compaction { id, .. } => {
+                match text_node(ctx, state, *id) {
+                    Some(node) => node,
+                    None => continue,
+                }
+            }
             Item::Image { pic, .. } => message_image(ctx, state, pic, false),
             Item::User(_)
             | Item::Context(_)
@@ -455,6 +458,45 @@ pub(super) fn text_node(ctx: &Ctx, state: &State, id: u64) -> Option<Value> {
             "selected": open.then_some(0),
             "children": [muted(clip(text, MAX_TEXT))],
         })),
+        Item::Compaction {
+            id: at,
+            status,
+            error,
+            summary,
+            open,
+            ..
+        } if *at == id => {
+            let line = compaction_line(ctx, status, error.as_deref());
+            let summary = summary.trim();
+            Some(if summary.is_empty() {
+                muted(line)
+            } else {
+                json!({
+                    "type": "tabs",
+                    "kind": "disclosure",
+                    "id": format!("t{id}"),
+                    "titles": [line],
+                    "selected": open.then_some(0),
+                    "children": [{"type": "markdown", "source": clip(summary, MAX_TEXT)}],
+                })
+            })
+        }
         _ => None,
     })
+}
+
+/// The line that a compaction shows while it runs and once it ends.
+fn compaction_line(ctx: &Ctx, status: &str, error: Option<&str>) -> String {
+    match status {
+        "completed" => ctx.tr(COMPACTION_DONE),
+        "failed" => {
+            let base = ctx.tr(COMPACTION_FAILED);
+            match error {
+                Some(error) => format!("{base}: {error}"),
+                None => base,
+            }
+        }
+        "cancelled" => ctx.tr(COMPACTION_CANCELLED),
+        _ => ctx.tr(COMPACTION_RUNNING),
+    }
 }

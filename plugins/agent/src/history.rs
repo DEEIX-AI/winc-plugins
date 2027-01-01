@@ -394,9 +394,9 @@ pub fn delete(ctx: &Ctx, id: &str) {
 }
 
 /// Asks for a name of the past session at `index` of the history view. The title of the agent
-/// comes back when the name is empty.
+/// comes back when the name is empty. An agent that stores titles gets the new one.
 pub fn rename(ctx: &Ctx, index: usize) {
-    let (agent, id, title, name) = {
+    let (agent, id, title, name, conn) = {
         let state = ctx.lock();
         let Some(entry) = state.history.get(index) else {
             return;
@@ -404,7 +404,8 @@ pub fn rename(ctx: &Ctx, index: usize) {
         let title = title_of(&entry.title);
         let name = state.memory.name(&state.provider, &entry.id);
         let name = name.unwrap_or(&title).to_owned();
-        (state.provider.clone(), entry.id.clone(), title, name)
+        let conn = state.connection.clone().filter(|_| state.caps.title);
+        (state.provider.clone(), entry.id.clone(), title, name, conn)
     };
     let hint: String = title.chars().take(TITLE_CHARS).collect();
     let texts = (&*ctx.tr(UI_RENAME_CHAT), &*hint);
@@ -414,10 +415,32 @@ pub fn rename(ctx: &Ctx, index: usize) {
         Err(error) => return winc::notify(&ctx.host, &error.message, true),
     };
     let text: String = text.trim().chars().take(TITLE_CHARS).collect();
-    let name = Some(text).filter(|text| !text.is_empty() && *text != title);
+    let own = Some(text).filter(|text| !text.is_empty() && *text != title);
+    let sent = own.clone().unwrap_or(title);
+    set_name(ctx, &agent, &id, own);
+    let Some(conn) = conn.filter(|_| !sent.is_empty() && sent != name) else {
+        return;
+    };
+    let ctx = ctx.clone();
+    thread::spawn(move || {
+        let params = json!({"sessionId": id, "title": sent});
+        let Ok(result) = conn.request("session/set_title", params) else {
+            return;
+        };
+        let stored = result["title"].as_str().unwrap_or_default().trim();
+        // A later name of the user stays.
+        let current = ctx.lock().memory.name(&agent, &id) == Some(&*sent);
+        if current && !stored.is_empty() && stored != sent {
+            set_name(&ctx, &agent, &id, Some(stored.to_owned()));
+        }
+    });
+}
+
+/// Stores the name of the session `id` for every chat and draws it.
+fn set_name(ctx: &Ctx, agent: &str, id: &str, name: Option<String>) {
     let memory = {
         let mut state = ctx.lock();
-        (state.memory).update(|memory| memory.set_name(&agent, &id, name));
+        (state.memory).update(|memory| memory.set_name(agent, id, name));
         state.memory.clone()
     };
     for chat in chats::all(ctx) {
