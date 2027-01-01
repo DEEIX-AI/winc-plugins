@@ -36,6 +36,15 @@ notebook, or use **Open With** to switch between the notebook page and the text 
   cell failed, and an amber dot means the code changed after this output.
 - Shift+Enter or Cmd+Enter (Ctrl+Enter outside macOS) runs the cell and moves on to the next one.
   A code cell is added at the end if needed.
+- Python code cells use the language servers that Winc runs for `.py` files, such as the ones of the
+  Python plugin. They show diagnostics, completion, hover text and signature help, and **Go to
+  Definition** and **Rename Symbol** work across cells and files. The code cells form one document in
+  their order. Lines that start with `%`, `!` or `?` and cells of another language such as `%%sql`
+  are left out. Once the kernel runs, imports are looked up in its environment. Names are not
+  reported as undefined in a cell that uses `display` or `get_ipython`, or that comes after a
+  collapsed cell. Needs Winc 0.4.408 or later.
+- In Vim and Helix mode the keys work in the editors of the cells too. Shift+Enter still runs the
+  cell in every mode. Needs Winc 0.4.408 or later.
 - The menu to the right of a cell adds, moves, converts or deletes cells, copies, collapses or
   clears output, and runs all code cells above it or from it downward. Running downward includes
   the cell itself, as in Jupyter; running upward does not. A code cell with more than one line can

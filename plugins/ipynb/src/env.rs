@@ -94,6 +94,8 @@ pub struct Limits {
 pub struct Caps {
     pub limits: Limits,
     pub compatible: bool,
+    /// 代码编辑器可以声明所属的文档，交给语言服务器。
+    pub code_documents: bool,
     pub chunk: usize,
     pub file_limit: usize,
 }
@@ -103,6 +105,7 @@ impl Default for Caps {
         Self {
             limits: DEFAULTS,
             compatible: false,
+            code_documents: false,
             chunk: 524_288,
             file_limit: 16 << 20,
         }
@@ -151,6 +154,7 @@ impl Caps {
         let fields = &caps["fields"];
         let revision = caps["revision"].as_i64().unwrap_or(0);
         let props = &caps["nodeProperties"];
+        out.code_documents = names(&props["code"]).contains("document.path");
         let host_requests = names(&caps["hostRequests"]);
         out.compatible = p["protocol"] == 1
             && revision >= 5
