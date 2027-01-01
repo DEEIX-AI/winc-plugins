@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.11.0
+
+- Choose the sandbox of agents that offer one, such as Codebuddy, in a dropdown after the mode.
+
 ## 1.10.0
 
 - Open the chats in an editor tab with the arrows button in the top bar, and move them back to the panel. Needs Winc 0.4.408 or later.
