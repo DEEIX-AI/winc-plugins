@@ -207,7 +207,7 @@ chat. **New chat** always opens a fresh session.
 
 The pencil of a row gives the chat a name of your own, which its tab shows too. The name stays in the
 plugin. Leave it empty to return to the title of the agent. An agent that stores titles also receives
-the name of the open chat as its title, so that `session/list` shows it later.
+the name as the title of the session, so that other programs list the chat under it.
 
 While the agent works it may send a notice, which appears as a muted or colored line in the chat
 without becoming part of the history. When it compacts the context, the chat shows the state of the
