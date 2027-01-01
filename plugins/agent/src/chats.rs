@@ -71,18 +71,24 @@ impl Authors {
     }
 }
 
+/// A page that can show the chats.
+#[derive(Default)]
+pub struct Place {
+    pub opened: bool,
+    /// The width of its content in pixels, as Winc last told it.
+    pub width: Option<f64>,
+}
+
 #[derive(Default)]
 pub struct Chats {
     list: Vec<Chat>,
     /// The index of the chat that is shown.
     active: usize,
     last_id: u64,
-    /// Whether the page is open.
-    pub opened: bool,
+    /// The page in the panel and the one in an editor tab.
+    pub places: [Place; 2],
     /// The folders added to the window besides its workspace.
     pub folders: Vec<Workspace>,
-    /// The width of the content of the page in pixels, as Winc last told it.
-    pub width: Option<f64>,
     /// The size of the interface font in pixels, when Winc told it.
     pub font: Option<f64>,
     /// Whether the input of the message has the keyboard focus.
@@ -117,9 +123,14 @@ impl Chats {
         self.list[self.active].state.clone()
     }
 
+    /// The page that shows the chats.
+    pub fn place(&self) -> &Place {
+        &self.places[usize::from(winc::in_tab())]
+    }
+
     /// Whether the page shows the chat `id`.
     pub fn shows(&self, id: u64) -> bool {
-        self.opened && self.list.get(self.active).is_some_and(|chat| chat.id == id)
+        self.place().opened && self.list.get(self.active).is_some_and(|chat| chat.id == id)
     }
 
     /// The labels of all chats and the index of the one that is shown.

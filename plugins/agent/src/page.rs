@@ -93,6 +93,8 @@ const CLOSE_ICON: &str = "icons/close.svg";
 const RENAME_ICON: &str = "icons/rename.svg";
 const BACK_ICON: &str = "icons/back.svg";
 const PREVIOUS_ICON: &str = "icons/previous.svg";
+const EXPAND_ICON: &str = "icons/expand.svg";
+const SHRINK_ICON: &str = "icons/shrink.svg";
 /// The link at the end of an earlier part of the chat.
 const LATEST: &str = "latest";
 /// The entry in the menu of selected text.
@@ -152,6 +154,35 @@ static DRAWING: Mutex<()> = Mutex::new(());
 
 pub fn drawing() -> MutexGuard<'static, ()> {
     DRAWING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Shows the chats in the editor tab or in the panel. The other page keeps a button that moves
+/// them there.
+pub fn show_in(ctx: &Ctx, tab: bool) {
+    {
+        let _drawing = drawing();
+        winc::set_in_tab(tab);
+        ctx.chats().typing = false;
+    }
+    if ctx.chats().places[usize::from(!tab)].opened {
+        let here = button("here".to_owned(), ctx.tr(UI_HERE), false);
+        let center = json!({"type": "box", "grow": true, "align": "center", "children": [here]});
+        winc::render_other(&ctx.host, json!([center]));
+    }
+    render(ctx);
+}
+
+/// Moves the chats from the panel to an editor tab or back.
+pub fn switch_place(ctx: &Ctx) {
+    let tab = !winc::in_tab();
+    match winc::show_page(&ctx.host, &Cancel::default(), tab) {
+        Ok(()) if ctx.chats().places[usize::from(tab)].opened => {
+            show_in(ctx, tab);
+            focus_input(ctx);
+        }
+        Ok(()) => {}
+        Err(error) => winc::notify(&ctx.host, &error.message, true),
+    }
 }
 
 /// Draws the whole page.
