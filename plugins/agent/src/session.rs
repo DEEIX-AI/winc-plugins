@@ -352,7 +352,8 @@ pub fn open_session(ctx: &Ctx, generation: u64, conn: &Arc<Connection>) -> Resul
     Ok(())
 }
 
-/// Sets the values the user chose earlier for this provider.
+/// Sets the values the user chose earlier for this provider. The model comes first, because the
+/// agent may offer other options for another model.
 pub fn apply_memory(
     conn: &Connection,
     session: &str,
@@ -360,12 +361,13 @@ pub fn apply_memory(
     provider_id: &str,
     choices: &mut Vec<Choice>,
 ) {
-    let ids: Vec<String> = choices.iter().map(|choice| choice.id.clone()).collect();
-    for id in ids {
-        let Some(wanted) = memory.choice(provider_id, &id) else {
-            continue;
-        };
-        let Some(at) = choices.iter().position(|choice| choice.id == id) else {
+    let mut seen: Vec<String> = Vec::new();
+    while let Some(at) = (0..choices.len())
+        .filter(|at| !seen.contains(&choices[*at].id))
+        .min_by_key(|at| choices[*at].category.as_deref() != Some("model"))
+    {
+        seen.push(choices[at].id.clone());
+        let Some(wanted) = memory.choice(provider_id, &choices[at].id) else {
             continue;
         };
         let choice = &choices[at];

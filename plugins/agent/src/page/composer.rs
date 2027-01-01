@@ -45,9 +45,9 @@ pub fn bypass_entry(choice: &Choice, on: bool) -> Option<usize> {
     (mode && (on || !own)).then(|| choice.values.len().min(MAX_DROPDOWN))
 }
 
-/// The dropdowns for the choices the agent offers: model, thinking level,
-/// then mode. Each is a compact select with its name and value as the tooltip. A choice without
-/// values is left out. Labels that do not fit in one line share the room before Send.
+/// The dropdowns for the choices the agent offers, in the order of [`SHOWN_CATEGORIES`]. Each is a
+/// compact select with its name and value as the tooltip. A choice without values is left out.
+/// Labels that do not fit in one line share the room before Send.
 fn selects_node(ctx: &Ctx, state: &State) -> Value {
     let mut controls: Vec<Value> = Vec::new();
     if state.phase == Phase::Ready {
