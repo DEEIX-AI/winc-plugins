@@ -51,8 +51,10 @@ unless the document itself uses it.
 - **Folder…** chooses the folder of the next export, and the setting **Export folder** the one it
   starts with. A relative path starts at the main file, and an empty one means beside it. A missing
   folder is created, except on an SSH host.
+- **Pictures** switches the next PNG or SVG export between one file for each page, such as
+  `report-1.png`, and one file with all pages below each other.
 
-- PNG has 144 pixels per inch. PNG and SVG have one file for every page, such as `report-1.png`.
+- PNG has 144 pixels per inch.
 - HTML export is still experimental in Typst. It keeps the structure of the text and leaves out
   most of the layout, such as alignment, spacing and shapes.
 - On an SSH host an exported file can have up to 16 MiB.

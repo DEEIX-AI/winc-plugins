@@ -5,13 +5,14 @@ use crate::night::Night;
 use crate::raster::{Rect, Strips};
 use crate::world::Project;
 use std::cell::OnceCell;
+use std::io::Write;
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use typst::diag::SourceDiagnostic;
 use typst::ecow::EcoVec;
 use typst::introspection::PagedPosition;
-use typst::layout::{Frame, FrameItem, PageRanges};
-use typst::model::Destination;
+use typst::layout::{Abs, Frame, FrameItem, PageRanges};
+use typst::model::{Destination, Document};
 use typst::syntax::{DiagSpan, FileId, Source};
 use typst::{World, WorldExt};
 use typst_html::{HtmlDocument, HtmlOptions};
@@ -155,11 +156,13 @@ pub fn page_ranges(text: &str) -> Option<PageRanges> {
 }
 
 /// The bytes of every file and the end of its name. PDF and HTML are one file, the other formats
-/// have one for each page. Without a page in `ranges` there is no file.
+/// have one for each page, or one with all pages below each other when `merged` is set. Without a
+/// page in `ranges` there is no file.
 pub fn export(
     world: &Project,
     format: &str,
     ranges: Option<PageRanges>,
+    merged: bool,
 ) -> Result<Vec<(String, Vec<u8>)>, Vec<Diagnostic>> {
     let list = |problems| diagnostics(world, problems);
     if format == "html" {
@@ -186,13 +189,24 @@ pub fn export(
         let pdf = typst_pdf::pdf(&doc, &options).map_err(list)?;
         return Ok(vec![(String::new(), pdf)]);
     }
+    if merged {
+        let pages: EcoVec<Page> = pages.map(|at| doc.pages()[at].clone()).collect();
+        let bytes = match format {
+            "svg" => {
+                let doc = PagedDocument::new(pages, doc.info().clone());
+                typst_svg::svg_merged(&doc, &SvgOptions::default(), Abs::zero()).into_bytes()
+            }
+            _ => png(&pages),
+        };
+        return Ok(vec![(String::new(), bytes)]);
+    }
     let digits = count.to_string().len();
     Ok(pages
         .map(|at| {
             let page = &doc.pages()[at];
             let bytes = match format {
                 "svg" => typst_svg::svg(page, &SvgOptions::default()).into_bytes(),
-                _ => png(page),
+                _ => png(std::slice::from_ref(page)),
             };
             let name = match count {
                 1 => String::new(),
@@ -203,13 +217,35 @@ pub fn export(
         .collect())
 }
 
-/// A picture with 144 pixels per inch.
-fn png(page: &Page) -> Vec<u8> {
+/// A picture with 144 pixels per inch and the pages below each other. The space beside a narrower
+/// page is transparent.
+fn png(pages: &[Page]) -> Vec<u8> {
     let options = RenderOptions {
         pixel_per_pt: 2.0.into(),
         render_bleed: false,
     };
-    typst_render::render(page, &options).encode_png().unwrap()
+    let pixels = |side: Abs| (2.0 * side.to_pt() as f32).round().max(1.0) as u32;
+    let sizes = || pages.iter().map(|page| page.frame.size());
+    let width = sizes().map(|size| pixels(size.x)).max().unwrap_or(1);
+    let height = sizes().map(|size| pixels(size.y)).sum();
+    let mut bytes = vec![];
+    let mut encoder = png::Encoder::new(&mut bytes, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    let mut stream = writer.stream_writer().unwrap();
+    for page in pages {
+        let picture = typst_render::render(page, &options);
+        let row = picture.width() as usize * 4;
+        let space = vec![0; width as usize * 4 - row];
+        for line in picture.take_demultiplied().chunks(row) {
+            stream.write_all(line).unwrap();
+            stream.write_all(&space).unwrap();
+        }
+    }
+    stream.finish().unwrap();
+    drop(writer);
+    bytes
 }
 
 impl Snapshot {

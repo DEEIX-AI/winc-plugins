@@ -25,7 +25,8 @@ pub fn write(mut spec: Value) -> Reply {
     let main = main.ok_or_else(invalid)?;
     let format = spec["format"].as_str().ok_or_else(invalid)?;
     let pages = spec["pages"].as_str().and_then(engine::page_ranges);
-    let files = engine::export(&project, format, pages)
+    let merged = spec["merged"] == true;
+    let files = engine::export(&project, format, pages, merged)
         .map_err(|errors| view::compile_error(&host, errors, true))?;
     if files.is_empty() {
         return Err(RpcError::new(Fault::Failed.code(), "export.empty"));
@@ -83,9 +84,11 @@ pub struct Export {
 }
 
 impl Export {
-    /// Asks for the format, the pages and the folder, writes the files and opens the first one.
+    /// Asks for the format, the pages, the folder and the number of pictures, writes the files and
+    /// opens the first one.
     pub fn run(mut self) -> Result<(), RpcError> {
         let mut pages = String::new();
+        let mut merged = false;
         let format = loop {
             let formats = &FORMATS[..FORMATS.len() - usize::from(!pages.is_empty())];
             let mut items: Vec<_> = formats
@@ -103,6 +106,14 @@ impl Export {
                 };
                 items.push(json!({"label":format!("{}…", self.host.tr(label)),"detail":value}));
             }
+            let pictures = if merged {
+                "export.merged"
+            } else {
+                "export.single"
+            };
+            items.push(
+                json!({"label":self.host.tr("export.pictures"),"detail":self.host.tr(pictures)}),
+            );
             let pick = json!({"title":self.host.tr("export.title"),"items":items});
             let picked = self.request("winc/showPick", pick, ASK)?;
             let Some(at) = picked["index"].as_u64() else {
@@ -111,6 +122,10 @@ impl Export {
             let at = at as usize;
             if let Some(format) = formats.get(at) {
                 break *format;
+            }
+            if at == formats.len() + 2 {
+                merged = !merged;
+                continue;
             }
             if at > formats.len() {
                 let Some(text) = self.ask("export.folder", "../out", &self.folder)? else {
@@ -148,6 +163,7 @@ impl Export {
         self.spec["remote"] = self.file["remote"].clone();
         self.spec["format"] = json!(format);
         self.spec["pages"] = json!(pages);
+        self.spec["merged"] = json!(merged);
         self.spec["folder"] = json!(self.folder);
         let files = self.convert(chosen + TIMEOUT)?;
         let first = files.first().ok_or_else(failed)?;

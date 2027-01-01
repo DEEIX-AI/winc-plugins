@@ -19,4 +19,5 @@ typst-layout = "0.15.1"
 typst-kit = { version = "0.15.1", default-features = false, features = ["embedded-fonts", "scan-fonts", "system-packages", "datetime"] }
 serde_json = "1"
 memmap2 = "0.9"
+png = "0.18"
 winc-plugin = { path = "../../crates/winc-plugin" }
