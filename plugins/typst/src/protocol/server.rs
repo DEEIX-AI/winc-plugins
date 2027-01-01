@@ -404,6 +404,11 @@ impl Server {
             spec: self.config.spec.clone(),
             folders: self.folders.clone(),
             file,
+            folder: self.settings["exportFolder"]
+                .as_str()
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
         };
         thread::spawn(move || {
             let host = export.host.clone();

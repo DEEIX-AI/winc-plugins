@@ -8,7 +8,7 @@ use serde_json::Value;
 use winc_plugin::{Call, Fault, Handler, Host, Reply};
 
 use crate::agents::{self, DEFAULT_AGENT};
-use crate::chats::Chats;
+use crate::chats::{Chats, Place};
 use crate::state::{Ctx, Dirty, Item, Phase, Settings, Workspace, answer_cancelled};
 use crate::store::Memory;
 use crate::{
@@ -168,12 +168,21 @@ impl Handler for Agent {
                     run(&ctx, review::refresh);
                 }
             }
-            "winc/pageOpened" if params["page"] == winc::PAGE => {
-                let (chosen, try_restore) = {
+            "winc/pageOpened" => {
+                let tab = params["page"] == winc::TAB;
+                let alone = {
                     let mut chats = ctx.chats();
-                    chats.opened = true;
-                    chats.width = params["width"].as_f64();
-                    drop(chats);
+                    chats.places[usize::from(tab)] = Place {
+                        opened: true,
+                        width: params["width"].as_f64(),
+                    };
+                    !chats.places[usize::from(!tab)].opened
+                };
+                if !alone {
+                    return page::show_in(&ctx, true);
+                }
+                winc::set_in_tab(tab);
+                let (chosen, try_restore) = {
                     let mut state = ctx.lock();
                     state.unseen = false;
                     // After the last chat was closed the picker waits for the user.
@@ -204,8 +213,9 @@ impl Handler for Agent {
                 run(&ctx, review::refresh);
                 run(&ctx, agents::refresh);
             }
-            "winc/pageResized" if params["page"] == winc::PAGE => {
-                ctx.chats().width = params["width"].as_f64();
+            "winc/pageResized" => {
+                let tab = params["page"] == winc::TAB;
+                ctx.chats().places[usize::from(tab)].width = params["width"].as_f64();
                 page::fit(&ctx);
             }
             "winc/appearanceChanged" => {
@@ -214,11 +224,15 @@ impl Handler for Agent {
                     page::fit(&ctx);
                 }
             }
-            "winc/focused" if params["page"] == winc::PAGE => {
+            "winc/focused" if params["page"] == winc::page() => {
                 ctx.chats().typing = params["id"] == page::INPUT;
             }
-            "winc/pageClosed" if params["page"] == winc::PAGE => {
-                ctx.chats().opened = false;
+            "winc/pageClosed" => {
+                let tab = params["page"] == winc::TAB;
+                ctx.chats().places[usize::from(tab)].opened = false;
+                if tab == winc::in_tab() {
+                    page::show_in(&ctx, !tab);
+                }
             }
             "winc/connectionChanged" => {
                 let host = params["host"].as_str().unwrap_or_default().to_owned();
@@ -518,6 +532,8 @@ impl Agent {
             "earlier" => page::show_earlier(ctx),
             "latest" => page::show_latest(ctx),
             "question" => page::show_question(ctx),
+            "place" => run(ctx, page::switch_place),
+            "here" => run(ctx, |ctx| page::show_in(ctx, !winc::in_tab())),
             "keepall" => run(ctx, |ctx| review::keep(ctx, None)),
             "rejectall" => run(ctx, confirm::reject_all),
             _ => self.card_click(ctx, id),

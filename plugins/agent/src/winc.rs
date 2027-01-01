@@ -1,5 +1,6 @@
 //! Requests to Winc: the active document, files, changes, terminals and diffs.
 
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -8,7 +9,10 @@ use winc_plugin::{Cancel, Host, RpcError};
 use crate::remote;
 use crate::state::Workspace;
 
-pub const PAGE: &str = "agent";
+/// The page in the panel and the one in an editor tab. One of them shows the chats.
+const PANEL: &str = "agent";
+pub const TAB: &str = "agent-tab";
+static IN_TAB: AtomicBool = AtomicBool::new(false);
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a request that waits for a program to end may take.
 const WAIT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
@@ -439,9 +443,39 @@ pub fn show_diff(
     call(host, "winc/showDiff", params, TIMEOUT, cancel).map(|_| ())
 }
 
+/// Whether the page in the editor tab shows the chats.
+pub fn in_tab() -> bool {
+    IN_TAB.load(Relaxed)
+}
+
+pub fn set_in_tab(tab: bool) {
+    IN_TAB.store(tab, Relaxed);
+}
+
+fn page_of(tab: bool) -> &'static str {
+    if tab { TAB } else { PANEL }
+}
+
+/// The page that shows the chats.
+pub fn page() -> &'static str {
+    page_of(in_tab())
+}
+
+/// `winc/showPage` of the page in the editor tab or the one in the panel.
+pub fn show_page(host: &Host, cancel: &Cancel, tab: bool) -> Result<(), Failure> {
+    let params = json!({"page": page_of(tab), "focus": true});
+    call(host, "winc/showPage", params, TIMEOUT, cancel).map(|_| ())
+}
+
+/// `winc/render` of the page that does not show the chats.
+pub fn render_other(host: &Host, nodes: Value) {
+    let page = page_of(!in_tab());
+    host.notify("winc/render", json!({"page": page, "nodes": nodes}));
+}
+
 /// `winc/render` of the whole page.
 pub fn render(host: &Host, nodes: Value) {
-    host.notify("winc/render", json!({"page": PAGE, "nodes": nodes}));
+    host.notify("winc/render", json!({"page": page(), "nodes": nodes}));
 }
 
 /// The same with the entry `id` in the menu of selected text.
@@ -449,20 +483,23 @@ pub fn render_with_menu(host: &Host, nodes: Value, (id, text): (&str, &str)) {
     let menu = json!([{"id": id, "text": text}]);
     host.notify(
         "winc/render",
-        json!({"page": PAGE, "nodes": nodes, "selectionMenu": menu}),
+        json!({"page": page(), "nodes": nodes, "selectionMenu": menu}),
     );
 }
 
 /// `winc/update` of the node `id`.
 pub fn update(host: &Host, id: &str, node: Value) {
-    host.notify("winc/update", json!({"page": PAGE, "id": id, "node": node}));
+    host.notify(
+        "winc/update",
+        json!({"page": page(), "id": id, "node": node}),
+    );
 }
 
 /// `winc/setInput` of the input box.
 pub fn set_input(host: &Host, id: &str, value: &str) {
     host.notify(
         "winc/setInput",
-        json!({"page": PAGE, "id": id, "value": value}),
+        json!({"page": page(), "id": id, "value": value}),
     );
 }
 
@@ -471,7 +508,7 @@ pub fn set_input(host: &Host, id: &str, value: &str) {
 pub fn insert_input(host: &Host, id: &str, value: &str) {
     host.notify(
         "winc/setInput",
-        json!({"page": PAGE, "id": id, "value": value, "insert": true}),
+        json!({"page": page(), "id": id, "value": value, "insert": true}),
     );
 }
 
@@ -488,6 +525,13 @@ pub fn supports(host: &Host, revision: u64) -> bool {
         .is_some_and(|reported| reported >= revision)
 }
 
+/// Whether Winc answers the request `method`.
+pub fn answers(host: &Host, method: &str) -> bool {
+    host.init().capabilities()["requests"]
+        .as_array()
+        .is_some_and(|known| known.iter().any(|name| name == method))
+}
+
 /// Whether the `list` of the capabilities, such as `fields`, has `field` for `name`.
 pub fn lists(host: &Host, list: &str, name: &str, field: &str) -> bool {
     host.init().capabilities()[list][name]
@@ -497,18 +541,18 @@ pub fn lists(host: &Host, list: &str, name: &str, field: &str) -> bool {
 
 /// `winc/reveal`: scrolls the node `id` into view without waiting for the answer.
 pub fn reveal(host: &Host, id: &str) {
-    host.request_then("winc/reveal", json!({"page": PAGE, "id": id}), |_, _| {});
+    host.request_then("winc/reveal", json!({"page": page(), "id": id}), |_, _| {});
 }
 
 /// The same with the node at the top of the page.
 pub fn reveal_top(host: &Host, id: &str) {
-    let params = json!({"page": PAGE, "id": id, "place": "top"});
+    let params = json!({"page": page(), "id": id, "place": "top"});
     host.request_then("winc/reveal", params, |_, _| {});
 }
 
 /// `winc/focus` of the input box, with the caret at the end.
 pub fn focus_input(host: &Host, cancel: &Cancel, id: &str) -> Result<(), Failure> {
-    let params = json!({"page": PAGE, "id": id, "at": "end"});
+    let params = json!({"page": page(), "id": id, "at": "end"});
     call(host, "winc/focus", params, TIMEOUT, cancel).map(|_| ())
 }
 

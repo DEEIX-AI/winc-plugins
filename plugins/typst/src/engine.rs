@@ -5,11 +5,12 @@ use crate::night::Night;
 use crate::raster::{Rect, Strips};
 use crate::world::Project;
 use std::cell::OnceCell;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use typst::diag::SourceDiagnostic;
 use typst::ecow::EcoVec;
 use typst::introspection::PagedPosition;
-use typst::layout::{Frame, FrameItem};
+use typst::layout::{Frame, FrameItem, PageRanges};
 use typst::model::Destination;
 use typst::syntax::{DiagSpan, FileId, Source};
 use typst::{World, WorldExt};
@@ -135,26 +136,69 @@ pub fn compile(world: Project, width: Option<f64>) -> Result<Snapshot, Vec<Diagn
     })
 }
 
-/// The bytes of one file, or of one file for every page.
-pub fn export(world: &Project, format: &str) -> Result<Vec<Vec<u8>>, Vec<Diagnostic>> {
+/// Reads page ranges such as `1-3, 5, 8-`.
+pub fn page_ranges(text: &str) -> Option<PageRanges> {
+    let number = |text: &str| match text.trim() {
+        "" => Some(None),
+        text => text.parse::<NonZeroUsize>().ok().map(Some),
+    };
+    let ranges = text.split([',', '，']).map(|part| {
+        let (start, end) = part.split_once('-').unwrap_or((part, part));
+        let (start, end) = (number(start)?, number(end)?);
+        let valid = match (start, end) {
+            (Some(start), Some(end)) => start <= end,
+            (start, end) => start.or(end).is_some(),
+        };
+        valid.then_some(start..=end)
+    });
+    ranges.collect::<Option<_>>().map(PageRanges::new)
+}
+
+/// The bytes of every file and the end of its name. PDF and HTML are one file, the other formats
+/// have one for each page. Without a page in `ranges` there is no file.
+pub fn export(
+    world: &Project,
+    format: &str,
+    ranges: Option<PageRanges>,
+) -> Result<Vec<(String, Vec<u8>)>, Vec<Diagnostic>> {
     let list = |problems| diagnostics(world, problems);
     if format == "html" {
         let doc = typst::compile::<HtmlDocument>(world).output.map_err(list)?;
         let html = typst_html::html(&doc, &HtmlOptions::default()).map_err(list)?;
-        return Ok(vec![html.into_bytes()]);
+        return Ok(vec![(String::new(), html.into_bytes())]);
     }
     let doc = typst::compile::<PagedDocument>(world)
         .output
         .map_err(list)?;
-    if format == "pdf" {
-        let pdf = typst_pdf::pdf(&doc, &PdfOptions::default()).map_err(list)?;
-        return Ok(vec![pdf]);
+    let count = doc.pages().len();
+    let included = |at: &usize| ranges.as_ref().is_none_or(|r| r.includes_page_index(*at));
+    let mut pages = (0..count).filter(included).peekable();
+    if pages.peek().is_none() {
+        return Ok(vec![]);
     }
-    let pages = doc.pages().iter();
+    if format == "pdf" {
+        let options = PdfOptions {
+            // Typst cannot tag a part of the pages.
+            tagged: ranges.is_none(),
+            page_ranges: ranges.clone(),
+            ..Default::default()
+        };
+        let pdf = typst_pdf::pdf(&doc, &options).map_err(list)?;
+        return Ok(vec![(String::new(), pdf)]);
+    }
+    let digits = count.to_string().len();
     Ok(pages
-        .map(|page| match format {
-            "svg" => typst_svg::svg(page, &SvgOptions::default()).into_bytes(),
-            _ => png(page),
+        .map(|at| {
+            let page = &doc.pages()[at];
+            let bytes = match format {
+                "svg" => typst_svg::svg(page, &SvgOptions::default()).into_bytes(),
+                _ => png(page),
+            };
+            let name = match count {
+                1 => String::new(),
+                _ => format!("-{:0digits$}", at + 1),
+            };
+            (name, bytes)
         })
         .collect())
 }

@@ -44,8 +44,13 @@ Exported files do not change. This needs Winc 0.4.408 or later.
 ## Export
 
 **Export Typst…** in the toolbar and in the menus of a `.typ` file writes the document as PDF, PNG,
-SVG or HTML beside its main file and opens the result. Unsaved text is included. A file of the same
-name is replaced, unless the document itself uses it.
+SVG or HTML and opens the result. Unsaved text is included. A file of the same name is replaced,
+unless the document itself uses it.
+
+- **Pages…** limits the next export to pages such as `1-3, 5, 8-`. HTML has no pages.
+- **Folder…** chooses the folder of the next export, and the setting **Export folder** the one it
+  starts with. A relative path starts at the main file, and an empty one means beside it. A missing
+  folder is created, except on an SSH host.
 
 - PNG has 144 pixels per inch. PNG and SVG have one file for every page, such as `report-1.png`.
 - HTML export is still experimental in Typst. It keeps the structure of the text and leaves out

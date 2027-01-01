@@ -126,6 +126,11 @@
         "title": "%page.title%",
         "where": "panel",
         "icon": "winc:generate"
+      },
+      {
+        "id": "agent-tab",
+        "title": "%page.tab%",
+        "icon": "winc:generate"
       }
     ]
   }

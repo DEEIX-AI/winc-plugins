@@ -68,11 +68,20 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
         left.push(muted(format!("· {note}")));
     }
     let mut children = vec![json!({"type": "box", "direction": "row", "gap": 6, "children": left})];
-    let buttons = if titles.len() == 1 { 4.0 } else { 3.0 };
-    if winc::supports(&ctx.host, winc::REV_SELECTION)
-        && !overlay(state)
-        && panel_width(ctx) >= NAME_ROOM + BUTTON_ROOM * buttons
-    {
+    let mut buttons = if titles.len() == 1 { 3.0 } else { 2.0 };
+    let mut fits = || {
+        buttons += 1.0;
+        panel_width(ctx) >= NAME_ROOM + BUTTON_ROOM * buttons
+    };
+    let place = (winc::answers(&ctx.host, "winc/showPage") && fits()).then(|| {
+        let (tip, icon) = if winc::in_tab() {
+            (UI_TO_PANEL, SHRINK_ICON)
+        } else {
+            (UI_TO_TAB, EXPAND_ICON)
+        };
+        icon_button("place", ctx.tr(tip), icon, false)
+    });
+    if winc::supports(&ctx.host, winc::REV_SELECTION) && !overlay(state) && fits() {
         children.push(disabled(
             icon_button("question", ctx.tr(UI_QUESTION), PREVIOUS_ICON, false),
             !chat::asked(state),
@@ -100,6 +109,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
             !history_on,
         ),
     ]);
+    children.extend(place);
     let working = matches!(state.phase, Phase::Working(_))
         || (ready && state.working())
         || (state.history_open && state.history_loading);
@@ -128,7 +138,7 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
 }
 
 fn width_of(chats: &chats::Chats) -> f64 {
-    chats.width.unwrap_or(CONTENT_WIDTH)
+    chats.place().width.unwrap_or(CONTENT_WIDTH)
 }
 
 /// The width of the content of the page.

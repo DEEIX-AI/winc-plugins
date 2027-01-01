@@ -51,6 +51,10 @@ the agent anew. Open or close the panel with the
 button at the right end of the status bar. The panel sits on the right of the editor, and you can
 drag its edge to resize it.
 
+The button with the arrows at the right end of the top bar opens the chats in an editor tab. There it
+moves them back to the panel, and so does closing the tab. The button needs Winc 0.4.408 or later and
+is left out in a very narrow panel.
+
 While the agent is not running, the chat shows a **Reconnect** button. If the agent program ends or cannot start, the chat says **Not connected
 to** the agent with a short reason and a **Reconnect** button. A longer text is under **Details**, and the status dot tells the reason on hover. If the agent starts again while the chat shows an earlier conversation,
 the chat adds a notice that the agent starts a new chat and cannot see the messages above.

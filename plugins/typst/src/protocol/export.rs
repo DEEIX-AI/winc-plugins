@@ -4,12 +4,15 @@ use super::server::{Event, Process, allowed_root, root};
 use super::*;
 use crate::engine;
 use crate::parts;
-use std::path::PathBuf;
+use std::path::{Component, PathBuf};
 use std::sync::mpsc;
 use winc_plugin::Cancel;
 
+/// The last one has no pages.
 const FORMATS: [&str; 4] = ["pdf", "png", "svg", "html"];
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a dialog waits for the user.
+const ASK: Duration = Duration::from_secs(3600);
 /// Largest part of a file in one message.
 const CHUNK: usize = 512 << 10;
 /// Winc opens a file only for a short time after the user chose something.
@@ -21,23 +24,25 @@ pub fn write(mut spec: Value) -> Reply {
     let (project, main) = view::project(&mut spec)?;
     let main = main.ok_or_else(invalid)?;
     let format = spec["format"].as_str().ok_or_else(invalid)?;
-    let files = engine::export(&project, format)
+    let pages = spec["pages"].as_str().and_then(engine::page_ranges);
+    let files = engine::export(&project, format, pages)
         .map_err(|errors| view::compile_error(&host, errors, true))?;
-    let digits = files.len().to_string().len();
-    let names: Vec<PathBuf> = (1..=files.len())
-        .map(|page| {
+    if files.is_empty() {
+        return Err(RpcError::new(Fault::Failed.code(), "export.empty"));
+    }
+    let folder = folder(&main, spec["folder"].as_str().unwrap_or_default());
+    let names: Vec<PathBuf> = files
+        .iter()
+        .map(|(end, _)| {
             let mut name = main.file_stem().unwrap_or_default().to_owned();
-            if files.len() > 1 {
-                name.push(format!("-{page:0digits$}"));
-            }
-            name.push(format!(".{format}"));
-            main.with_file_name(name)
+            name.push(format!("{end}.{format}"));
+            folder.join(name)
         })
         .collect();
     if names.iter().any(|name| view::used(name)) {
         return Err(RpcError::new(Fault::Failed.code(), "export.used"));
     }
-    for (name, bytes) in names.iter().zip(files) {
+    for (name, (_, bytes)) in names.iter().zip(files) {
         let mut parts = bytes.chunks(CHUNK).peekable();
         while let Some(part) = parts.next() {
             let last = parts.peek().is_none();
@@ -52,26 +57,86 @@ pub fn write(mut spec: Value) -> Reply {
     Ok(Value::Null)
 }
 
+/// The folder `text`, which can be relative to the folder of the main file, without `..`.
+fn folder(main: &Path, text: &str) -> PathBuf {
+    let mut folder = main.parent().unwrap_or(main).to_path_buf();
+    for part in Path::new(text).components() {
+        match part {
+            Component::ParentDir => {
+                folder.pop();
+            }
+            Component::CurDir => {}
+            part => folder.push(part),
+        }
+    }
+    folder
+}
+
 pub struct Export {
     pub host: Host,
     pub spec: Value,
     pub folders: Vec<Value>,
     /// The path and the host of the source.
     pub file: Value,
+    /// The folder for the files. Empty is the folder of the main file.
+    pub folder: String,
 }
 
 impl Export {
-    /// Asks for the format, writes the files and opens the first one.
+    /// Asks for the format, the pages and the folder, writes the files and opens the first one.
     pub fn run(mut self) -> Result<(), RpcError> {
-        let items = FORMATS.map(|format| json!({"label":format.to_uppercase()}));
-        let pick = json!({"title":self.host.tr("export.title"),"items":items});
-        let picked = self.request("winc/showPick", pick, Duration::from_secs(3600))?;
-        let Some(format) = picked["index"]
-            .as_u64()
-            .and_then(|at| FORMATS.get(at as usize))
-        else {
-            return Ok(());
+        let mut pages = String::new();
+        let format = loop {
+            let formats = &FORMATS[..FORMATS.len() - usize::from(!pages.is_empty())];
+            let mut items: Vec<_> = formats
+                .iter()
+                .map(|format| json!({"label":format.to_uppercase()}))
+                .collect();
+            for (label, value, unset) in [
+                ("export.pages", &pages, "export.all"),
+                ("export.folder", &self.folder, "export.beside"),
+            ] {
+                let value = if value.is_empty() {
+                    self.host.tr(unset)
+                } else {
+                    value
+                };
+                items.push(json!({"label":format!("{}…", self.host.tr(label)),"detail":value}));
+            }
+            let pick = json!({"title":self.host.tr("export.title"),"items":items});
+            let picked = self.request("winc/showPick", pick, ASK)?;
+            let Some(at) = picked["index"].as_u64() else {
+                return Ok(());
+            };
+            let at = at as usize;
+            if let Some(format) = formats.get(at) {
+                break *format;
+            }
+            if at > formats.len() {
+                let Some(text) = self.ask("export.folder", "../out", &self.folder)? else {
+                    return Ok(());
+                };
+                self.folder = text;
+                continue;
+            }
+            let Some(text) = self.ask("export.pages", "1-3, 5", &pages)? else {
+                return Ok(());
+            };
+            if text.is_empty() || engine::page_ranges(&text).is_some() {
+                pages = text;
+            } else {
+                let message = self.host.tr("export.range");
+                self.host
+                    .notify("winc/notify", json!({"message":message,"level":"error"}));
+            }
         };
+        if self.file["remote"].is_null()
+            && let Some(rest) = self.folder.strip_prefix('~')
+            && (rest.is_empty() || rest.starts_with(std::path::is_separator))
+            && let Some(home) = std::env::home_dir()
+        {
+            self.folder = format!("{}{rest}", home.display());
+        }
         let chosen = Instant::now();
         let source = self.read(self.file.clone())?;
         if !source["text"].is_string() {
@@ -82,6 +147,8 @@ impl Export {
         self.spec["path"] = self.file["path"].clone();
         self.spec["remote"] = self.file["remote"].clone();
         self.spec["format"] = json!(format);
+        self.spec["pages"] = json!(pages);
+        self.spec["folder"] = json!(self.folder);
         let files = self.convert(chosen + TIMEOUT)?;
         let first = files.first().ok_or_else(failed)?;
         if chosen.elapsed() < OPEN {
@@ -98,6 +165,13 @@ impl Export {
     fn request(&self, method: &str, params: Value, timeout: Duration) -> Reply {
         self.host
             .request(method, params, timeout, &Cancel::default())
+    }
+
+    /// Asks for a text. Returns nothing when the user cancels.
+    fn ask(&self, title: &str, hint: &str, value: &str) -> Result<Option<String>, RpcError> {
+        let input = json!({"title":self.host.tr(title),"placeholder":hint,"value":value});
+        let answer = self.request("winc/showInput", input, ASK)?;
+        Ok(answer["value"].as_str().map(|text| text.trim().to_owned()))
     }
 
     fn read(&self, mut file: Value) -> Reply {
@@ -157,7 +231,8 @@ impl Export {
 
     fn save(&self, path: &Path, bytes: &[u8]) -> Result<(), RpcError> {
         if self.file["remote"].is_null() {
-            let write = std::fs::write(path, bytes);
+            let folder = path.parent().unwrap_or(path);
+            let write = std::fs::create_dir_all(folder).and_then(|()| std::fs::write(path, bytes));
             return write.map_err(|_| RpcError::new(Fault::Failed.code(), "export.write"));
         }
         if bytes.len() > FILE_LIMIT {
