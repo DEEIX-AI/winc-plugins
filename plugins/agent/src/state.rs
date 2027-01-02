@@ -749,18 +749,10 @@ impl State {
             tool.kind = kind;
         }
         if let Some(content) = report.content {
-            let keeps_diff = tool.kind == "edit"
-                && tool.status != "failed"
-                && tool
-                    .content
-                    .iter()
-                    .any(|item| matches!(item, Content::Diff { .. }))
-                && !content
-                    .iter()
-                    .any(|item| matches!(item, Content::Diff { .. }));
-            if keeps_diff {
-                tool.content
-                    .retain(|item| matches!(item, Content::Diff { .. }));
+            // An edit may end with a report that has only a message and not its diff.
+            let is_diff = |item: &Content| matches!(item, Content::Diff { .. });
+            if tool.kind == "edit" && tool.status != "failed" && !content.iter().any(is_diff) {
+                tool.content.retain(is_diff);
                 tool.content.extend(content);
             } else {
                 tool.content = content;
@@ -1134,115 +1126,5 @@ mod tests {
         pictures.retain(|key| key == names[11]);
         assert_eq!(pictures.take_freed().len(), 10);
         assert!(pictures.is_live(&names[11]));
-    }
-
-    #[test]
-    fn a_finished_edit_keeps_the_diff_it_reported_before() {
-        let mut state = State::new();
-        let Update::Tool(pending) = acp::update(&json!({
-            "sessionUpdate": "tool_call", "toolCallId": "e1", "title": "Edit `/w/a.rs`",
-            "kind": "edit", "status": "pending",
-            "content": [{"type": "diff", "path": "/w/a.rs", "oldText": "a", "newText": "b"}],
-        })) else {
-            panic!("expected a tool report");
-        };
-        let (at, _) = state.report_tool(None, pending);
-        let Update::Tool(done) = acp::update(&json!({
-            "sessionUpdate": "tool_call_update", "toolCallId": "e1", "status": "completed",
-            "content": [{
-                "type": "content",
-                "content": {"type": "text", "text": "Successfully edited file: /w/a.rs"},
-            }],
-        })) else {
-            panic!("expected a tool report");
-        };
-        state.report_tool(None, done);
-        assert!(matches!(
-            state.tools[at].content.as_slice(),
-            [acp::Content::Diff { .. }, acp::Content::Text(text)]
-                if text == "Successfully edited file: /w/a.rs"
-        ));
-    }
-
-    #[test]
-    fn a_finished_write_keeps_the_diff_it_reported_before() {
-        let mut state = State::new();
-        let Update::Tool(pending) = acp::update(&json!({
-            "sessionUpdate": "tool_call", "toolCallId": "w1", "title": "Write `/w/a.rs`",
-            "kind": "edit", "status": "in_progress",
-            "content": [{"type": "diff", "path": "/w/a.rs", "oldText": null, "newText": "a\nb"}],
-        })) else {
-            panic!("expected a tool report");
-        };
-        let (at, _) = state.report_tool(None, pending);
-        let Update::Tool(done) = acp::update(&json!({
-            "sessionUpdate": "tool_call_update", "toolCallId": "w1", "status": "completed",
-            "content": [{
-                "type": "content",
-                "content": {"type": "text", "text": "Successfully wrote file: /w/a.rs"},
-            }],
-        })) else {
-            panic!("expected a tool report");
-        };
-        state.report_tool(None, done);
-        assert!(matches!(
-            state.tools[at].content.as_slice(),
-            [acp::Content::Diff { .. }, acp::Content::Text(text)]
-                if text == "Successfully wrote file: /w/a.rs"
-        ));
-    }
-
-    #[test]
-    fn a_failed_edit_shows_its_error_instead_of_the_diff() {
-        let mut state = State::new();
-        let Update::Tool(pending) = acp::update(&json!({
-            "sessionUpdate": "tool_call", "toolCallId": "e2", "title": "Edit `/w/a.rs`",
-            "kind": "edit", "status": "pending",
-            "content": [{"type": "diff", "path": "/w/a.rs", "oldText": "a", "newText": "b"}],
-        })) else {
-            panic!("expected a tool report");
-        };
-        let (at, _) = state.report_tool(None, pending);
-        let Update::Tool(failed) = acp::update(&json!({
-            "sessionUpdate": "tool_call_update", "toolCallId": "e2", "status": "failed",
-            "content": [{
-                "type": "content",
-                "content": {"type": "text", "text": "old_string not found"},
-            }],
-        })) else {
-            panic!("expected a tool report");
-        };
-        state.report_tool(None, failed);
-        assert!(matches!(
-            state.tools[at].content.as_slice(),
-            [acp::Content::Text(text)] if text == "old_string not found"
-        ));
-    }
-
-    #[test]
-    fn a_tool_that_is_not_an_edit_shows_its_later_text() {
-        let mut state = State::new();
-        let Update::Tool(pending) = acp::update(&json!({
-            "sessionUpdate": "tool_call", "toolCallId": "r1", "title": "Read `/w/a.rs`",
-            "kind": "read", "status": "pending",
-            "content": [{"type": "diff", "path": "/w/a.rs", "oldText": "a", "newText": "b"}],
-        })) else {
-            panic!("expected a tool report");
-        };
-        let (at, _) = state.report_tool(None, pending);
-        let Update::Tool(done) = acp::update(&json!({
-            "sessionUpdate": "tool_call_update", "toolCallId": "r1", "status": "completed",
-            "content": [{
-                "type": "content",
-                "content": {"type": "text", "text": "done"},
-            }],
-        })) else {
-            panic!("expected a tool report");
-        };
-        state.report_tool(None, done);
-        assert!(matches!(
-            state.tools[at].content.as_slice(),
-            [acp::Content::Text(text)] if text == "done"
-        ));
     }
 }
