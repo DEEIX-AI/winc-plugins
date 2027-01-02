@@ -25,6 +25,20 @@ if [ -n "$p" ]; then
 *}
   case $r in *True) found python3 'Python 3 (ipykernel)' "$p" "$(cd -P -- "$prefix" && pwd -P)" ;; esac
 fi
+store=$HOME/.local/state/winc-plugins/python-environments tab=$(printf '\t') here=$(cd -P -- "$d" && pwd -P) sel= best=0 own=
+if [ -f "$store" ]; then
+  while IFS=$tab read -r root python; do
+    case $here/ in "$root"/*) [ "${#root}" -le "$best" ] || { best=${#root}; sel=$python; } ;; esac
+  done <"$store"
+fi
+if [ -n "$sel" ] && [ -x "$sel" ]; then
+  r=$("$sel" -I -c 'import sys, importlib.util as u; print(sys.prefix); print(u.find_spec("ipykernel") is not None)' 2>/dev/null)
+  case $r in *True)
+    own=$(cd -P -- "${r%%
+*}" && pwd -P)
+    printf '\n@@WINC@@prefer\n%s\n%s\n' "$sel" "$own" ;;
+  esac
+fi
 IFS=:
 for i in $JUPYTER_PATH; do [ -n "$i" ] && specs "$i/kernels"; done
 unset IFS
@@ -56,4 +70,5 @@ for i in "$HOME/miniconda3" "$HOME/anaconda3" "$HOME/miniforge3" "$HOME/mambafor
   for j in "$i"/envs/*; do env "conda-${j##*/}" "Python (conda: ${j##*/})" "$j"; done
 done
 for i in "$HOME"/.pyenv/versions/*; do env "pyenv-${i##*/}" "Python (pyenv: ${i##*/})" "$i"; done
+[ -z "$own" ] || found "own-${own##*/}" "Python (${own##*/})" "$sel" "$own"
 printf '\n@@WINC@@end\n'

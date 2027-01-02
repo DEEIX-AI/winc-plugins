@@ -26,8 +26,15 @@ const CLOSE: u8 = 3;
 const INTERRUPT: u8 = 4;
 const PING: u8 = 5;
 
+/// 主机上找到的内核，以及在 Python 插件中为 notebook 所在的项目选择的环境对应的内核名称。
+#[derive(Debug, Default)]
+pub struct Found {
+    pub specs: BTreeMap<String, Spec>,
+    pub preferred: Option<String>,
+}
+
 /// 主机上的内核，以及与文件夹 `dir` 相关的 Python 环境。失败时返回原因。
-pub fn find(host: &str, dir: &str) -> Result<BTreeMap<String, Spec>, String> {
+pub fn find(host: &str, dir: &str) -> Result<Found, String> {
     let script = format!("d={}\n{}", quote(dir), include_str!("find.sh"));
     let output = command(host, &script)
         .ok_or("invalid host")?
@@ -44,12 +51,17 @@ pub fn find(host: &str, dir: &str) -> Result<BTreeMap<String, Spec>, String> {
     Ok(read(out))
 }
 
-fn read(out: &str) -> BTreeMap<String, Spec> {
+fn read(out: &str) -> Found {
     let mut found = BTreeMap::new();
     let mut pythons = Vec::new();
+    let mut chosen = None;
     for record in out.split(&format!("\n{MARK}")[..]).skip(1) {
         let mut parts = record.splitn(4, '\n');
         let kind = parts.next();
+        if kind == Some("prefer") {
+            chosen = parts.next().zip(parts.next());
+            continue;
+        }
         let (Some(name), Some(second), Some(rest)) = (parts.next(), parts.next(), parts.next())
         else {
             continue;
@@ -87,7 +99,22 @@ fn read(out: &str) -> BTreeMap<String, Spec> {
         spec.interrupt_message = false;
         found.insert(name, spec);
     }
-    found
+    let preferred = chosen.and_then(|(python, root)| {
+        let folder = python.rsplit_once("/bin/")?.0;
+        found
+            .values()
+            .filter(|spec| spec.language.eq_ignore_ascii_case("python"))
+            .filter(|spec| {
+                let own = spec.argv[0].rsplit_once("/bin/").map(|(own, _)| own);
+                own == Some(root) || own == Some(folder)
+            })
+            .min_by_key(|spec| spec.argv[0] != *python)
+            .map(|spec| spec.name.clone())
+    });
+    Found {
+        specs: found,
+        preferred,
+    }
 }
 
 struct Shared {
