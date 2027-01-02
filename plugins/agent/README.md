@@ -238,8 +238,9 @@ When the workspace is a folder on an SSH host, the agent runs on that host in th
 sees the project files and the tools there. The plugin starts the local `ssh` program for the host
 as Winc shows it, which is an entry of `~/.ssh/config` or `user@host`, with an optional `:port`.
 It never asks for a password or a host key and reuses the connection that Winc keeps open for the
-folder when your settings leave connection sharing unset. The panel shows **Connecting to** the
-host while it starts. Hosts must run Linux or macOS. For a Windows host the panel says that agents
+folder when your settings leave connection sharing unset. On Windows `ssh` cannot share a
+connection, so the host has to accept an SSH key that works without a prompt, also when Winc signed
+in with a password. The panel shows **Connecting to** the host while it starts. Hosts must run Linux or macOS. For a Windows host the panel says that agents
 cannot run there.
 
 A program that is already installed on the host is used there, as on this machine. Other agents are
@@ -387,7 +388,9 @@ for the fastest. The dropdowns form one group on the left of the line with **Sen
 during a reply, at the right. Each shows only its current value, with the names of the agent in
 full, and hovering over it shows its name and value, such as Mode: Manual, with the description of
 the agent. A short description, such as the price of a model, also shows with the name in the menu.
-The entry of the current value shows it in Winc 0.4.408 or later. The menus open upwards. A dropdown
+The entry of the current value shows it in Winc 0.4.408 or later. The menus open upwards. With
+more than 15 models the button lists them in a picker instead, where typing filters by name and
+provider. A dropdown
 is left out when the agent offers no choice for it. In a narrow panel the values are cut so that the
 dropdowns stay in one line with **Send**. When the agent refuses a change, the chat says which
 setting failed. The plugin remembers the model, the context window, the thinking level, the sandbox

@@ -168,6 +168,7 @@ impl Server {
     pub fn next_deadline(&self) -> Option<Instant> {
         let mut due: Vec<Instant> = Vec::new();
         due.extend(self.pages.values().filter_map(|p| p.flush_due));
+        due.extend(self.pages.values().filter_map(|p| p.clock_due));
         due.extend(self.env.images.due);
         due.extend(self.env.next_request_deadline());
         due.extend(self.writing.iter().map(|s| s.deadline));
@@ -209,6 +210,9 @@ impl Server {
                 if let Some(page) = server.pages.get_mut(&tab) {
                     if page.flush_due.is_some_and(|d| d <= now) {
                         page.flush(&mut server.env);
+                    }
+                    if page.clock_due.is_some_and(|d| d <= now) {
+                        page.clock(&server.env, now);
                     }
                     page.pump(&mut server.env);
                 }

@@ -38,7 +38,7 @@ use self::chat::{
     center_shown, chat_compact, chat_empty, chat_id, chat_node, text_node, thinking_node,
 };
 pub use self::chat::{show_earlier, show_latest, show_question};
-pub use self::composer::{BYPASS, bypass_entry};
+pub use self::composer::{BYPASS, bypass_entry, pick_items};
 use self::composer::{actions_node, composer_node, input_look, input_node};
 pub use self::composer::{can_steer, composer_open, composer_writable, suggestion};
 use self::context::context_nodes;

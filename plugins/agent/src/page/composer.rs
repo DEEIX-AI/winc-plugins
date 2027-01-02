@@ -5,6 +5,11 @@ use super::*;
 
 /// The most characters of the description of an option that shows behind its name.
 const SHORT_NOTE: usize = 24;
+
+/// The most models that a dropdown lists. More are listed in a picker that filters them.
+const MAX_LISTED: usize = 15;
+/// The longest label and detail of a picker item.
+const MAX_PICK: usize = 200;
 /// The most characters of the chosen option in the row below the input.
 const MAX_LABEL: usize = 18;
 /// The width of an icon button, of the ring for the context, and of a dropdown beside its label.
@@ -85,6 +90,9 @@ fn selects_node(ctx: &Ctx, state: &State) -> Value {
 /// Cuts the labels of the chosen options so that the dropdowns fit beside the other controls.
 fn fit_labels(ctx: &Ctx, state: &State, controls: &mut [Value]) {
     let shown = |control: &Value| {
+        if control["text"].is_string() {
+            return control["text"].as_str().map(str::to_owned);
+        }
         let option = &control["options"][control["value"].as_u64()? as usize];
         option
             .as_str()
@@ -102,6 +110,10 @@ fn fit_labels(ctx: &Ctx, state: &State, controls: &mut [Value]) {
     let room = (panel_width(ctx) - others - own) / font_scale(&ctx.chats());
     let limit = share(labels.iter().map(|label| text_width(label)).collect(), room);
     for (control, label) in controls.iter_mut().zip(labels) {
+        if control["text"].is_string() {
+            control["text"] = json!(tab_text("", &label, limit) + " ▾");
+            continue;
+        }
         let Some(at) = control["value"].as_u64() else {
             continue;
         };
@@ -124,7 +136,7 @@ fn is_speed(choice: &Choice) -> bool {
 ///
 /// Strips redundant leading prefixes like `"Thinking: "` across every option of a choice, and
 /// extracts the provider of a model like `"claude-opus-4-7 (anyrouter)"` or `"openai/gpt-5"` into
-/// native dropdown groups.
+/// native dropdown groups. A name without a provider takes it from [`model_id`].
 fn split_option(raw: &str, category: Option<&str>, choice_name: &str) -> (String, Option<String>) {
     let mut text = raw.trim();
     if let Some((prefix, rest)) = text.split_once(": ") {
@@ -169,18 +181,50 @@ fn short_label(label: &str, category: Option<&str>) -> String {
     cut_line(short, MAX_LABEL)
 }
 
+/// The value or the description of a model when it is an identifier like `"openai/gpt-5"`.
+fn model_id(choice: &Choice, index: usize) -> Option<&str> {
+    let id = |text: &&str| text.contains('/') && !text.contains(char::is_whitespace);
+    let model = choice.category.as_deref() == Some("model");
+    [&choice.values[index].0, &choice.notes[index]]
+        .map(String::as_str)
+        .into_iter()
+        .find(id)
+        .filter(|_| model)
+}
+
+/// The label and the group of each option.
+fn split_options(choice: &Choice) -> Vec<(String, Option<String>)> {
+    (choice.values.iter().enumerate().take(MAX_DROPDOWN))
+        .map(|(index, (value, name))| {
+            let name = if name.is_empty() { value } else { name };
+            let (label, group) = split_option(name, choice.category.as_deref(), &choice.name);
+            let provider = || Some(model_id(choice, index)?.rsplit_once('/')?.0.to_owned());
+            (label, group.or_else(provider))
+        })
+        .collect()
+}
+
+/// The options of a choice for a picker: each label with its identifier, or its group and note.
+pub fn pick_items(choice: &Choice) -> Vec<(String, Option<String>)> {
+    (split_options(choice).into_iter().enumerate())
+        .map(|(index, (label, group))| {
+            let note = Some(choice.notes[index].clone()).filter(|note| !note.is_empty());
+            let parts: Vec<String> = match model_id(choice, index) {
+                Some(id) => vec![id.to_owned()],
+                None => group.into_iter().chain(note).collect(),
+            };
+            let detail = cut_line(&parts.join(" · "), MAX_PICK);
+            (
+                cut_line(&label, MAX_PICK),
+                (!detail.is_empty()).then_some(detail),
+            )
+        })
+        .collect()
+}
+
 fn select_node(ctx: &Ctx, at: usize, choice: &Choice, bypass: bool) -> Value {
-    let raw_names: Vec<String> = choice
-        .values
-        .iter()
-        .take(MAX_DROPDOWN)
-        .map(|(value, name)| if name.is_empty() { value } else { name }.clone())
-        .collect();
-    let current = choice.index().filter(|index| *index < raw_names.len());
-    let parsed: Vec<(String, Option<String>)> = raw_names
-        .iter()
-        .map(|name| split_option(name, choice.category.as_deref(), &choice.name))
-        .collect();
+    let parsed = split_options(choice);
+    let current = choice.index().filter(|index| *index < parsed.len());
     let mut tooltip = match current {
         Some(index) => match &parsed[index] {
             (label, Some(group)) => format!("{}: {} ({group})", choice.name, label),
@@ -192,6 +236,12 @@ fn select_node(ctx: &Ctx, at: usize, choice: &Choice, bypass: bool) -> Value {
         && !note.is_empty()
     {
         tooltip = format!("{tooltip}\n{note}");
+    }
+    if choice.category.as_deref() == Some("model") && parsed.len() > MAX_LISTED {
+        let label = current.map_or(choice.name.as_str(), |index| &parsed[index].0);
+        let mut node = subtle_button(format!("pick:{at}"), cut_line(label, MAX_LABEL));
+        node["tooltip"] = json!(cut_chars(&tooltip, MAX_TOOLTIP));
+        return node;
     }
     let entry = bypass_entry(choice, bypass);
     if entry.is_some() && bypass {
@@ -205,7 +255,8 @@ fn select_node(ctx: &Ctx, at: usize, choice: &Choice, bypass: bool) -> Value {
             // A short note, such as the price of a model, helps to choose. A sentence would
             // widen the list.
             let note = Some(&choice.notes[index])
-                .filter(|note| !note.is_empty() && note.chars().count() <= SHORT_NOTE);
+                .filter(|note| !note.is_empty() && note.chars().count() <= SHORT_NOTE)
+                .filter(|note| model_id(choice, index) != Some(note));
             let shown = match note {
                 _ if current == Some(index) => short_label(&label, choice.category.as_deref()),
                 Some(note) if !noted => cut_chars(&format!("{label}  {note}"), MAX_NODE_TEXT),

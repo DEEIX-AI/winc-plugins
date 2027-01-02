@@ -21,6 +21,8 @@ pub enum Event {
 pub struct Process {
     child: Child,
     serial: u64,
+    /// The font folders it started with.
+    fonts: String,
     snapshots: VecDeque<(u64, Value)>,
     /// Time the slowest good layout took.
     cost: Duration,
@@ -32,9 +34,9 @@ impl Drop for Process {
     }
 }
 impl Process {
-    pub fn spawn(serial: u64, tx: SyncSender<Event>) -> Result<Self, RpcError> {
+    pub fn spawn(serial: u64, tx: SyncSender<Event>, fonts: String) -> Result<Self, RpcError> {
         let mut child = Command::new(std::env::current_exe().map_err(|_| failed())?)
-            .arg("--worker")
+            .args(["--worker", &fonts])
             // The allocator of macOS then returns freed large blocks at once.
             .env("MallocLargeCache", "0")
             .stdin(Stdio::piped())
@@ -66,6 +68,7 @@ impl Process {
         Ok(Self {
             child,
             serial,
+            fonts,
             snapshots: VecDeque::new(),
             cost: Duration::ZERO,
         })
@@ -160,6 +163,36 @@ pub fn allowed_root(folders: &[Value], file: &Value) -> Option<PathBuf> {
     }
     let path = file["path"].as_str().or(file["remote"]["path"].as_str())?;
     Path::new(path).parent().map(Path::to_path_buf)
+}
+
+/// The path with the home folder in place of a leading `~`.
+pub fn expanded(path: &str) -> String {
+    match (path.strip_prefix('~'), std::env::home_dir()) {
+        (Some(rest), Some(home))
+            if rest.is_empty() || rest.starts_with(std::path::is_separator) =>
+        {
+            format!("{}{rest}", home.display())
+        }
+        _ => path.to_owned(),
+    }
+}
+
+/// The font folders of the settings for the file, one on each line. Relative ones start at the
+/// open folder with the file and are left out for a file on a host.
+fn font_folders(settings: &Value, folders: &[Value], file: &Value) -> String {
+    let root = allowed_root(folders, file).filter(|_| file["remote"].is_null());
+    let lines = settings["fontFolders"].as_str().unwrap_or_default().lines();
+    let paths = lines.map(str::trim).filter(|line| !line.is_empty());
+    let paths = paths.filter_map(|line| {
+        let path = PathBuf::from(expanded(line));
+        let path = if path.is_absolute() {
+            path
+        } else {
+            root.as_ref()?.join(path)
+        };
+        path.to_str().map(str::to_owned)
+    });
+    paths.collect::<Vec<_>>().join("\n")
 }
 
 /// The width in points of a page without breaks, shown with 96 pixels per inch. The reported
@@ -401,6 +434,7 @@ impl Server {
         let exporting = self.exporting.clone();
         let export = Export {
             host: self.host.clone(),
+            fonts: font_folders(&self.settings, &self.folders, &file),
             spec: self.config.spec.clone(),
             folders: self.folders.clone(),
             file,
@@ -452,6 +486,9 @@ impl Server {
                 let old = std::mem::replace(&mut self.settings, p["settings"].clone());
                 if self.settings["continuous"] != old["continuous"] {
                     self.flow(self.settings["continuous"] == true);
+                }
+                if self.settings["fontFolders"] != old["fontFolders"] {
+                    self.redraw();
                 }
                 self.shade();
             }
@@ -624,6 +661,9 @@ impl Server {
             let doc = number(&input["document"])?;
             let buffer = self.docs.0.get(&doc);
             let root = buffer.and_then(|b| root(&self.folders, &b.file()));
+            let fonts = buffer.map_or(String::new(), |b| {
+                font_folders(&self.settings, &self.folders, &b.file())
+            });
             let width = self.mounts.get(&j.key.0).and_then(|t| self.tabs.get(t));
             let width = width.filter(|_| self.continuous);
             let b = self.docs.0.get_mut(&doc).ok_or_else(stale)?;
@@ -641,14 +681,17 @@ impl Server {
             m["spec"]["revision"] = json!(b.revision);
             m["spec"]["width"] = json!(width.map(|tab| flow_width(tab.width)));
             m["spec"]["night"] = json!(self.night);
+            if self.workers.get(&j.key.0).is_some_and(|w| w.fonts != fonts) {
+                self.workers.remove(&j.key.0);
+            }
             if let std::collections::hash_map::Entry::Vacant(entry) = self.workers.entry(j.key.0) {
                 self.serial += 1;
-                let worker = match self.idle.take() {
+                let worker = match self.idle.take().filter(|w| w.fonts == fonts) {
                     Some(mut worker) => {
                         worker.cost = Duration::ZERO;
                         worker
                     }
-                    None => Process::spawn(self.serial, tx.clone())?,
+                    None => Process::spawn(self.serial, tx.clone(), fonts)?,
                 };
                 entry.insert(worker);
             }

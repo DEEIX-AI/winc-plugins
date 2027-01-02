@@ -91,6 +91,15 @@
         "type": "string",
         "default": "",
         "placeholder": "../out"
+      },
+      {
+        "key": "fontFolders",
+        "title": "%setting.fontFolders.title%",
+        "description": "%setting.fontFolders.description%",
+        "type": "string",
+        "multiline": true,
+        "default": "",
+        "placeholder": "fonts"
       }
     ],
     "buttons": [

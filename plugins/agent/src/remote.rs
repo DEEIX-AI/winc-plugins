@@ -451,6 +451,10 @@ fn probe(
     script.push_str("exit 0");
     let ended = exec(host, &script).map_err(|error| failure(ctx, host, &error))?;
     if ended.code == SSH_FAILED {
+        let refused = ended.err.contains("Permission denied (");
+        if refused && !host.starts_with("docker=") {
+            return Err(ctx.format(ERROR_REMOTE_LOGIN, &[("host", host), ("error", &ended.err)]));
+        }
         return Err(failure(ctx, host, &ended.err));
     }
     let unsupported = || ctx.format(ERROR_REMOTE_UNSUPPORTED, &[("host", host)]);

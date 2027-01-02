@@ -40,6 +40,8 @@ const STOP_WAIT: Duration = Duration::from_secs(4);
 const STOP_FORCE_DEBOUNCE: Duration = Duration::from_millis(300);
 /// How often the dots of the working line change.
 const TICK: Duration = Duration::from_millis(400);
+/// The longest title of a picker.
+const MAX_PICK_TITLE: usize = 100;
 
 fn notice(state: &mut State, text: String, tone: &'static str) {
     state.items.push(Item::Notice { text, tone });
@@ -802,6 +804,21 @@ pub fn run_auth_terminal(ctx: &Ctx, at: usize) {
             notice(&mut ctx.lock(), text, "error");
             page::touch(ctx, &Dirty::ALL);
         }
+    }
+}
+
+/// Lists the options of a choice in a picker that filters them.
+pub fn pick_choice(ctx: &Ctx, at: usize) {
+    let Some(choice) = ctx.lock().choices.get(at).cloned() else {
+        return;
+    };
+    let items = page::pick_items(&choice);
+    let selected = choice.index().filter(|index| *index < items.len());
+    let title = page::cut_line(&choice.name, MAX_PICK_TITLE);
+    match winc::show_pick(&ctx.host, &Cancel::default(), &title, &items, selected) {
+        Ok(Some(index)) => set_choice(ctx, at, index),
+        Ok(None) => {}
+        Err(error) => winc::notify(&ctx.host, &error.message, true),
     }
 }
 

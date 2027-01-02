@@ -85,7 +85,9 @@ With its own name, a file is shown alone. On an SSH host only this comment is us
 ## Fonts
 
 The preview uses the fonts of the system and those included in Typst. Its page breaks match
-`typst compile` with the same fonts. Restart Winc after installing a font. For Chinese text, name a font in the document, for example on macOS:
+`typst compile` with the same fonts. The setting **Font folders** adds folders with more fonts, one
+on each line, for the preview and exports. A relative path starts at the open folder, and folders
+inside are searched too. Restart Winc after installing or changing a font. For Chinese text, name a font in the document, for example on macOS:
 
 ```typst
 #set text(font: ("Libertinus Serif", "Songti SC"), lang: "zh")

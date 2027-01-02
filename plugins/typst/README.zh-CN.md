@@ -60,7 +60,8 @@
 
 ## 字体
 
-预览使用系统字体和 Typst 自带字体。字体相同时，分页与 `typst compile` 一致。安装新字体后请重启 Winc。中文文档建议指定字体，例如在 macOS 上：
+预览使用系统字体和 Typst 自带字体。字体相同时，分页与 `typst compile` 一致。设置项**字体文件夹**可添加更多字体所在的文件夹，每行一个，预览和导出都会使用，
+相对路径以已打开的文件夹为起点，子文件夹也会搜索。安装或更改字体后请重启 Winc。中文文档建议指定字体，例如在 macOS 上：
 
 ```typst
 #set text(font: ("Libertinus Serif", "Songti SC"), lang: "zh")

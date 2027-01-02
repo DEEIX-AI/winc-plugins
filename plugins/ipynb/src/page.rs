@@ -24,6 +24,9 @@ use crate::view::{Visible, editor_source, row};
 static EPOCHS: AtomicU64 = AtomicU64::new(0);
 pub const FRAME: Duration = Duration::from_millis(80);
 
+/// 更新运行用时的间隔。
+const SECOND: Duration = Duration::from_secs(1);
+
 /// 可以撤销的删除：一个单元格及其位置，或清除输出之前的单元格。
 #[derive(Clone, Debug)]
 pub enum Removed {
@@ -321,6 +324,10 @@ pub struct Page {
     pub session: crate::session::Session,
     pub pending: BTreeSet<String>,
     pub flush_due: Option<Instant>,
+    /// 各单元格最近一次运行的开始时刻和用时。
+    pub(crate) times: HashMap<String, (Instant, Duration)>,
+    /// 下一次更新运行用时的时刻。
+    pub clock_due: Option<Instant>,
     pub jobs: Vec<Job>,
     pub job: Option<u64>,
     job_serial: u64,
@@ -411,6 +418,8 @@ impl Page {
             session,
             pending: BTreeSet::new(),
             flush_due: None,
+            times: HashMap::new(),
+            clock_due: None,
             jobs: Vec::new(),
             job: None,
             job_serial: 0,
@@ -773,6 +782,16 @@ impl Page {
         self.refresh(env, &keys);
     }
 
+    /// 更新运行中的单元格旁的用时。
+    pub fn clock(&mut self, env: &Env, now: Instant) {
+        let running = &self.session.running;
+        self.clock_due = (!self.closed && !running.is_empty()).then(|| now + SECOND);
+        for (_, (start, spent)) in self.times.iter_mut().filter(|(k, _)| running.contains(*k)) {
+            *spent = now - *start;
+        }
+        self.prompts(env, &self.session.running.clone());
+    }
+
     pub fn acknowledge(&mut self, env: &Env, version: Option<u64>) {
         self.revision = self.book().rev();
         self.version = match version {
@@ -1094,6 +1113,7 @@ impl Page {
         for cell in cells {
             keys.insert(cell.key.clone());
             self.groups.remove(&cell.key);
+            self.times.remove(&cell.key);
             let kept = self.keep(cell);
             if !kept.cell.outputs.is_empty() || !kept.cell.execution_count.is_null() {
                 removed.push(kept);
@@ -2055,6 +2075,9 @@ impl Page {
         if self.question.as_ref().is_some_and(|q| q.key == key) {
             self.cancel_input(env);
         }
+        if let Some((start, spent)) = self.times.get_mut(&key) {
+            *spent = start.elapsed();
+        }
         match result {
             Ok(reply) => {
                 let Self { session, doc, .. } = self;
@@ -2329,6 +2352,9 @@ impl Page {
                     None => self.previous.remove(&key),
                 };
                 let collector = self.session.bind(&key, &msg_id);
+                let now = Instant::now();
+                self.times.insert(key.clone(), (now, Duration::ZERO));
+                self.clock_due = Some(now + SECOND);
                 self.acknowledge(env, None);
                 self.changed(BTreeSet::from([key.clone()]));
                 if let Some(job) = self.jobs.iter_mut().find(|j| j.id == id) {
