@@ -720,11 +720,15 @@ impl Page {
             .with("tooltip", tr(tip))
     }
 
-    /// 单元格输出为空时的编号行高度：没有编号且无过期标记时收拢为 1px，避免未运行单元格下方出现空行。
+    /// 单元格输出为空时的编号行高度：再次运行期间与原有的输出区域等高，没有编号且无过期标记时收拢为
+    /// 1px，避免未运行单元格下方出现空行。
     fn empty_marker_height(&self, key: &str) -> i64 {
         let Some(cell) = self.book().cell(key) else {
             return 1;
         };
+        if self.session.running.contains(key) && self.heights.contains_key(key) {
+            return self.row_height(key);
+        }
         if self.time(key).is_some() {
             return TIMED;
         }
@@ -1514,7 +1518,8 @@ impl Page {
         }
         let asking = self.question.as_ref().is_some_and(|q| q.key == key);
         if children.is_empty() && !asking {
-            if !self.session.running.contains(key) && self.growing.remove(key) {
+            if !self.session.running.contains(key) {
+                self.growing.remove(key);
                 self.heights.remove(key);
             }
             let height = self.empty_marker_height(key);
@@ -1735,16 +1740,6 @@ impl Page {
             .collect();
         for key in wanted {
             if self.book().cell(&key).is_none_or(|c| c.kind != "code") {
-                continue;
-            }
-            // 新的输出到来之前保留上一次的内容。
-            if self.session.running.contains(&key)
-                && self.heights.contains_key(&key)
-                && !self.live_has_outputs(&key)
-                && self.question.as_ref().is_none_or(|q| q.key != key)
-            {
-                self.refresh_menu(env, &key);
-                self.prompts(env, &BTreeSet::from([key]));
                 continue;
             }
             let collector = self.session.collector_id(&key);
