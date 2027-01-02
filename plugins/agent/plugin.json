@@ -5,7 +5,7 @@
   "license": "MIT",
   "id": "winc.agent",
   "name": "%plugin.name%",
-  "version": "1.12.0",
+  "version": "1.13.0",
   "winc": ">=0.4.0",
   "description": "%plugin.description%",
   "categories": ["ai"],
@@ -31,34 +31,34 @@
     "platforms": ["macos", "linux", "windows"],
     "binaries": {
       "macos-arm64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.14/agent-macos-arm64.zip",
-        "sha256": "e8c2eb05813ee7eaa6c064366afe5d072dea4281a23ac38644e0f60d6fab2cdb",
-        "size": 1210209
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.15/agent-macos-arm64.zip",
+        "sha256": "5c68453e53df863948749aba01df503b1e042e16d1caa5565a751e6ace90dae4",
+        "size": 1221612
       },
       "macos-x64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.14/agent-macos-x64.zip",
-        "sha256": "5dd6c1bea924ccf2071e22d5a1d5d5a7466e866bea5f04c7120d68826c2abd36",
-        "size": 1311833
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.15/agent-macos-x64.zip",
+        "sha256": "c7819b1c08cc5b3311b2643efdf23007b23098f4321e1e851f423fb5c549927c",
+        "size": 1318789
       },
       "linux-arm64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.14/agent-linux-arm64.zip",
-        "sha256": "9f9724ac0cb4a7345f3424081ac97c57e644172c869e2011cd48bdfd9e836fba",
-        "size": 1247890
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.15/agent-linux-arm64.zip",
+        "sha256": "f933709eb3c2b3dce46b4a01238007a35b0b309d6a586e0f1f5bc3296c63e24b",
+        "size": 1259644
       },
       "linux-x64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.14/agent-linux-x64.zip",
-        "sha256": "283b5dcc70f8ec27d23438d8e345a070b89fe74f2896aae2a1073f357b1cf95a",
-        "size": 1359710
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.15/agent-linux-x64.zip",
+        "sha256": "302c2f174364e583bc5d2cf2835b0e849c525c8eb245d5f957a713c9dd85b5d1",
+        "size": 1372477
       },
       "windows-arm64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.14/agent-windows-arm64.zip",
-        "sha256": "826883e8a855813ba308373725dcbe71fe4c50d081beee79ecd831fb329a623d",
-        "size": 1396699
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.15/agent-windows-arm64.zip",
+        "sha256": "f62509b7f1b43b6fd57b4239f5590b5c30c34e1ba03d31f57044c58dc1efdd00",
+        "size": 1409518
       },
       "windows-x64": {
-        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.14/agent-windows-x64.zip",
-        "sha256": "d40bf9e742e0ca125b0abb8632e40ae3e6d2e78c945ed84ac545cca91a8c2b45",
-        "size": 1511539
+        "url": "https://github.com/DEEIX-AI/winc-plugins/releases/download/native-v1.1.15/agent-windows-x64.zip",
+        "sha256": "86dceb7a646f38a8877412e5f9fdbaddbc53fd785711e2352bb702fe54efa35b",
+        "size": 1522977
       }
     }
   },
