@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::acp::PermissionOption;
-use crate::diffstat::line_stats;
+use crate::diffstat::{diff_lines, line_stats};
 
 /// The changed files of a tool call that are listed.
 const MAX_DIFFS: usize = 5;
@@ -108,33 +108,75 @@ fn names_the_file(state: &State, tool: &Tool, title: &str) -> bool {
 }
 
 /// A row for each changed file: its path, its line counts and the button that opens the diff.
-fn diff_nodes(ctx: &Ctx, state: &State, (at, tool): (usize, &Tool), label: &str) -> Vec<Value> {
-    let diffs = tool.content.iter().filter_map(|content| match content {
-        Content::Diff { path, old, new } => Some((path, old, new)),
-        _ => None,
-    });
+/// While the details are open, the changed lines follow their file. A file that `named` says
+/// the title names keeps only the button.
+fn diff_nodes(state: &State, tool: &Tool, at: usize, label: &str, named: bool) -> Vec<Value> {
+    let diffs: Vec<(&str, &str, &str)> = tool
+        .content
+        .iter()
+        .filter_map(|content| match content {
+            Content::Diff { path, old, new } => Some((
+                path.as_str(),
+                old.as_deref().unwrap_or_default(),
+                new.as_str(),
+            )),
+            _ => None,
+        })
+        .collect();
     let mut nodes = Vec::new();
-    for (n, (path, old, new)) in diffs.clone().take(MAX_DIFFS).enumerate() {
+    for (n, (path, old, new)) in diffs.iter().take(MAX_DIFFS).enumerate() {
         let shown = relative(state, path);
-        let (added, removed) = line_stats(old.as_deref().unwrap_or_default(), new);
-        let mut spans = vec![span(shown.as_str(), None)];
-        spans.extend(count_spans(added, removed));
-        nodes.push(file_row(vec![
-            json!({"type": "text", "spans": spans}),
-            compact(
-                format!("tdiff:{at}:{n}"),
-                ctx.tr(label),
-                "winc:diff",
-                &shown,
-            ),
-        ]));
+        if !named {
+            let (added, removed) = line_stats(old, new);
+            let mut spans = vec![span(shown.as_str(), None)];
+            spans.extend(count_spans(added, removed));
+            nodes.push(file_row(vec![
+                json!({"type": "text", "spans": spans}),
+                compact(
+                    format!("tdiff:{at}:{n}"),
+                    label.to_owned(),
+                    "winc:diff",
+                    &shown,
+                ),
+            ]));
+        }
+        if tool.open
+            && let Some(code) = diff_code_node(old, new)
+        {
+            nodes.push(code);
+        }
     }
-    let count = diffs.count();
-    if count > MAX_DIFFS {
-        let more = (count - MAX_DIFFS).to_string();
-        nodes.push(muted(ctx.format(UI_MORE_DIFFS, &[("count", &more)])));
+    if named {
+        let mut open = button(format!("tdiff:{at}:0"), label.to_owned(), false);
+        open["icon"] = json!("winc:diff");
+        nodes.push(open);
     }
     nodes
+}
+
+/// The line that says how many diffs of a tool call are not shown.
+fn more_diffs(ctx: &Ctx, tool: &Tool) -> Option<Value> {
+    let count = tool
+        .content
+        .iter()
+        .filter(|content| matches!(content, Content::Diff { .. }))
+        .count();
+    (count > MAX_DIFFS).then(|| {
+        let more = (count - MAX_DIFFS).to_string();
+        muted(ctx.format(UI_MORE_DIFFS, &[("count", &more)]))
+    })
+}
+
+/// The changed lines of one diff in diff syntax.
+fn diff_code_node(old: &str, new: &str) -> Option<Value> {
+    let text = diff_lines(old, new, MAX_NODE_TEXT);
+    (!text.is_empty()).then(|| {
+        json!({
+            "type": "code",
+            "language": "diff",
+            "text": text,
+        })
+    })
 }
 
 /// The nodes shown when the details of a tool call are open: what the row does not say.
@@ -190,13 +232,9 @@ fn tool_details(
         let rel = relative(state, command);
         children.push(command_node(&rel, take_paste(&mut paste_attached)));
     }
-    if names_the_file(state, tool, title) {
-        let mut open = button(format!("tdiff:{at}:0"), ctx.tr(UI_DIFF), false);
-        open["icon"] = json!("winc:diff");
-        children.push(open);
-    } else {
-        children.extend(diff_nodes(ctx, state, (at, tool), UI_DIFF));
-    }
+    let named = names_the_file(state, tool, title);
+    children.extend(diff_nodes(state, tool, at, &ctx.tr(UI_DIFF), named));
+    children.extend(more_diffs(ctx, tool));
     children
 }
 
@@ -342,7 +380,8 @@ fn permission_card(
         let source = cut(&text, MAX_REPLY);
         details.push(scrolling(json!({"type": "markdown", "source": source})));
     }
-    details.extend(diff_nodes(ctx, state, (at, tool), UI_PREVIEW));
+    details.extend(diff_nodes(state, tool, at, &ctx.tr(UI_PREVIEW), false));
+    details.extend(more_diffs(ctx, tool));
     if let (true, None, Some(input)) = (details.is_empty(), &tool.command, &tool.input) {
         let code = scrolling(json!({
             "type": "code",
@@ -529,5 +568,121 @@ mod tests {
         assert!(text.ends_with('…'));
         assert_eq!(tip.chars().count(), MAX_TOOLTIP);
         assert!(tip.ends_with('…'));
+    }
+
+    #[test]
+    fn an_edit_diff_is_shown_in_diff_syntax() {
+        let node = diff_code_node("let x = 1;", "let x = 2;").unwrap();
+        assert_eq!(node["type"].as_str(), Some("code"));
+        assert_eq!(node["language"].as_str(), Some("diff"));
+        assert_eq!(node["text"].as_str(), Some("-let x = 1;\n+let x = 2;\n"));
+        assert!(diff_code_node("same", "same").is_none());
+    }
+
+    #[test]
+    fn a_write_diff_shows_its_added_lines() {
+        let state = State::new();
+        let tool = Tool {
+            id: "w1".into(),
+            owner: None,
+            title: "Write `/w/a.rs`".into(),
+            status: "completed".into(),
+            content: vec![Content::Diff {
+                path: "/w/a.rs".into(),
+                old: None,
+                new: "a\nb".into(),
+            }],
+            pics: Vec::new(),
+            prompt: None,
+            kind: "edit".into(),
+            open: true,
+            recorded: true,
+            before: Default::default(),
+            input: None,
+            command: None,
+            target: None,
+        };
+        let named = names_the_file(&state, &tool, &tool.title);
+        let nodes = diff_nodes(&state, &tool, 0, "Diff", named);
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[0]["type"].as_str(), Some("code"));
+        assert_eq!(nodes[0]["language"].as_str(), Some("diff"));
+        assert_eq!(nodes[0]["text"].as_str(), Some("+a\n+b\n"));
+        assert_eq!(nodes[1]["type"].as_str(), Some("button"));
+    }
+
+    #[test]
+    fn diffs_of_several_files_are_each_shown_under_their_path() {
+        let state = State::new();
+        let tool = Tool {
+            id: "m1".into(),
+            owner: None,
+            title: "Edit files".into(),
+            status: "completed".into(),
+            content: vec![
+                Content::Diff {
+                    path: "/w/a.rs".into(),
+                    old: Some("a".into()),
+                    new: "b".into(),
+                },
+                Content::Diff {
+                    path: "/w/b.rs".into(),
+                    old: None,
+                    new: "c".into(),
+                },
+            ],
+            pics: Vec::new(),
+            prompt: None,
+            kind: "edit".into(),
+            open: true,
+            recorded: true,
+            before: Default::default(),
+            input: None,
+            command: None,
+            target: None,
+        };
+        let named = names_the_file(&state, &tool, &tool.title);
+        let nodes = diff_nodes(&state, &tool, 0, "Diff", named);
+        assert_eq!(nodes.len(), 4);
+        assert_eq!(
+            nodes[0]["children"][0]["spans"][0].as_str(),
+            Some("/w/a.rs")
+        );
+        assert_eq!(nodes[1]["language"].as_str(), Some("diff"));
+        assert_eq!(nodes[1]["text"].as_str(), Some("-a\n+b\n"));
+        assert_eq!(
+            nodes[2]["children"][0]["spans"][0].as_str(),
+            Some("/w/b.rs")
+        );
+        assert_eq!(nodes[3]["text"].as_str(), Some("+c\n"));
+    }
+
+    #[test]
+    fn a_closed_tool_does_not_build_its_diff_lines() {
+        let state = State::new();
+        let tool = Tool {
+            id: "w2".into(),
+            owner: None,
+            title: "Write `/w/a.rs`".into(),
+            status: "completed".into(),
+            content: vec![Content::Diff {
+                path: "/w/a.rs".into(),
+                old: None,
+                new: "a".into(),
+            }],
+            pics: Vec::new(),
+            prompt: None,
+            kind: "edit".into(),
+            open: false,
+            recorded: true,
+            before: Default::default(),
+            input: None,
+            command: None,
+            target: None,
+        };
+        let named = names_the_file(&state, &tool, &tool.title);
+        let nodes = diff_nodes(&state, &tool, 0, "Diff", named);
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0]["type"].as_str(), Some("button"));
     }
 }

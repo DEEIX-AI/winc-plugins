@@ -40,12 +40,16 @@ pub(super) fn center_shown(state: &State) -> bool {
         || custom_setup_shown(state)
 }
 
+/// The most bytes a character takes in UTF-8.
+const MAX_CHAR_BYTES: usize = 4;
+
 fn tool_size(tool: &Tool) -> usize {
     let content: usize = tool
         .content
         .iter()
         .map(|content| match content {
             Content::Text(text) => text.len().min(MAX_TOOL_TEXT),
+            Content::Diff { .. } if tool.open => MAX_NODE_TEXT * MAX_CHAR_BYTES + 100,
             Content::Diff { .. } => 100,
             Content::Terminal(_) => MAX_TOOL_TEXT,
         })
