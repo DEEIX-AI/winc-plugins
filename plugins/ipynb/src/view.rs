@@ -27,6 +27,8 @@ const GUTTER: i64 = 28;
 const SIDE: i64 = GUTTER;
 /// 没有数字时编号一栏的高度（逻辑像素）。
 const NUMBER: i64 = 16;
+/// 编号与用时两行的高度。
+const TIMED: i64 = 28;
 /// 一行中相邻部分的间距（逻辑像素）。
 const GAP: i64 = 8;
 /// 输出两侧的两列与三列之间的空隙之和（逻辑像素）。
@@ -660,23 +662,40 @@ impl Page {
                 top + 12,
             );
         }
+        if let Some(time) = self.time(key) {
+            body.push_str(&format!(
+                r#"<text x="14" y="{}" text-anchor="middle" font-family="Menlo, Consolas, monospace" font-size="8" fill="currentColor" fill-opacity=".5">{time}</text>"#,
+                top + 24,
+            ));
+        }
         let stale = some
             && !self.session.running.contains(key)
             && self.submitted.get(key).is_some_and(|s| *s != cell.source);
         if stale {
             body.push_str(&format!(
                 r##"<circle cx="14" cy="{}" r="2.5" fill="#e2a336"/>"##,
-                top + 20,
+                top + if self.time(key).is_some() { 32 } else { 20 },
             ));
         }
         let mut node = drawing(GUTTER, height, &body).with("id", id);
         if stale {
             node.set(
                 "hotspots",
-                json!([{"x": 0, "y": top, "w": GUTTER, "h": 24, "tooltip": tr("oldOutput")}]),
+                json!([{"x": 0, "y": top, "w": GUTTER, "h": 36, "tooltip": tr("oldOutput")}]),
             );
         }
         node
+    }
+
+    /// 最近一次运行的用时，不足一秒时为 `None`。
+    fn time(&self, key: &str) -> Option<String> {
+        let seconds = self.times.get(key)?.1.as_secs();
+        match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
+            (0, 0, 0) => None,
+            (0, 0, s) => Some(format!("{s}s")),
+            (0, m, s) => Some(format!("{m}:{s:02}")),
+            (h, m, _) => Some(format!("{h}h{m:02}")),
+        }
     }
 
     /// 单元格左上角的原生图标按钮：当前代码单元与运行中的单元以主题强调色点亮，其余使用轻量悬停样式。
@@ -706,6 +725,9 @@ impl Page {
         let Some(cell) = self.book().cell(key) else {
             return 1;
         };
+        if self.time(key).is_some() {
+            return TIMED;
+        }
         if !self.prompt(cell).is_empty() {
             return NUMBER;
         }

@@ -53,6 +53,8 @@ notebook, or use **Open With** to switch between the notebook page and the text 
   so the notebook opens the same way in Winc and JupyterLab. Deleted cells and cleared outputs can
   be restored from the menu or below the last cell. Changing the type asks first if it would remove
   output or attachments.
+- The time of a run shows below the number of the cell, counted from the start of the cell, and stays
+  there afterwards.
 - Outputs have a fixed height. The first output of a cell sets it, later runs of the same code keep
   it, and longer results scroll inside. Click the icon beside the output to expand or shrink it.
 - **Run all** shows every Markdown cell as a preview and skips cells that are already waiting. The queue stops when a cell fails and the page
