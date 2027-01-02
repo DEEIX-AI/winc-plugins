@@ -329,9 +329,9 @@ pub struct Page {
     pub specs: BTreeMap<String, Info>,
     /// 最近一次在主机上找到的内核。
     found: BTreeMap<String, Spec>,
-    /// 主机上与 `winc.python` 项目设置匹配的推荐内核。
+    /// 在 Python 插件中为 notebook 所在的项目选择的环境对应的内核。
     preferred_kernel: Option<String>,
-    /// 用户是否在本标签页手动选择过内核。
+    /// 用户是否在本标签页中选择过内核。
     kernel_chosen: bool,
     find_serial: u64,
     pub queue: Option<RunQueue>,
@@ -1749,28 +1749,22 @@ impl Page {
             self.pick_kernel(env, job);
             return;
         }
-        if error.is_none() && !self.kernel_chosen && self.is_python() {
-            if let Some(preferred) = self
-                .preferred_kernel
-                .as_ref()
-                .filter(|name| self.found.contains_key(*name))
-            {
-                self.kernel = preferred.clone();
+        let missing = !self.found.contains_key(&self.kernel);
+        let general = self.kernel == spec::NATIVE_KERNEL && !self.kernel_chosen;
+        if error.is_none() && (missing || general) && self.is_python() {
+            // 依次使用在 Python 插件中选择的环境和同名的内核，没有时使用项目中的环境，其次是其他 Python 环境。
+            let python = |spec: &&Spec| spec.language.eq_ignore_ascii_case("python");
+            let mut others: Vec<&String> = self
+                .found
+                .values()
+                .filter(python)
+                .map(|spec| &spec.name)
+                .collect();
+            others.sort_by_key(|name| !name.starts_with("py-venv-"));
+            let other = others.first().copied().filter(|_| missing);
+            if let Some(name) = self.preferred_kernel.as_ref().or(other) {
+                self.kernel = name.clone();
                 self.language = "python".to_owned();
-            } else if !self.found.contains_key(&self.kernel) {
-                // 主机上没有同名的内核时，使用项目中的环境，其次是其他 Python 环境。
-                let python = |spec: &&Spec| spec.language.eq_ignore_ascii_case("python");
-                let mut others: Vec<&String> = self
-                    .found
-                    .values()
-                    .filter(python)
-                    .map(|spec| &spec.name)
-                    .collect();
-                others.sort_by_key(|name| !name.starts_with("py-venv-"));
-                if let Some(name) = others.first() {
-                    self.kernel = (*name).clone();
-                    self.language = "python".to_owned();
-                }
             }
         }
         if self.found.contains_key(&self.kernel) {

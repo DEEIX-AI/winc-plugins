@@ -25,33 +25,18 @@ if [ -n "$p" ]; then
 *}
   case $r in *True) found python3 'Python 3 (ipykernel)' "$p" "$(cd -P -- "$prefix" && pwd -P)" ;; esac
 fi
-winc_store=$HOME/.local/state/winc-plugins/python-environments
-winc_tab=$(printf '\t')
-winc_here=$d
-winc_sel=
-winc_best=0
-if [ -f "$winc_store" ]; then
-  while IFS=$winc_tab read -r winc_root winc_py || [ -n "$winc_root" ]; do
-    case $winc_here/ in
-      "$winc_root"/*)
-        if [ "${#winc_root}" -gt "$winc_best" ]; then
-          winc_best=${#winc_root}
-          winc_sel=$winc_py
-        fi
-        ;;
-    esac
-  done < "$winc_store"
+store=$HOME/.local/state/winc-plugins/python-environments tab=$(printf '\t') here=$(cd -P -- "$d" && pwd -P) sel= best=0 own=
+if [ -f "$store" ]; then
+  while IFS=$tab read -r root python; do
+    case $here/ in "$root"/*) [ "${#root}" -le "$best" ] || { best=${#root}; sel=$python; } ;; esac
+  done <"$store"
 fi
-if [ -n "$winc_sel" ] && [ -x "$winc_sel" ]; then
-  winc_r=$("$winc_sel" -I -c 'import sys, importlib.util as u; print(sys.prefix); print(u.find_spec("ipykernel") is not None)' 2>/dev/null)
-  winc_prefix=${winc_r%%
-*}
-  case $winc_r in
-    *True)
-      winc_real=$(cd -P -- "$winc_prefix" && pwd -P)
-      printf '\n@@WINC@@prefer\n%s\n%s\n' "$winc_sel" "$winc_real"
-      found winc-selected 'Python 3 (winc.python)' "$winc_sel" "$winc_real"
-      ;;
+if [ -n "$sel" ] && [ -x "$sel" ]; then
+  r=$("$sel" -I -c 'import sys, importlib.util as u; print(sys.prefix); print(u.find_spec("ipykernel") is not None)' 2>/dev/null)
+  case $r in *True)
+    own=$(cd -P -- "${r%%
+*}" && pwd -P)
+    printf '\n@@WINC@@prefer\n%s\n%s\n' "$sel" "$own" ;;
   esac
 fi
 IFS=:
@@ -85,4 +70,5 @@ for i in "$HOME/miniconda3" "$HOME/anaconda3" "$HOME/miniforge3" "$HOME/mambafor
   for j in "$i"/envs/*; do env "conda-${j##*/}" "Python (conda: ${j##*/})" "$j"; done
 done
 for i in "$HOME"/.pyenv/versions/*; do env "pyenv-${i##*/}" "Python (pyenv: ${i##*/})" "$i"; done
+[ -z "$own" ] || found "own-${own##*/}" "Python (${own##*/})" "$sel" "$own"
 printf '\n@@WINC@@end\n'
