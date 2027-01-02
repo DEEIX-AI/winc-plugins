@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.13.0
+
+- The history can list the chats of all folders with the folder button in its top bar. Choose a chat of another folder to open that folder and go on with the chat there.
+- In the history, the time of a chat has its own line, the open chat is highlighted, and the buttons of a row line up with those of the top bar.
+
 ## 1.12.0
 
 - The name you give a chat also becomes its title in agents that store titles, such as Claude and Codex.
