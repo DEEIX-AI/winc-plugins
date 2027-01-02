@@ -388,7 +388,9 @@ for the fastest. The dropdowns form one group on the left of the line with **Sen
 during a reply, at the right. Each shows only its current value, with the names of the agent in
 full, and hovering over it shows its name and value, such as Mode: Manual, with the description of
 the agent. A short description, such as the price of a model, also shows with the name in the menu.
-The entry of the current value shows it in Winc 0.4.408 or later. The menus open upwards. A dropdown
+The entry of the current value shows it in Winc 0.4.408 or later. The menus open upwards. With
+more than 15 models the button lists them in a picker instead, where typing filters by name and
+provider. A dropdown
 is left out when the agent offers no choice for it. In a narrow panel the values are cut so that the
 dropdowns stay in one line with **Send**. When the agent refuses a change, the chat says which
 setting failed. The plugin remembers the model, the context window, the thinking level, the sandbox

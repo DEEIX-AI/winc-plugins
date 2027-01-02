@@ -578,6 +578,9 @@ impl Agent {
         {
             let subagent = *subagent;
             run(ctx, move |ctx| subagents::open(ctx, subagent));
+        } else if let Some([at]) = numbers(id, "pick:").as_deref() {
+            let at = *at;
+            run(ctx, move |ctx| session::pick_choice(ctx, at));
         } else if let Some([at, value]) = numbers(id, "speed:").as_deref() {
             let (at, value) = (*at, *value);
             run(ctx, move |ctx| session::set_choice(ctx, at, value));

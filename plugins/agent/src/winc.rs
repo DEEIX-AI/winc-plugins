@@ -398,25 +398,40 @@ pub fn list_terminals(host: &Host, cancel: &Cancel) -> Result<Vec<OpenTerminal>,
         .collect())
 }
 
-/// `winc/showPick` of a terminal. The result is its index, `None` when the user cancels.
+/// `winc/showPick` of options with a label and a detail. The result is the index of the chosen one,
+/// `None` when the user cancels.
+pub fn show_pick(
+    host: &Host,
+    cancel: &Cancel,
+    title: &str,
+    items: &[(String, Option<String>)],
+    selected: Option<usize>,
+) -> Result<Option<usize>, Failure> {
+    let items: Vec<Value> = (items.iter())
+        .map(|(label, detail)| json!({"label": label, "detail": detail}))
+        .collect();
+    let params = json!({"title": title, "items": items, "selected": selected});
+    let reply = call(host, "winc/showPick", params, WAIT, cancel)?;
+    Ok(reply["index"].as_u64().map(|at| at as usize))
+}
+
+/// Asks for one of the open terminals. The result is its index, `None` when the user cancels.
 pub fn pick_terminal(
     host: &Host,
     cancel: &Cancel,
     title: &str,
     list: &[OpenTerminal],
 ) -> Result<Option<usize>, Failure> {
-    let items: Vec<Value> = list
+    let items: Vec<_> = list
         .iter()
         .map(|terminal| {
-            let process = terminal.process.as_ref();
-            let detail = process.filter(|process| **process != terminal.title);
-            json!({"label": terminal.title, "detail": detail})
+            let process = terminal.process.clone();
+            let detail = process.filter(|process| *process != terminal.title);
+            (terminal.title.clone(), detail)
         })
         .collect();
     let selected = list.iter().position(|terminal| terminal.active);
-    let params = json!({"title": title, "items": items, "selected": selected});
-    let reply = call(host, "winc/showPick", params, WAIT, cancel)?;
-    Ok(reply["index"].as_u64().map(|at| at as usize))
+    show_pick(host, cancel, title, &items, selected)
 }
 
 /// `winc/pasteTerminalText`: the text appears in the terminal `tab`, which comes to the front.
