@@ -12,7 +12,7 @@ pub static CJK: LazyLock<Regex> =
 
 enum Face {
     Embedded(Font),
-    System(FontPath),
+    File(FontPath),
 }
 
 pub struct Catalogue {
@@ -21,17 +21,24 @@ pub struct Catalogue {
     faces: Vec<Face>,
 }
 
-// The index of all fonts, built once per process.
+// The index of all fonts, built once per process. The font folders of a worker are the lines of
+// its second argument, and their fonts come before equal ones of the system.
 pub static CATALOGUE: LazyLock<Catalogue> = LazyLock::new(|| {
     let mut book = FontBook::new();
     let mut faces = Vec::new();
+    let folders = std::env::args_os().nth(2).unwrap_or_default();
+    let folders = folders.to_str().unwrap_or_default();
+    for (path, info) in folders.lines().flat_map(|f| fonts::scan(f.as_ref())) {
+        book.push(info);
+        faces.push(Face::File(path));
+    }
     for (font, info) in fonts::embedded() {
         book.push(info);
         faces.push(Face::Embedded(font));
     }
     for (path, info) in fonts::system() {
         book.push(info);
-        faces.push(Face::System(path));
+        faces.push(Face::File(path));
     }
     Catalogue {
         book: LazyHash::new(book),
@@ -56,7 +63,7 @@ static LOADED: LazyLock<Mutex<Loaded>> = LazyLock::new(Mutex::default);
 pub fn load(index: usize) -> Option<Font> {
     match CATALOGUE.faces.get(index)? {
         Face::Embedded(font) => Some(font.clone()),
-        Face::System(source) => {
+        Face::File(source) => {
             let mut loaded = LOADED.lock().ok()?;
             let Loaded { files, faces } = &mut *loaded;
             faces

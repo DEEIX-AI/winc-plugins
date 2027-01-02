@@ -33,6 +33,8 @@
   "setting.continuous.description": "预览不分页，页面宽度随预览区调整。",
   "setting.dark.title": "深色页面",
   "setting.dark.description": "Winc 使用深色主题时，预览以深色背景显示浅色文字。需要 Winc 0.4.408 或更高版本。",
+  "setting.fontFolders.title": "字体文件夹",
+  "setting.fontFolders.description": "每行一个文件夹，绝对路径或相对于已打开文件夹的路径。预览和导出都会使用其中的字体。",
   "setting.exportFolder.title": "导出文件夹",
   "setting.exportFolder.description": "绝对路径或相对于主文件的路径，留空则保存在主文件旁。",
   "export.title": "导出",

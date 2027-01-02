@@ -76,6 +76,8 @@ fn folder(main: &Path, text: &str) -> PathBuf {
 pub struct Export {
     pub host: Host,
     pub spec: Value,
+    /// The font folders, one on each line.
+    pub fonts: String,
     pub folders: Vec<Value>,
     /// The path and the host of the source.
     pub file: Value,
@@ -145,12 +147,8 @@ impl Export {
                     .notify("winc/notify", json!({"message":message,"level":"error"}));
             }
         };
-        if self.file["remote"].is_null()
-            && let Some(rest) = self.folder.strip_prefix('~')
-            && (rest.is_empty() || rest.starts_with(std::path::is_separator))
-            && let Some(home) = std::env::home_dir()
-        {
-            self.folder = format!("{}{rest}", home.display());
+        if self.file["remote"].is_null() {
+            self.folder = server::expanded(&self.folder);
         }
         let chosen = Instant::now();
         let source = self.read(self.file.clone())?;
@@ -202,7 +200,7 @@ impl Export {
     /// Runs a worker of its own and writes the files it sends.
     fn convert(&self, deadline: Instant) -> Result<Vec<PathBuf>, RpcError> {
         let (tx, rx) = mpsc::sync_channel(2);
-        let mut worker = Process::spawn(0, tx)?;
+        let mut worker = Process::spawn(0, tx, self.fonts.clone())?;
         worker.write(&json!({"method":EXPORT,"spec":self.spec}))?;
         let allowed = allowed_root(&self.folders, &self.file).ok_or_else(invalid)?;
         let mut files = vec![];

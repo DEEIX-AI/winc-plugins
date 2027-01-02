@@ -33,6 +33,8 @@
   "setting.continuous.description": "Show one page without breaks that fits the width of the preview.",
   "setting.dark.title": "Dark pages",
   "setting.dark.description": "Show light text on a dark background while Winc uses a dark theme. Needs Winc 0.4.408 or later.",
+  "setting.fontFolders.title": "Font folders",
+  "setting.fontFolders.description": "One folder on each line, absolute or relative to the open folder. The preview and exports use the fonts in them.",
   "setting.exportFolder.title": "Export folder",
   "setting.exportFolder.description": "An absolute path or one relative to the main file. Files go beside the main file when empty.",
   "export.title": "Export",
