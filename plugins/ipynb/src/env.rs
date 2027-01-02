@@ -1,6 +1,6 @@
 //! 页面需要服务端提供的东西：Winc 的能力、图片和进行中的请求。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use winc_plugin::{Incoming, Reply};
 
-use crate::kernel::spec::Spec;
+use crate::kernel::remote::Found;
 use crate::kernel::{self, Launch, Transport};
 use crate::lang::{tr, trf};
 use crate::link::Link;
@@ -37,7 +37,7 @@ pub enum Event {
         tab: u64,
         epoch: u64,
         serial: u64,
-        result: Result<BTreeMap<String, Spec>, String>,
+        result: Result<Found, String>,
     },
 }
 

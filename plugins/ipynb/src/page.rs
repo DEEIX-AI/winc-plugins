@@ -329,6 +329,10 @@ pub struct Page {
     pub specs: BTreeMap<String, Info>,
     /// 最近一次在主机上找到的内核。
     found: BTreeMap<String, Spec>,
+    /// 主机上与 `winc.python` 项目设置匹配的推荐内核。
+    preferred_kernel: Option<String>,
+    /// 用户是否在本标签页手动选择过内核。
+    kernel_chosen: bool,
     find_serial: u64,
     pub queue: Option<RunQueue>,
     queue_serial: u64,
@@ -418,6 +422,8 @@ impl Page {
             saving: false,
             specs: BTreeMap::new(),
             found: BTreeMap::new(),
+            preferred_kernel: None,
+            kernel_chosen: false,
             find_serial: 0,
             queue: None,
             queue_serial: 0,
@@ -1714,7 +1720,7 @@ impl Page {
         env: &mut Env,
         epoch: u64,
         serial: u64,
-        result: Result<BTreeMap<String, Spec>, String>,
+        result: Result<remote::Found, String>,
     ) {
         if epoch != self.epoch || serial != self.find_serial {
             return;
@@ -1731,7 +1737,9 @@ impl Page {
         };
         let host = self.location.host().unwrap_or_default().to_owned();
         let error = result.as_ref().err().cloned();
-        self.found = result.unwrap_or_default();
+        let found = result.unwrap_or_default();
+        self.found = found.specs;
+        self.preferred_kernel = found.preferred;
         self.list_kernels();
         if let Some(error) = &error {
             let error = crate::util::clip(error, 300);
@@ -1741,19 +1749,28 @@ impl Page {
             self.pick_kernel(env, job);
             return;
         }
-        if error.is_none() && !self.found.contains_key(&self.kernel) && self.is_python() {
-            // 主机上没有同名的内核时，使用项目中的环境，其次是其他 Python 环境。
-            let python = |spec: &&Spec| spec.language.eq_ignore_ascii_case("python");
-            let mut others: Vec<&String> = self
-                .found
-                .values()
-                .filter(python)
-                .map(|spec| &spec.name)
-                .collect();
-            others.sort_by_key(|name| !name.starts_with("py-venv-"));
-            if let Some(name) = others.first() {
-                self.kernel = (*name).clone();
+        if error.is_none() && !self.kernel_chosen && self.is_python() {
+            if let Some(preferred) = self
+                .preferred_kernel
+                .as_ref()
+                .filter(|name| self.found.contains_key(*name))
+            {
+                self.kernel = preferred.clone();
                 self.language = "python".to_owned();
+            } else if !self.found.contains_key(&self.kernel) {
+                // 主机上没有同名的内核时，使用项目中的环境，其次是其他 Python 环境。
+                let python = |spec: &&Spec| spec.language.eq_ignore_ascii_case("python");
+                let mut others: Vec<&String> = self
+                    .found
+                    .values()
+                    .filter(python)
+                    .map(|spec| &spec.name)
+                    .collect();
+                others.sort_by_key(|name| !name.starts_with("py-venv-"));
+                if let Some(name) = others.first() {
+                    self.kernel = (*name).clone();
+                    self.language = "python".to_owned();
+                }
             }
         }
         if self.found.contains_key(&self.kernel) {
@@ -2401,8 +2418,16 @@ impl Page {
 
     fn pick_kernel(&mut self, env: &mut Env, id: u64) {
         let mut names: Vec<String> = self.specs.keys().cloned().collect();
-        // 项目本地虚拟环境优先显示，其余按名称排序，主机上的 notebook 的本机内核在最后。
-        names.sort_by_key(|k| (k.starts_with(LOCAL), !k.starts_with("py-venv-"), k.clone()));
+        // 项目推荐环境与本地虚拟环境优先显示，其余按名称排序，主机上的 notebook 的本机内核在最后。
+        let preferred = self.preferred_kernel.as_deref();
+        names.sort_by_key(|k| {
+            (
+                k.starts_with(LOCAL),
+                preferred != Some(k.as_str()),
+                !k.starts_with("py-venv-"),
+                k.clone(),
+            )
+        });
         names.truncate(1000);
         if names.is_empty() {
             env.notice("noKernels");
@@ -2449,7 +2474,9 @@ impl Page {
                 match (&reply["index"], picked) {
                     (Value::Null, _) => {}
                     (_, None) => env.notice("pickerFailed"),
-                    (_, Some(name)) if name == self.kernel => {}
+                    (_, Some(name)) if name == self.kernel => {
+                        self.kernel_chosen = true;
+                    }
                     (_, Some(name)) => {
                         self.preparing = true;
                         let changed = self.session.shutdown();
@@ -2460,6 +2487,7 @@ impl Page {
                             .map(|s| s.language.clone())
                             .unwrap_or_default();
                         self.kernel = name;
+                        self.kernel_chosen = true;
                         self.python = None;
                         self.state = "off";
                         let start = self.start;

@@ -25,6 +25,35 @@ if [ -n "$p" ]; then
 *}
   case $r in *True) found python3 'Python 3 (ipykernel)' "$p" "$(cd -P -- "$prefix" && pwd -P)" ;; esac
 fi
+winc_store=$HOME/.local/state/winc-plugins/python-environments
+winc_tab=$(printf '\t')
+winc_here=$d
+winc_sel=
+winc_best=0
+if [ -f "$winc_store" ]; then
+  while IFS=$winc_tab read -r winc_root winc_py || [ -n "$winc_root" ]; do
+    case $winc_here/ in
+      "$winc_root"/*)
+        if [ "${#winc_root}" -gt "$winc_best" ]; then
+          winc_best=${#winc_root}
+          winc_sel=$winc_py
+        fi
+        ;;
+    esac
+  done < "$winc_store"
+fi
+if [ -n "$winc_sel" ] && [ -x "$winc_sel" ]; then
+  winc_r=$("$winc_sel" -I -c 'import sys, importlib.util as u; print(sys.prefix); print(u.find_spec("ipykernel") is not None)' 2>/dev/null)
+  winc_prefix=${winc_r%%
+*}
+  case $winc_r in
+    *True)
+      winc_real=$(cd -P -- "$winc_prefix" && pwd -P)
+      printf '\n@@WINC@@prefer\n%s\n%s\n' "$winc_sel" "$winc_real"
+      found winc-selected 'Python 3 (winc.python)' "$winc_sel" "$winc_real"
+      ;;
+  esac
+fi
 IFS=:
 for i in $JUPYTER_PATH; do [ -n "$i" ] && specs "$i/kernels"; done
 unset IFS

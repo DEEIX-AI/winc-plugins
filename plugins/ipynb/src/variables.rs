@@ -26,7 +26,7 @@ const TREE: &str = "variables";
 
 /// 使用内置的 exec，避免读取用户定义的同名函数。`targets` 是要读取内容的变量和各自的起始行列。
 fn expression(targets: &Value, filter: Option<&str>) -> String {
-    let source = literal(include_str!("variables.py"));
+    let source = literal(&include_str!("variables.py").replace("\r\n", "\n"));
     let query = filter.map_or_else(|| "None".to_owned(), literal);
     let labels = json!({"bits":tr("variables.bits")});
     format!(

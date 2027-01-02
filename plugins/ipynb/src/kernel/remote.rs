@@ -26,37 +26,65 @@ const CLOSE: u8 = 3;
 const INTERRUPT: u8 = 4;
 const PING: u8 = 5;
 
+/// 主机上查找到的内核以及根据 `winc.python` 项目设置推荐的默认内核。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Found {
+    pub specs: BTreeMap<String, Spec>,
+    pub preferred: Option<String>,
+}
+
+/// 将脚本中的 CRLF 规范化为 LF，避免 Windows 构建把 `\r\n` 编进发送给 POSIX shell 的脚本。
+fn lf(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
+
 /// 主机上的内核，以及与文件夹 `dir` 相关的 Python 环境。失败时返回原因。
-pub fn find(host: &str, dir: &str) -> Result<BTreeMap<String, Spec>, String> {
-    let script = format!("d={}\n{}", quote(dir), include_str!("find.sh"));
+pub fn find(host: &str, dir: &str) -> Result<Found, String> {
+    let script = format!("d={}\n{}", quote(dir), lf(include_str!("find.sh")));
     let output = command(host, &script)
         .ok_or("invalid host")?
         .stdin(Stdio::null())
         .output()
         .map_err(|e| e.to_string())?;
-    let out = String::from_utf8_lossy(&output.stdout);
+    let out = lf(&String::from_utf8_lossy(&output.stdout));
     let end = format!("\n{MARK}end\n");
     let Some((out, _)) = out.rsplit_once(&end) else {
-        let err = String::from_utf8_lossy(&output.stderr);
+        let err = lf(&String::from_utf8_lossy(&output.stderr));
         let last = err.lines().rev().find(|line| !line.trim().is_empty());
         return Err(last.unwrap_or("the host did not answer").trim().to_owned());
     };
     Ok(read(out))
 }
 
-fn read(out: &str) -> BTreeMap<String, Spec> {
+fn read(out: &str) -> Found {
+    let out = lf(out);
     let mut found = BTreeMap::new();
     let mut pythons = Vec::new();
+    let mut prefer: Option<(String, String)> = None;
     for record in out.split(&format!("\n{MARK}")[..]).skip(1) {
         let mut parts = record.splitn(4, '\n');
         let kind = parts.next();
+        if kind == Some("prefer") {
+            if let (Some(python), Some(root)) = (parts.next(), parts.next()) {
+                let root = root.lines().next().unwrap_or(root);
+                if !python.is_empty() && !root.is_empty() {
+                    prefer = Some((python.to_owned(), root.to_owned()));
+                }
+            }
+            continue;
+        }
         let (Some(name), Some(second), Some(rest)) = (parts.next(), parts.next(), parts.next())
         else {
             continue;
         };
         if kind == Some("python") {
             if let Some((python, root)) = rest.split_once('\n') {
-                pythons.push((name, second, python, root));
+                pythons.push((
+                    name.to_owned(),
+                    second.to_owned(),
+                    python.to_owned(),
+                    root.to_owned(),
+                ));
             }
         } else if spec::valid_name(&name.to_lowercase()) {
             let name = name.to_lowercase();
@@ -73,21 +101,40 @@ fn read(out: &str) -> BTreeMap<String, Spec> {
     for (hint, label, python, root) in pythons {
         let folder = python
             .rsplit_once("/bin/")
-            .map_or(python, |(folder, _)| folder);
-        if roots.iter().any(|r| r == root || r == folder) {
+            .map_or(python.as_str(), |(folder, _)| folder);
+        if roots.iter().any(|r| r == &root || r == folder) {
             continue;
         }
-        let name = match hint {
-            spec::NATIVE_KERNEL if found.contains_key(hint) => continue,
-            spec::NATIVE_KERNEL => hint.to_owned(),
-            _ => spec::free_name(&found, &spec::slug(hint)),
+        let name = match hint.as_str() {
+            spec::NATIVE_KERNEL if found.contains_key(&hint) => continue,
+            spec::NATIVE_KERNEL => hint,
+            _ => spec::free_name(&found, &spec::slug(&hint)),
         };
-        roots.push(root.to_owned());
-        let mut spec = spec::python_spec(name.clone(), label.to_owned(), Path::new(python));
+        roots.push(root);
+        let mut spec = spec::python_spec(name.clone(), label, Path::new(&python));
         spec.interrupt_message = false;
         found.insert(name, spec);
     }
-    found
+    let preferred = prefer.and_then(|(py, root)| {
+        let py_folder = py.rsplit_once("/bin/").map(|(folder, _)| folder);
+        found
+            .values()
+            .find(|spec| {
+                let Some(argv0) = spec.argv.first() else {
+                    return false;
+                };
+                if argv0 == &py {
+                    return true;
+                }
+                let spec_root = argv0.rsplit_once("/bin/").map(|(folder, _)| folder);
+                spec_root == Some(root.as_str()) || (py_folder.is_some() && spec_root == py_folder)
+            })
+            .map(|spec| spec.name.clone())
+    });
+    Found {
+        specs: found,
+        preferred,
+    }
 }
 
 struct Shared {
@@ -111,7 +158,7 @@ impl std::fmt::Debug for Relay {
 impl Relay {
     /// 在主机的文件夹 `cwd` 中启动内核 `spec`。返回本机的 `ssh` 进程和连接。
     pub fn start(host: &str, cwd: &str, spec: &Spec, key: &str) -> io::Result<(Child, Self)> {
-        let program = include_str!("remote.py");
+        let program = lf(include_str!("remote.py"));
         let own = Path::new(&spec.argv[0]);
         let is_python = own
             .file_name()
@@ -268,5 +315,44 @@ pub fn folder_of(path: &str) -> String {
     match path.rsplit_once('/') {
         None | Some(("", _)) => "/".to_owned(),
         Some((folder, _)) => folder.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_sh_has_no_crlf() {
+        assert!(!lf(include_str!("find.sh")).contains('\r'));
+        assert!(!lf(include_str!("remote.py")).contains('\r'));
+    }
+
+    #[test]
+    fn read_handles_crlf_and_prefers_winc_python_environment() {
+        let sample = "\r\n@@WINC@@python\r\npython3\r\nPython 3 (ipykernel)\r\n/usr/bin/python3\r\n/usr\r\n\
+@@WINC@@prefer\r\n/home/u/anaconda3/bin/python3\r\n/home/u/anaconda3\r\n\
+@@WINC@@python\r\nwinc-selected\r\nPython 3 (winc.python)\r\n/home/u/anaconda3/bin/python3\r\n/home/u/anaconda3\r\n\
+@@WINC@@spec\r\nconda-base\r\n/home/u/.local/share/jupyter/kernels/conda-base\r\n\
+{\"argv\":[\"/home/u/anaconda3/bin/python\",\"-m\",\"ipykernel_launcher\",\"-f\",\"{connection_file}\"],\"display_name\":\"Python 3 (Anaconda base)\",\"language\":\"python\"}\r\n\
+@@WINC@@spec\r\npython3\r\n/home/u/.local/share/jupyter/kernels/python3\r\n\
+{\"argv\":[\"/usr/bin/python3\",\"-m\",\"ipykernel_launcher\",\"-f\",\"{connection_file}\"],\"display_name\":\"Python 3 (ipykernel)\",\"language\":\"python\"}\r\n";
+        let found = read(sample);
+        assert_eq!(found.preferred.as_deref(), Some("conda-base"));
+        assert!(found.specs.contains_key("conda-base"));
+        assert!(found.specs.contains_key("python3"));
+        assert!(!found.specs.contains_key("py-winc-selected"));
+    }
+
+    #[test]
+    fn read_adds_winc_selected_when_no_matching_kernelspec_exists() {
+        let sample = "\n@@WINC@@prefer\n/home/u/myenv/bin/python\n/home/u/myenv\n\
+@@WINC@@python\nwinc-selected\nPython 3 (winc.python)\n/home/u/myenv/bin/python\n/home/u/myenv\n";
+        let found = read(sample);
+        assert_eq!(found.preferred.as_deref(), Some("py-winc-selected"));
+        assert_eq!(
+            found.specs["py-winc-selected"].argv[0],
+            "/home/u/myenv/bin/python"
+        );
     }
 }
