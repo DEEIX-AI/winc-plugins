@@ -467,6 +467,17 @@ pub fn show_page(host: &Host, cancel: &Cancel, tab: bool) -> Result<(), Failure>
     call(host, "winc/showPage", params, TIMEOUT, cancel).map(|_| ())
 }
 
+/// `winc/openFolder` of the folder at `place`, in this window or in a new one.
+pub fn open_folder(
+    host: &Host,
+    cancel: &Cancel,
+    mut place: Value,
+    new_window: bool,
+) -> Result<(), Failure> {
+    place["newWindow"] = json!(new_window);
+    call(host, "winc/openFolder", place, TIMEOUT, cancel).map(|_| ())
+}
+
 /// `winc/render` of the page that does not show the chats.
 pub fn render_other(host: &Host, nodes: Value) {
     let page = page_of(!in_tab());

@@ -186,11 +186,19 @@ The history button in the top bar, available while the agent is ready, replaces 
 with the heading **History**, a close button at the right end and the past chats of the current
 agent and folder, newest first. They are grouped under **Today**, **Yesterday** and **Earlier**
 by the local calendar day. Each shows its title in full, wrapped when it is long, with how long ago
-it was in muted text below, and the open chat has a check at the right end. Without chats the view says **No chats
+it was in muted text below, and the open chat is highlighted. Without chats the view says **No chats
 yet**. The list comes from the agent when it
 can list its sessions. Otherwise it holds the chats
 this plugin started, up to 50 for each agent, which are kept with their id, title, time, agent and
 folder in the data folder of the plugin. A title is the one of the agent or the first message.
+
+The folder button in the top bar lists the chats of all folders, up to 200, and shows only those of
+the current folder again when you click it once more. A chat of another
+folder shows the name of its folder before its time. When you choose one, Winc opens that folder
+in the window and the chat goes on there, beside the chats that were open in it. While a chat of the
+current folder is at work, the other folder opens in a new window instead. Only chats on the machine
+that runs the agent are listed, so a folder on an SSH host, in WSL or in a container has its own
+chats.
 
 Choose a chat to load it. An empty chat makes room for it, and otherwise it opens in a new tab. A
 chat that is already open in a tab is shown there. An agent that can load sessions replays the messages into the chat. The block of context that the
@@ -211,8 +219,8 @@ When it compacts the context, the chat shows the state of the compaction. Open t
 summary that the agent keeps of the earlier messages.
 
 The delete button of a row asks first, then removes the chat from the agent and from the list. A
-chat that is open in a tab has no such button, and neither do the chats of an agent that lists its
-sessions but cannot delete them.
+chat that is open in a tab has the button dimmed, and the chats of an agent that lists its sessions
+but cannot delete them have none.
 
 ## WSL, Docker and SSH workspaces
 

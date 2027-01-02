@@ -47,8 +47,15 @@ fn entry_title(ctx: &Ctx, state: &State, entry: &HistoryEntry) -> String {
     }
 }
 
-/// A compact past session row: title with muted relative time inline, and a check on the open one
-/// or a button that deletes. The question before that takes the place of the row.
+/// The last part of the path of a folder.
+fn folder_name(path: &str) -> &str {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed)
+}
+
+/// A past session: a row with the title and the muted folder and relative time on the line below,
+/// and beside it the buttons that rename and delete, in the columns of the top bar. The row of the
+/// open one is selected. The question before a chat is deleted takes the place of both.
 fn entry_node(ctx: &Ctx, state: &State, at: usize) -> Value {
     let entry = &state.history[at];
     let title = cut_line(&entry_title(ctx, state, entry), 72);
@@ -61,30 +68,32 @@ fn entry_node(ctx: &Ctx, state: &State, at: usize) -> Value {
         );
     }
     let mut spans = vec![span(title, None)];
+    let folder = entry.folder.as_deref().map(folder_name).unwrap_or_default();
     let ago = history::ago(ctx, entry.time);
-    if !ago.is_empty() {
-        spans.push(json!({"text": format!("  {ago}"), "dim": true}));
+    let notes = [folder, &ago].into_iter().filter(|note| !note.is_empty());
+    let notes = notes.collect::<Vec<_>>().join(" · ");
+    if !notes.is_empty() {
+        spans.push(json!({"text": format!("\n{notes}"), "dim": true}));
     }
-    let mut children = vec![
-        json!({"type": "text", "spans": spans}),
-        icon_button(&format!("hr:{at}"), ctx.tr(UI_RENAME), RENAME_ICON, false),
-    ];
-    if state.session.as_deref() == Some(entry.id.as_str()) {
-        children.push(icons::mark("completed", &ctx.tr(UI_CURRENT_CHAT)));
-    } else if history::deletable(ctx, state, &entry.id) {
-        let id = format!("hd:{at}");
-        children.push(icon_button(&id, ctx.tr(UI_DELETE), "winc:delete", false));
-    }
-    json!({
+    let row = json!({
         "type": "box",
         "id": format!("hs:{at}"),
         "style": "flush",
         "click": true,
         "activate": true,
-        "direction": "row",
-        "gap": 6,
-        "children": children,
-    })
+        "selected": state.session.as_deref() == Some(entry.id.as_str()),
+        "children": [{"type": "text", "spans": spans}],
+    });
+    let id = format!("hr:{at}");
+    let mut children = vec![row, icon_button(&id, ctx.tr(UI_RENAME), RENAME_ICON, false)];
+    if history::deletes(state) {
+        let id = format!("hd:{at}");
+        children.push(disabled(
+            icon_button(&id, ctx.tr(UI_DELETE), "winc:delete", false),
+            ctx.chats().holds(&entry.id),
+        ));
+    }
+    json!({"type": "box", "direction": "row", "gap": 4, "children": children})
 }
 
 fn history_node(ctx: &Ctx, state: &State) -> Value {

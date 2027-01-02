@@ -5,6 +5,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 
+use serde_json::{Value, json};
+use winc_plugin::Cancel;
+
 use crate::agents;
 use crate::attach;
 use crate::context;
@@ -500,6 +503,7 @@ pub fn restore_open_tabs(ctx: &Ctx) -> bool {
             id: first.session.clone(),
             title: first.title.clone(),
             time: None,
+            folder: None,
         });
         state.auto_resume = true;
         state.session_title = (!first.title.is_empty()).then(|| first.title.clone());
@@ -520,6 +524,7 @@ pub fn restore_open_tabs(ctx: &Ctx) -> bool {
                 id: tab.session.clone(),
                 title: tab.title.clone(),
                 time: None,
+                folder: None,
             });
             extra.auto_resume = true;
             extra.session_title = (!tab.title.is_empty()).then(|| tab.title.clone());
@@ -617,9 +622,106 @@ pub fn pick_agent(ctx: &Ctx, id: &str) {
     }
 }
 
-/// Opens the past chat at `index` of the history view: in its tab when it is open, else in this
-/// chat when that is empty, else in a new one. An agent that cannot open chats shows the first
-/// message.
+/// Opens `folder` in Winc with the past chat `entry` beside the chats that were open there. Chats at
+/// work here go on, because the folder then opens in a new window.
+fn open_elsewhere(ctx: &Ctx, folder: &str, entry: &HistoryEntry) {
+    let busy = all(ctx)
+        .iter()
+        .any(|chat| chat.lock().needs_close_confirm());
+    let (place, key, before, message) = {
+        let mut state = ctx.lock();
+        let Some(here) = &state.workspace else {
+            return;
+        };
+        let place = here.place(folder);
+        let there = Workspace {
+            path: folder.to_owned(),
+            host: here.host.clone(),
+        };
+        let key = there.key();
+        let tab = OpenTab {
+            agent: state.provider.clone(),
+            session: entry.id.clone(),
+            title: history::title_of(&entry.title),
+        };
+        let message = json!({
+            "folder": there.path,
+            "host": there.host,
+            "agent": tab.agent,
+            "session": tab.session,
+            "title": tab.title,
+        });
+        let mut before = None;
+        state.memory.update(|memory| {
+            let mut open = memory.open_tabs.get(&key).cloned().unwrap_or_default();
+            before = Some(open.clone());
+            open.tabs.retain(|known| known.session != tab.session);
+            open.tabs.truncate(MAX_CHATS - 1);
+            open.active = open.tabs.len();
+            open.tabs.push(tab);
+            memory.set_open_tabs(&key, open);
+        });
+        (place, key, before.unwrap_or_default(), message)
+    };
+    match winc::open_folder(&ctx.host, &Cancel::default(), place, busy) {
+        Ok(()) => {
+            // The folder can be open in another window already.
+            (ctx.host).notify(
+                "winc/postMessage",
+                json!({"message": {"openChat": message}}),
+            );
+            session::close_view(ctx);
+        }
+        Err(error) => {
+            let mut state = ctx.lock();
+            (state.memory).update(|memory| memory.set_open_tabs(&key, before));
+            drop(state);
+            winc::notify(&ctx.host, &error.message, true);
+        }
+    }
+}
+
+/// Opens the past chat that another window chose, when this window shows its folder.
+pub fn receive(ctx: &Ctx, message: &Value) {
+    let text = |name: &str| message[name].as_str().unwrap_or_default();
+    let here = ctx.lock().workspace.as_ref().is_some_and(|workspace| {
+        workspace.host.as_deref() == message["host"].as_str()
+            && history::other_folder(workspace, text("folder")).is_none()
+    });
+    let (agent, session) = (text("agent"), text("session"));
+    let shown = ctx.chats().places.iter().any(|place| place.opened);
+    if !here || !shown || agent.is_empty() || session.is_empty() {
+        return;
+    }
+    let entry = HistoryEntry {
+        id: session.to_owned(),
+        title: text("title").to_owned(),
+        time: None,
+        folder: None,
+    };
+    if let Some(at) = holder(ctx, session) {
+        leave_views(ctx);
+        show(ctx, at);
+        return;
+    }
+    let ready = {
+        let state = ctx.lock();
+        state.provider == agent && state.phase == Phase::Ready
+    };
+    if !free(ctx) {
+        leave_views(ctx);
+        open(ctx, Some(agent), Some(entry));
+    } else if ready {
+        leave_views(ctx);
+        history::open(ctx, entry);
+    } else {
+        session::pick_agent(ctx, agent, Some(entry));
+    }
+}
+
+/// Opens the past chat at `index` of the history view: in its folder when that is another one, in its
+/// tab when it is open, else in this chat when that is empty, else in a new one. An agent that cannot
+/// open chats shows the first message.
 pub fn open_history(ctx: &Ctx, index: usize) {
     let (entry, own, able) = {
         let state = ctx.lock();
@@ -633,7 +735,9 @@ pub fn open_history(ctx: &Ctx, index: usize) {
         session::close_view(ctx);
         return;
     }
-    if let Some(at) = holder(ctx, &entry.id) {
+    if let Some(folder) = &entry.folder {
+        open_elsewhere(ctx, folder, &entry);
+    } else if let Some(at) = holder(ctx, &entry.id) {
         leave_views(ctx);
         show(ctx, at);
     } else if !able || free(ctx) {
