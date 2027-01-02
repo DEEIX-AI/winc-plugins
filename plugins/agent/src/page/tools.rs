@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::acp::PermissionOption;
-use crate::diffstat::line_stats;
+use crate::diffstat::{diff_lines, line_stats};
 
 /// The changed files of a tool call that are listed.
 const MAX_DIFFS: usize = 5;
@@ -107,7 +107,8 @@ fn names_the_file(state: &State, tool: &Tool, title: &str) -> bool {
     paths.next().is_some_and(|path| title.contains(&path)) && paths.next().is_none()
 }
 
-/// A row for each changed file: its path, its line counts and the button that opens the diff.
+/// A row for each changed file: its path, its line counts and the button that opens the diff. The
+/// changed lines follow while the details are open.
 fn diff_nodes(ctx: &Ctx, state: &State, (at, tool): (usize, &Tool), label: &str) -> Vec<Value> {
     let diffs = tool.content.iter().filter_map(|content| match content {
         Content::Diff { path, old, new } => Some((path, old, new)),
@@ -128,6 +129,9 @@ fn diff_nodes(ctx: &Ctx, state: &State, (at, tool): (usize, &Tool), label: &str)
                 &shown,
             ),
         ]));
+        if tool.open {
+            nodes.extend(changed_lines(old.as_deref(), new));
+        }
     }
     let count = diffs.count();
     if count > MAX_DIFFS {
@@ -135,6 +139,13 @@ fn diff_nodes(ctx: &Ctx, state: &State, (at, tool): (usize, &Tool), label: &str)
         nodes.push(muted(ctx.format(UI_MORE_DIFFS, &[("count", &more)])));
     }
     nodes
+}
+
+/// The changed lines of one file in a code block.
+fn changed_lines(old: Option<&str>, new: &str) -> Option<Value> {
+    let lines = diff_lines(old.unwrap_or_default(), new);
+    let text = cut_chars(lines.trim_end_matches('\n'), MAX_NODE_TEXT);
+    (!text.is_empty()).then(|| json!({"type": "code", "language": "diff", "text": text}))
 }
 
 /// The nodes shown when the details of a tool call are open: what the row does not say.
@@ -191,6 +202,10 @@ fn tool_details(
         children.push(command_node(&rel, take_paste(&mut paste_attached)));
     }
     if names_the_file(state, tool, title) {
+        children.extend(tool.content.iter().find_map(|content| match content {
+            Content::Diff { old, new, .. } => changed_lines(old.as_deref(), new),
+            _ => None,
+        }));
         let mut open = button(format!("tdiff:{at}:0"), ctx.tr(UI_DIFF), false);
         open["icon"] = json!("winc:diff");
         children.push(open);

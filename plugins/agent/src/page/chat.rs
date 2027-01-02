@@ -46,6 +46,7 @@ fn tool_size(tool: &Tool) -> usize {
         .iter()
         .map(|content| match content {
             Content::Text(text) => text.len().min(MAX_TOOL_TEXT),
+            Content::Diff { .. } if tool.open => MAX_NODE_TEXT,
             Content::Diff { .. } => 100,
             Content::Terminal(_) => MAX_TOOL_TEXT,
         })

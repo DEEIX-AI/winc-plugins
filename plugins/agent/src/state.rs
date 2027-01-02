@@ -749,7 +749,14 @@ impl State {
             tool.kind = kind;
         }
         if let Some(content) = report.content {
-            tool.content = content;
+            // An edit may end with a report that has only a message and not its diff.
+            let is_diff = |item: &Content| matches!(item, Content::Diff { .. });
+            if tool.kind == "edit" && tool.status != "failed" && !content.iter().any(is_diff) {
+                tool.content.retain(is_diff);
+                tool.content.extend(content);
+            } else {
+                tool.content = content;
+            }
         }
         if report.input.is_some() {
             tool.input = report.input;

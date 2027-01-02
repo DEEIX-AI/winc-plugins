@@ -112,8 +112,8 @@ the current tool call or **Thinking** while the agent works. Messages, subagents
 Each tool call is one row with its icon, title, line counts and status. A command is shown in
 coloured monospaced text, and its output in muted monospaced text. Choose a row with an arrow to show or hide its details. The details show what the row
 does not say: a title that was cut, the full command, the last 4 lines of the output, with **…** above them when
-the output is longer, and a **Diff** button, with the path and the line counts of
-each file when there are several. They say how many more diffs are not shown when there are more
+the output is longer, the first 10 removed and 10 added lines of an edit, and a **Diff** button that opens
+the whole diff, with the path and the line counts of each file when there are several. They say how many more diffs are not shown when there are more
 than five.
 
 Each subagent that the agent starts is one row as well, with its name and status. While it works, its
