@@ -755,6 +755,21 @@ impl Choice {
     }
 }
 
+/// The parameters in the brackets of a value like `"gpt-5[context=272k,reasoning=high,fast=true]"`.
+/// A switch that is on shows its name, one that is off is left out.
+fn parameters(value: &str) -> String {
+    let inner = (value.strip_suffix(']')).and_then(|text| text.split_once('['));
+    let parts = inner.map_or("", |(_, inner)| inner).split(',');
+    let shown: Vec<&str> = parts
+        .filter_map(|part| match part.split_once('=')? {
+            (_, "false") => None,
+            (name, "true") => Some(name.trim()),
+            (_, value) => Some(value.trim()),
+        })
+        .collect();
+    shown.join(" · ")
+}
+
 /// The select options of a `configOptions` list, in the order of the agent.
 pub fn config_options(value: &Value) -> Vec<Choice> {
     let list = value.as_array().map(Vec::as_slice).unwrap_or_default();
@@ -770,8 +785,12 @@ pub fn config_options(value: &Value) -> Vec<Choice> {
                         option["value"].as_str()?.to_owned(),
                         option["name"].as_str().unwrap_or_default().to_owned(),
                     ));
-                    let note = option["description"].as_str().unwrap_or_default();
-                    notes.push(note.trim().to_owned());
+                    let note = option["description"].as_str().unwrap_or_default().trim();
+                    notes.push(if note.is_empty() {
+                        parameters(option["value"].as_str()?)
+                    } else {
+                        note.to_owned()
+                    });
                 }
             }
             let id = item["id"].as_str()?.to_owned();
