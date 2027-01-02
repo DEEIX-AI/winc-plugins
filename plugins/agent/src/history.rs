@@ -1,6 +1,7 @@
-//! The past sessions of the current agent and folder: the ones the agent lists, or else the ones
-//! this plugin started, and loading one into the chat.
+//! The past sessions of the current agent in the open folder or in all folders: the ones the agent
+//! lists, or else the ones this plugin started, and loading one into the chat.
 
+use std::path::Path;
 use std::process::Command;
 use std::sync::OnceLock;
 use std::thread;
@@ -9,11 +10,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 use winc_plugin::Cancel;
 
-use crate::acp::{self, AcpError};
+use crate::acp::{self, AcpError, ListedSession};
 use crate::chats;
 use crate::mcp;
 use crate::page;
-use crate::state::{Ctx, Dirty, HistoryEntry, Item, Phase, State};
+use crate::state::{Ctx, Dirty, HistoryEntry, Item, Phase, State, Workspace};
 use crate::store::{Memory, Saved};
 use crate::terminals;
 use crate::text::*;
@@ -21,9 +22,11 @@ use crate::winc;
 
 /// The most characters of a stored title.
 const TITLE_CHARS: usize = 80;
-/// The most pages of a `session/list` that are read, and the most sessions listed.
-const MAX_PAGES: usize = 5;
+/// The most pages of a `session/list` that are read, and the most sessions listed of one folder
+/// and of all folders.
+const MAX_PAGES: usize = 10;
 const MAX_LISTED: usize = 50;
+const MAX_LISTED_ALL: usize = 200;
 
 pub fn now() -> i64 {
     SystemTime::now()
@@ -221,14 +224,48 @@ pub fn last_session(state: &State, agent: &str) -> Option<HistoryEntry> {
             id: saved.id.clone(),
             title: saved.title.clone(),
             time: Some(saved.time),
+            folder: None,
         })
+}
+
+/// The path of the folder of a stored session when it is on the machine of `workspace`.
+fn stored_path<'a>(workspace: &Workspace, key: &'a str) -> Option<&'a str> {
+    match &workspace.host {
+        Some(host) => key.strip_prefix(host.as_str())?.strip_prefix(':'),
+        None => Path::new(key).is_absolute().then_some(key),
+    }
+}
+
+/// `path` when it names another folder than `workspace`.
+pub fn other_folder(workspace: &Workspace, path: &str) -> Option<String> {
+    let trimmed = |path: &str| path.trim_end_matches('/').to_owned();
+    let same = path.is_empty()
+        || trimmed(path) == trimmed(&workspace.path)
+        || workspace.host.is_none()
+            && Path::new(path)
+                .canonicalize()
+                .is_ok_and(|path| Path::new(&workspace.path).canonicalize().ok() == Some(path));
+    (!same).then(|| path.to_owned())
 }
 
 /// Shows or hides the history view.
 pub fn toggle(ctx: &Ctx) {
-    let open = {
+    let open = !ctx.lock().history_open;
+    list(ctx, open, false);
+}
+
+/// Lists the sessions of all folders, or only those of the open one again.
+pub fn toggle_all(ctx: &Ctx) {
+    let all = !ctx.lock().history_all;
+    list(ctx, true, all);
+}
+
+/// Shows the history view with the sessions of this folder or of `all` folders, or hides it.
+fn list(ctx: &Ctx, open: bool, all: bool) {
+    {
         let mut state = ctx.lock();
-        state.history_open = !state.history_open;
+        state.history_open = open;
+        state.history_all = all;
         state.picking = false;
         state.mcp_open = false;
         state.confirm = None;
@@ -239,8 +276,7 @@ pub fn toggle(ctx: &Ctx) {
         if let Some(stored) = Memory::load() {
             state.memory = stored;
         }
-        state.history_open
-    };
+    }
     page::render(ctx);
     if open {
         let ctx = ctx.clone();
@@ -256,10 +292,31 @@ pub fn back(ctx: &Ctx) {
     page::render(ctx);
 }
 
+/// The sessions that the agent lists of the folder `cwd`, or of all folders, until there are `limit`.
+fn listed(conn: &acp::Connection, cwd: Option<&str>, limit: usize) -> Vec<ListedSession> {
+    let mut listed = Vec::new();
+    let mut params = json!({});
+    if let Some(cwd) = cwd {
+        params["cwd"] = json!(cwd);
+    }
+    for _ in 0..MAX_PAGES {
+        let Ok(result) = conn.request("session/list", params.clone()) else {
+            break;
+        };
+        let (page, next) = acp::listed_sessions(&result);
+        listed.extend(page);
+        let Some(next) = next.filter(|_| listed.len() < limit) else {
+            break;
+        };
+        params["cursor"] = json!(next);
+    }
+    listed
+}
+
 /// Reads the list of past sessions and shows it. The sessions of the agent come first when it
 /// lists them, otherwise the sessions this plugin started are used.
 fn load_list(ctx: &Ctx) {
-    let (conn, generation, agent, workspace, caps, stored) = {
+    let (conn, generation, agent, workspace, caps, all, stored) = {
         let mut state = ctx.lock();
         let Some(workspace) = state.workspace.clone() else {
             state.history_loading = false;
@@ -267,20 +324,16 @@ fn load_list(ctx: &Ctx) {
             page::render(ctx);
             return;
         };
-        let stored: Vec<HistoryEntry> = state
+        let stored: Vec<Saved> = state
             .memory
             .sessions
             .iter()
             .filter(|saved| {
                 saved.agent == state.provider
-                    && saved.workspace == workspace.key()
+                    && (state.history_all || saved.workspace == workspace.key())
                     && !saved.title.is_empty()
             })
-            .map(|saved| HistoryEntry {
-                id: saved.id.clone(),
-                title: saved.title.clone(),
-                time: Some(saved.time),
-            })
+            .cloned()
             .collect();
         (
             state.connection.clone(),
@@ -288,30 +341,25 @@ fn load_list(ctx: &Ctx) {
             state.provider.clone(),
             workspace,
             state.caps,
+            state.history_all,
             stored,
         )
     };
+    let stored = stored.into_iter().filter_map(|saved| {
+        Some(HistoryEntry {
+            folder: other_folder(&workspace, stored_path(&workspace, &saved.workspace)?),
+            id: saved.id,
+            title: saved.title,
+            time: Some(saved.time),
+        })
+    });
+    let stored: Vec<HistoryEntry> = stored.collect();
+    let limit = if all { MAX_LISTED_ALL } else { MAX_LISTED };
     let mut entries = stored.clone();
     if caps.list
         && let Some(conn) = conn
     {
-        let mut listed = Vec::new();
-        let mut cursor: Option<String> = None;
-        for _ in 0..MAX_PAGES {
-            let mut params = json!({"cwd": workspace.path});
-            if let Some(cursor) = &cursor {
-                params["cursor"] = json!(cursor);
-            }
-            let Ok(result) = conn.request("session/list", params) else {
-                break;
-            };
-            let (page, next) = acp::listed_sessions(&result);
-            listed.extend(page);
-            cursor = next;
-            if cursor.is_none() || listed.len() >= MAX_LISTED {
-                break;
-            }
-        }
+        let listed = listed(&conn, (!all).then_some(&*workspace.path), limit);
         if !listed.is_empty() {
             entries = listed
                 .into_iter()
@@ -325,6 +373,7 @@ fn load_list(ctx: &Ctx) {
                                 .unwrap_or_default(),
                         ),
                         time: item.updated.or_else(|| known.and_then(|entry| entry.time)),
+                        folder: all.then(|| other_folder(&workspace, &item.cwd)).flatten(),
                         id: item.id,
                     }
                 })
@@ -332,10 +381,14 @@ fn load_list(ctx: &Ctx) {
         }
     }
     entries.sort_by_key(|entry| std::cmp::Reverse(entry.time));
-    entries.truncate(MAX_LISTED);
+    entries.truncate(limit);
     {
         let mut state = ctx.lock();
-        if state.generation != generation || state.provider != agent || !state.history_open {
+        if state.generation != generation
+            || state.provider != agent
+            || !state.history_open
+            || state.history_all != all
+        {
             return;
         }
         state.history = entries;

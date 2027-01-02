@@ -192,6 +192,14 @@ can list its sessions. Otherwise it holds the chats
 this plugin started, up to 50 for each agent, which are kept with their id, title, time, agent and
 folder in the data folder of the plugin. A title is the one of the agent or the first message.
 
+The folder button in the top bar lists the chats of all folders, up to 200, and shows only those of
+the current folder again when you click it once more. A chat of another
+folder shows the name of its folder before its time. When you choose one, Winc opens that folder
+in the window and the chat goes on there, beside the chats that were open in it. While a chat of the
+current folder is at work, the other folder opens in a new window instead. Only chats on the machine
+that runs the agent are listed, so a folder on an SSH host, in WSL or in a container has its own
+chats.
+
 Choose a chat to load it. An empty chat makes room for it, and otherwise it opens in a new tab. A
 chat that is already open in a tab is shown there. An agent that can load sessions replays the messages into the chat. The block of context that the
 plugin adds to each message is left out of the replayed text. An

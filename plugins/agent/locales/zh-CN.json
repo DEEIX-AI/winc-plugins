@@ -125,6 +125,8 @@
   "ui.history": "历史记录",
   "ui.untitled": "未命名对话",
   "ui.noHistory": "还没有对话",
+  "ui.allFolders": "显示所有文件夹的对话",
+  "ui.thisFolder": "只显示此文件夹的对话",
   "ui.loading": "正在加载…",
   "ui.agoNow": "刚刚",
   "ui.agoMinutes": "{count} 分钟前",

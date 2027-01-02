@@ -47,7 +47,13 @@ fn entry_title(ctx: &Ctx, state: &State, entry: &HistoryEntry) -> String {
     }
 }
 
-/// A past session: a row with the title and the muted relative time on the line below,
+/// The last part of the path of a folder.
+fn folder_name(path: &str) -> &str {
+    let trimmed = path.trim_end_matches(['/', '\\']);
+    trimmed.rsplit(['/', '\\']).next().unwrap_or(trimmed)
+}
+
+/// A past session: a row with the title and the muted folder and relative time on the line below,
 /// and beside it the buttons that rename and delete, in the columns of the top bar. The row of the
 /// open one is selected. The question before a chat is deleted takes the place of both.
 fn entry_node(ctx: &Ctx, state: &State, at: usize) -> Value {
@@ -62,9 +68,12 @@ fn entry_node(ctx: &Ctx, state: &State, at: usize) -> Value {
         );
     }
     let mut spans = vec![span(title, None)];
+    let folder = entry.folder.as_deref().map(folder_name).unwrap_or_default();
     let ago = history::ago(ctx, entry.time);
-    if !ago.is_empty() {
-        spans.push(json!({"text": format!("\n{ago}"), "dim": true}));
+    let notes = [folder, &ago].into_iter().filter(|note| !note.is_empty());
+    let notes = notes.collect::<Vec<_>>().join(" · ");
+    if !notes.is_empty() {
+        spans.push(json!({"text": format!("\n{notes}"), "dim": true}));
     }
     let row = json!({
         "type": "box",

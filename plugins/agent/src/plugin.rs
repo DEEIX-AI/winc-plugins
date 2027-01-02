@@ -213,6 +213,11 @@ impl Handler for Agent {
                 run(&ctx, review::refresh);
                 run(&ctx, agents::refresh);
             }
+            "winc/message" if params["message"]["openChat"].is_object() => {
+                run(&ctx, move |ctx| {
+                    chats::receive(ctx, &params["message"]["openChat"]);
+                });
+            }
             "winc/pageResized" => {
                 let tab = params["page"] == winc::TAB;
                 ctx.chats().places[usize::from(tab)].width = params["width"].as_f64();
@@ -525,6 +530,7 @@ impl Agent {
             "cancel" => run(ctx, session::cancel_connect),
             "agentbtn" | "chooseagent" => run(ctx, session::toggle_picker),
             "history" => run(ctx, history::toggle),
+            "historyall" => run(ctx, history::toggle_all),
             "mcp" => run(ctx, mcp::toggle),
             "mcpcheck" => run(ctx, mcp::check_all),
             "mcpedit" => run(ctx, mcp::edit),

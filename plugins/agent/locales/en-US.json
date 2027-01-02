@@ -125,6 +125,8 @@
   "ui.history": "History",
   "ui.untitled": "Untitled chat",
   "ui.noHistory": "No chats yet",
+  "ui.allFolders": "Chats of all folders",
+  "ui.thisFolder": "Only chats of this folder",
   "ui.loading": "Loading…",
   "ui.agoNow": "just now",
   "ui.agoMinutes": "{count} min ago",

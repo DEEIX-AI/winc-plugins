@@ -350,6 +350,7 @@ pub fn reconnect(ctx: &Ctx) {
                 id,
                 title: state.session_title.clone().unwrap_or_default(),
                 time: None,
+                folder: None,
             });
         (entry, state.caps.load)
     };

@@ -68,11 +68,15 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
         left.push(muted(format!("· {note}")));
     }
     let mut children = vec![json!({"type": "box", "direction": "row", "gap": 6, "children": left})];
+    let folders = state.history_open
+        && (state.caps.load || state.caps.resume)
+        && winc::answers(&ctx.host, "winc/openFolder");
     let mut buttons = if titles.len() == 1 { 3.0 } else { 2.0 };
     let mut fits = || {
         buttons += 1.0;
         panel_width(ctx) >= NAME_ROOM + BUTTON_ROOM * buttons
     };
+    let crowded = folders && !fits();
     let place = (winc::answers(&ctx.host, "winc/showPage") && fits()).then(|| {
         let (tip, icon) = if winc::in_tab() {
             (UI_TO_PANEL, SHRINK_ICON)
@@ -87,8 +91,22 @@ pub(super) fn head_node(ctx: &Ctx, state: &State) -> Value {
             !chat::asked(state),
         ));
     }
-    // With several chats each tab has a close button.
-    if titles.len() == 1 {
+    if folders {
+        let tip = if state.history_all {
+            UI_THIS_FOLDER
+        } else {
+            UI_ALL_FOLDERS
+        };
+        children.push(icon_button(
+            "historyall",
+            ctx.tr(tip),
+            "winc:folder",
+            state.history_all,
+        ));
+    }
+    // With several chats each tab has a close button. In a narrow panel the folder button takes
+    // the place of the dimmed one.
+    if titles.len() == 1 && !crowded {
         children.push(disabled(
             icon_button("closechat", ctx.tr(UI_CLOSE_CHAT), CLOSE_ICON, false),
             state.history_open || state.mcp_open || state.connection.is_none() && unused(state),

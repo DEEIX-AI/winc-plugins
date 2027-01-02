@@ -129,6 +129,8 @@ pub struct HistoryEntry {
     pub title: String,
     /// Seconds since the Unix epoch.
     pub time: Option<i64>,
+    /// The folder of the session when it is not the open one.
+    pub folder: Option<String>,
 }
 
 /// How far the connection to the agent has come.
@@ -383,6 +385,8 @@ pub struct State {
     pub picker_at: usize,
     /// Whether the history view replaces the chat and composer.
     pub history_open: bool,
+    /// Whether the history view lists the sessions of every folder.
+    pub history_all: bool,
     /// The past sessions of the history view, newest first.
     pub history: Vec<HistoryEntry>,
     /// Whether the view of the MCP servers replaces the chat and composer.
@@ -522,6 +526,7 @@ impl State {
             filter: String::new(),
             picker_at: 0,
             history_open: false,
+            history_all: false,
             history: Vec::new(),
             mcp_open: false,
             mcp_shown: None,
