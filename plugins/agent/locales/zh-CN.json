@@ -136,6 +136,7 @@
   "notice.resumed": "已继续“{title}”，不显示较早的消息",
   "notice.noResume": "此智能体无法恢复对话",
   "error.remote": "无法在 {host} 上运行命令：{error}",
+  "error.remoteLogin": "Agent 需要用密钥登录 {host}。请配置无需输入密码的 SSH 密钥，然后重新连接。\n{error}",
   "error.remoteUnsupported": "{host} 不是 Linux 或 macOS 主机，智能体无法在其上运行。",
   "error.remoteNoCurl": "{host} 上没有安装 curl，无法在那里下载智能体。",
   "error.remoteNoNpm": "{host} 上没有安装 npm。请在那里安装 Node.js 以运行 npm 智能体。",

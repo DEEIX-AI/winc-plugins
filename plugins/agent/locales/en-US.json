@@ -136,6 +136,7 @@
   "notice.resumed": "Continued \"{title}\" without its earlier messages",
   "notice.noResume": "This agent cannot reopen chats",
   "error.remote": "Cannot run commands on {host}: {error}",
+  "error.remoteLogin": "Agent needs a key to sign in to {host}. Set up an SSH key that works without a password prompt, then reconnect.\n{error}",
   "error.remoteUnsupported": "{host} is not a Linux or macOS host, so agents cannot run there.",
   "error.remoteNoCurl": "curl is not installed on {host}. Install it to download agents there.",
   "error.remoteNoNpm": "npm is not installed on {host}. Install Node.js there to run npm agents.",

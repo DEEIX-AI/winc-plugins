@@ -218,6 +218,7 @@ pub const ERROR_TERMINAL: &str = "error.terminal";
 pub const ERROR_PASTE: &str = "error.paste";
 pub const ERROR_NO_TERMINAL: &str = "error.noTerminal";
 pub const ERROR_REMOTE: &str = "error.remote";
+pub const ERROR_REMOTE_LOGIN: &str = "error.remoteLogin";
 pub const ERROR_REMOTE_UNSUPPORTED: &str = "error.remoteUnsupported";
 pub const ERROR_REMOTE_NO_CURL: &str = "error.remoteNoCurl";
 pub const ERROR_REMOTE_NO_NPM: &str = "error.remoteNoNpm";

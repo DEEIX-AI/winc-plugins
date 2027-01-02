@@ -238,8 +238,9 @@ When the workspace is a folder on an SSH host, the agent runs on that host in th
 sees the project files and the tools there. The plugin starts the local `ssh` program for the host
 as Winc shows it, which is an entry of `~/.ssh/config` or `user@host`, with an optional `:port`.
 It never asks for a password or a host key and reuses the connection that Winc keeps open for the
-folder when your settings leave connection sharing unset. The panel shows **Connecting to** the
-host while it starts. Hosts must run Linux or macOS. For a Windows host the panel says that agents
+folder when your settings leave connection sharing unset. On Windows `ssh` cannot share a
+connection, so the host has to accept an SSH key that works without a prompt, also when Winc signed
+in with a password. The panel shows **Connecting to** the host while it starts. Hosts must run Linux or macOS. For a Windows host the panel says that agents
 cannot run there.
 
 A program that is already installed on the host is used there, as on this machine. Other agents are
