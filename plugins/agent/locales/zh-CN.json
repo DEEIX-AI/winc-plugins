@@ -151,7 +151,6 @@
   "ui.today": "今天",
   "ui.yesterday": "昨天",
   "ui.earlier": "更早",
-  "ui.currentChat": "当前对话",
   "ui.moreCommands": "继续输入以显示更多",
   "ui.preview": "预览修改",
   "ui.moreDiffs": "另有 {count} 处",

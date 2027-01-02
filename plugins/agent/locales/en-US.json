@@ -151,7 +151,6 @@
   "ui.today": "Today",
   "ui.yesterday": "Yesterday",
   "ui.earlier": "Earlier",
-  "ui.currentChat": "Current chat",
   "ui.moreCommands": "Type to see more",
   "ui.preview": "Preview changes",
   "ui.moreDiffs": "{count} more",

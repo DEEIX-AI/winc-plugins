@@ -362,10 +362,10 @@ pub fn choose(ctx: &Ctx, index: usize) {
     }
 }
 
-/// Whether the view offers to delete the session `id`. An open one stays, and so do the sessions
-/// that the agent lists without being able to delete them.
-pub fn deletable(ctx: &Ctx, state: &State, id: &str) -> bool {
-    (state.caps.delete || !state.caps.list) && !ctx.chats().holds(id)
+/// Whether the view offers to delete sessions. Those that the agent lists without being able to
+/// delete them stay.
+pub fn deletes(state: &State) -> bool {
+    state.caps.delete || !state.caps.list
 }
 
 /// Deletes the past session `id` in the agent, when it can do that, and in this plugin.

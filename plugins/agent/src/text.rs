@@ -95,7 +95,6 @@ pub const UI_STOP_AND_SEND: &str = "ui.stopAndSend";
 pub const UI_TODAY: &str = "ui.today";
 pub const UI_YESTERDAY: &str = "ui.yesterday";
 pub const UI_EARLIER: &str = "ui.earlier";
-pub const UI_CURRENT_CHAT: &str = "ui.currentChat";
 pub const UI_MORE_COMMANDS: &str = "ui.moreCommands";
 pub const UI_PREVIEW: &str = "ui.preview";
 pub const UI_MORE_DIFFS: &str = "ui.moreDiffs";

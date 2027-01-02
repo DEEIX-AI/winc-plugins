@@ -186,7 +186,7 @@ The history button in the top bar, available while the agent is ready, replaces 
 with the heading **History**, a close button at the right end and the past chats of the current
 agent and folder, newest first. They are grouped under **Today**, **Yesterday** and **Earlier**
 by the local calendar day. Each shows its title in full, wrapped when it is long, with how long ago
-it was in muted text below, and the open chat has a check at the right end. Without chats the view says **No chats
+it was in muted text below, and the open chat is highlighted. Without chats the view says **No chats
 yet**. The list comes from the agent when it
 can list its sessions. Otherwise it holds the chats
 this plugin started, up to 50 for each agent, which are kept with their id, title, time, agent and
@@ -211,8 +211,8 @@ When it compacts the context, the chat shows the state of the compaction. Open t
 summary that the agent keeps of the earlier messages.
 
 The delete button of a row asks first, then removes the chat from the agent and from the list. A
-chat that is open in a tab has no such button, and neither do the chats of an agent that lists its
-sessions but cannot delete them.
+chat that is open in a tab has the button dimmed, and the chats of an agent that lists its sessions
+but cannot delete them have none.
 
 ## WSL, Docker and SSH workspaces
 
